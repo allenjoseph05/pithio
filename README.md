@@ -84,7 +84,7 @@ pithio grep HANDLE "worker 7"           # lines that contain a text
 
 ## Other ways to use it
 
-- **In your own app (Python, Node), coming soon as `pip install pithio` and `npm install pithio`:**
+- **In your own app (Python, Node), coming soon as `pip install pithio-sdk` and `npm install @pithio/node`:**
   `client = pithio.wrap(anthropic.Anthropic())` shortens tool results in every request and adds a recovery tool.
 - **MCP gateway:** list your MCP servers in the config, then connect your client to `pithio serve --config PATH`.
 - **Any shell command:** `pithio run -- COMMAND`.
