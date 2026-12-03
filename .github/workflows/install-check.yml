@@ -1,0 +1,61 @@
+name: install check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to install (empty: the latest release)"
+        required: false
+        default: ""
+
+jobs:
+  unix:
+    name: install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    env:
+      PITHIO_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with the one-line installer
+        run: sh install.sh
+      - name: Use it
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          pithio --version
+          pithio init --agent claude-code --write
+          pithio doctor || true
+          python3 -c "import json; print(json.dumps([{'id': i, 'status': ['open', 'closed'][i % 2]} for i in range(3000)]))" > items.json
+          pithio run -- python3 -c "print(open('items.json').read())" > out.txt
+          grep -q "pithio" out.txt
+          handle=$(grep -oE '[0-9a-f]{16}' out.txt | head -1)
+          pithio q "$handle" "count status = open" | grep -q 1500
+          pithio uninstall --agent claude-code --write
+
+  windows:
+    name: install.ps1 (windows-latest)
+    runs-on: windows-latest
+    env:
+      PITHIO_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with the one-line installer
+        shell: pwsh
+        run: ./install.ps1
+      - name: Use it
+        shell: pwsh
+        run: |
+          $env:Path = "$env:LOCALAPPDATA\pithio\bin;$env:Path"
+          pithio --version
+          pithio init --agent claude-code --write
+          pithio doctor
+          python -c "import json; print(json.dumps([{'id': i, 'status': ['open', 'closed'][i % 2]} for i in range(3000)]))" > items.json
+          pithio run -- python -c "print(open('items.json').read())" > out.txt
+          $handle = (Select-String -Path out.txt -Pattern '[0-9a-f]{16}').Matches[0].Value
+          if (-not ((pithio q $handle "count status = open") -match "1500")) { throw "query failed" }
+          pithio uninstall --agent claude-code --write
