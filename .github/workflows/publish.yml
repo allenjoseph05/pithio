@@ -1,0 +1,124 @@
+name: publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (for example v0.1.0)"
+        required: true
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  wheels:
+    if: ${{ !github.event.release.prerelease }}
+    name: ${{ matrix.package }} wheel ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [pithio, pithio-python]
+        target: [x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-latest, manylinux: "2_28" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist -m crates/${{ matrix.package }}/Cargo.toml
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.package }}-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdists:
+    if: ${{ !github.event.release.prerelease }}
+    name: source packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist -m crates/pithio/Cargo.toml
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist -m crates/pithio-python/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdists
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  pypi:
+    name: publish to PyPI (pithio, pithio-sdk)
+    needs: [wheels, sdists]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  npm:
+    if: ${{ !github.event.release.prerelease }}
+    name: publish to npm (pithio and @pithio/<platform>)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: https://registry.npmjs.org
+      - name: Download the release's binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "pithio-*.zip" --pattern "pithio-*.tar.gz" --dir bins
+      - name: Assemble and publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -e
+          version=$(node -p "require('./npm/pithio/package.json').version")
+          for spec in "x86_64-pc-windows-msvc win32 x64 .exe" "aarch64-apple-darwin darwin arm64 ''" \
+                      "x86_64-apple-darwin darwin x64 ''" "x86_64-unknown-linux-gnu linux x64 ''" \
+                      "aarch64-unknown-linux-gnu linux arm64 ''"; do
+            eval set -- $spec
+            target=$1; os=$2; cpu=$3; ext=$4
+            dir="pkg/$os-$cpu"; mkdir -p "$dir" unpack
+            if [ "$ext" = ".exe" ]; then unzip -q "bins/pithio-$target.zip" -d unpack; else tar xzf "bins/pithio-$target.tar.gz" -C unpack; fi
+            cp "unpack/pithio-$target/pithio$ext" "$dir/"
+            cp LICENSE.md "$dir/"
+            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
+              "$os" "$cpu" "$version" "$os" "$cpu" "$os" "$cpu" "$ext" > "$dir/package.json"
+            (cd "$dir" && npm publish --access public)
+          done
+          cp -r npm/pithio pkg/pithio
+          cp README.md LICENSE.md pkg/pithio/
+          (cd pkg/pithio && npm publish --access public)

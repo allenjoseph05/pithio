@@ -3,7 +3,6 @@ requires = ["maturin>=1.5,<2"]
 build-backend = "maturin"
 
 [project]
-# Distribution name to be decided before publishing (the `pithio` name on PyPI currently carries the CLI wheel).
 name = "pithio-sdk"
 description = "Shorter context for AI applications, without losing the answer: local, recoverable, measured."
 requires-python = ">=3.10"
