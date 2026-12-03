@@ -20,8 +20,9 @@ curl -fsSL https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.s
 irm https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.ps1 | iex
 ```
 
-Or download the file for your system from [Releases](https://github.com/allenjoseph05/pithio/releases), or build it
-with `cargo install --git https://github.com/allenjoseph05/pithio pithio`.
+Or with a package manager: `pip install pithio` or `npm install -g pithio`. Or download the file for your system from
+[Releases](https://github.com/allenjoseph05/pithio/releases), or build it with
+`cargo install --git https://github.com/allenjoseph05/pithio pithio`.
 
 **2. Connect your agent:**
 
@@ -84,8 +85,8 @@ pithio grep HANDLE "worker 7"           # lines that contain a text
 
 ## Other ways to use it
 
-- **In your own app (Python, Node), coming soon as `pip install pithio-sdk` and `npm install @pithio/node`:**
-  `client = pithio.wrap(anthropic.Anthropic())` shortens tool results in every request and adds a recovery tool.
+- **In your own Python app:** `pip install pithio-sdk`, then `client = pithio.wrap(anthropic.Anthropic())` shortens
+  tool results in every request and adds a recovery tool. The Node SDK (`@pithio/node`) is coming soon.
 - **MCP gateway:** list your MCP servers in the config, then connect your client to `pithio serve --config PATH`.
 - **Any shell command:** `pithio run -- COMMAND`.
 - **Local proxy:** point an Anthropic client at `http://127.0.0.1:8788` (`pithio proxy`).
