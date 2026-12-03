@@ -40,7 +40,7 @@ jobs:
           manylinux: ${{ matrix.manylinux || 'auto' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-${{ matrix.package }}-${{ matrix.target }}
+          name: wheel-${{ matrix.package == 'pithio' && 'cli' || 'sdk' }}-${{ matrix.target }}
           path: dist/*.whl
           if-no-files-found: error
 
@@ -55,27 +55,39 @@ jobs:
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
-          args: --out dist -m crates/pithio/Cargo.toml
+          args: --out dist-cli -m crates/pithio/Cargo.toml
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
-          args: --out dist -m crates/pithio-python/Cargo.toml
+          args: --out dist-sdk -m crates/pithio-python/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
-          name: sdists
-          path: dist/*.tar.gz
+          name: sdist-cli
+          path: dist-cli/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist-sdk
+          path: dist-sdk/*.tar.gz
           if-no-files-found: error
 
   pypi:
-    name: publish to PyPI (pithio, pithio-sdk)
+    name: publish to PyPI (${{ matrix.project }})
     needs: [wheels, sdists]
     runs-on: ubuntu-latest
-    environment: pypi
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: pithio, dist: cli, environment: pypi }
+          - { project: pithio-sdk, dist: sdk, environment: pypi-sdk }
+    environment: ${{ matrix.environment }}
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: "*-${{ matrix.dist }}*"
           path: dist
           merge-multiple: true
       - run: ls -la dist
