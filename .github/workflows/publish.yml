@@ -99,21 +99,24 @@ jobs:
     if: ${{ !github.event.release.prerelease }}
     name: publish to npm (pithio and @pithio/<platform>)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
+      - name: npm with trusted publishing
+        run: npm install -g npm@latest && npm --version
       - name: Download the release's binaries
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "pithio-*.zip" --pattern "pithio-*.tar.gz" --dir bins
       - name: Assemble and publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         shell: bash
         run: |
           set -e
