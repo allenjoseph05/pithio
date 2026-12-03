@@ -116,4 +116,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-[FSL-1.1-ALv2](LICENSE.md).
+[Apache License 2.0](LICENSE.md).

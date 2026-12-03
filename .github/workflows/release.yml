@@ -130,7 +130,7 @@ jobs:
             if [ "$ext" = ".exe" ]; then unzip -q "bins/pithio-$target.zip" -d unpack; else tar xzf "bins/pithio-$target.tar.gz" -C . && mkdir -p unpack && mv "pithio-$target" unpack/; fi
             cp "unpack/pithio-$target/pithio$ext" "$dir/"
             cp LICENSE.md "$dir/"
-            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
+            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"Apache-2.0","os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
               "$os" "$cpu" "$version" "$os" "$cpu" "$os" "$cpu" "$ext" > "$dir/package.json"
             (cd "$dir" && npm pack --pack-destination ../../out > /dev/null)
           done

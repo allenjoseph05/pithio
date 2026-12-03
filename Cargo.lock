@@ -849,7 +849,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pithio"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "getrandom 0.2.17",
  "indexmap",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "pithio-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dom_query",
  "fancy-regex",
@@ -880,7 +880,7 @@ dependencies = [
 
 [[package]]
 name = "pithio-node"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "napi",
  "napi-build",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "pithio-python"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "pithio-core",
  "pyo3",

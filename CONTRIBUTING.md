@@ -46,4 +46,4 @@ project's owner use and license contributions under any terms, including commerc
 
 ## Licence
 
-The project is licensed under [FSL-1.1-ALv2](LICENSE.md).
+The project is licensed under the [Apache License 2.0](LICENSE.md).

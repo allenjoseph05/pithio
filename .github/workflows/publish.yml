@@ -125,7 +125,7 @@ jobs:
             if [ "$ext" = ".exe" ]; then unzip -q "bins/pithio-$target.zip" -d unpack; else tar xzf "bins/pithio-$target.tar.gz" -C unpack; fi
             cp "unpack/pithio-$target/pithio$ext" "$dir/"
             cp LICENSE.md "$dir/"
-            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
+            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"Apache-2.0","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
               "$os" "$cpu" "$version" "$os" "$cpu" "$os" "$cpu" "$ext" > "$dir/package.json"
             npm view "@pithio/$os-$cpu@$version" version > /dev/null 2>&1 || (cd "$dir" && npm publish --access public)
           done
@@ -227,7 +227,7 @@ jobs:
             mkdir -p "$dir"
             cp "native/node-native-$key/pithio.node" LICENSE.md "$dir/"
             libc=""; [ "$os" = "linux" ] && libc=',"libc":["glibc"]'
-            printf '{"name":"@pithio/node-%s","version":"%s","description":"pithio native module for %s %s","license":"SEE LICENSE IN LICENSE.md","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"]%s,"files":["pithio.node","LICENSE.md"]}\n' \
+            printf '{"name":"@pithio/node-%s","version":"%s","description":"pithio native module for %s %s","license":"Apache-2.0","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"]%s,"files":["pithio.node","LICENSE.md"]}\n' \
               "$key" "$version" "$os" "$cpu" "$os" "$cpu" "$libc" > "$dir/package.json"
             (cd "$dir" && npm pack --pack-destination ../../out > /dev/null)
           done

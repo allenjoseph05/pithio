@@ -9,7 +9,7 @@ requires-python = ">=3.10"
 license = { file = "../../LICENSE.md" }
 readme = "README.md"
 dynamic = ["version"]
-classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
+classifiers = ["License :: OSI Approved :: Apache Software License", "Programming Language :: Rust", "Programming Language :: Python :: 3"]
 
 [project.optional-dependencies]
 langchain = ["langchain-core>=0.3"]

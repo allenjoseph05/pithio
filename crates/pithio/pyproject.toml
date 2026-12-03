@@ -10,6 +10,7 @@ requires-python = ">=3.8"
 license = { file = "../../LICENSE.md" }
 keywords = ["ai", "agents", "llm", "tokens", "claude-code", "mcp"]
 classifiers = [
+  "License :: OSI Approved :: Apache Software License",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
