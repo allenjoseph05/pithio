@@ -127,12 +127,12 @@ jobs:
             cp LICENSE.md "$dir/"
             printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
               "$os" "$cpu" "$version" "$os" "$cpu" "$os" "$cpu" "$ext" > "$dir/package.json"
-            (cd "$dir" && npm publish --access public)
+            npm view "@pithio/$os-$cpu@$version" version > /dev/null 2>&1 || (cd "$dir" && npm publish --access public)
           done
           cp -r npm/pithio pkg/pithio
           cp README.md LICENSE.md pkg/pithio/
           node -e "const f='pkg/pithio/package.json', p=require('./'+f); p.repository={type:'git',url:'git+https://github.com/allenjoseph05/pithio.git'}; require('fs').writeFileSync(f, JSON.stringify(p, null, 2))"
-          (cd pkg/pithio && npm publish --access public)
+          npm view "pithio@$version" version > /dev/null 2>&1 || (cd pkg/pithio && npm publish --access public)
 
   node-native:
     name: node SDK native ${{ matrix.key }}
@@ -219,5 +219,7 @@ jobs:
         shell: bash
         run: |
           version=$(node -p "require('./crates/pithio-node/package.json').version")
-          for key in win32-x64 darwin-arm64 darwin-x64 linux-x64 linux-arm64; do npm publish "out/pithio-node-$key-$version.tgz" --access public; done
-          npm publish "out/pithio-node-$version.tgz" --access public
+          for key in win32-x64 darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            npm view "@pithio/node-$key@$version" version > /dev/null 2>&1 || npm publish "out/pithio-node-$key-$version.tgz" --access public
+          done
+          npm view "@pithio/node@$version" version > /dev/null 2>&1 || npm publish "out/pithio-node-$version.tgz" --access public
