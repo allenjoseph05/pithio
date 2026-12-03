@@ -116,4 +116,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-[Apache License 2.0](LICENSE.md).
+[Apache License 2.0](LICENSE.md). Versions 0.1.0 and 0.1.1 were first released under FSL-1.1-ALv2; they are also
+available under the Apache License 2.0.

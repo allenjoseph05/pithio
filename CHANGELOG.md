@@ -2,7 +2,8 @@
 
 ## 0.1.2 (2026-12-03)
 
-- pithio is now licensed under the Apache License 2.0 (it was FSL-1.1-ALv2).
+- pithio is now licensed under the Apache License 2.0 (it was FSL-1.1-ALv2). Versions 0.1.0 and 0.1.1 are also
+  available under the Apache License 2.0.
 
 ## 0.1.1 (2026-12-03)
 
