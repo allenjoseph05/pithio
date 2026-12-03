@@ -1,8 +1,6 @@
 name: publish
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -10,11 +8,10 @@ on:
         required: true
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ inputs.tag }}
 
 jobs:
   wheels:
-    if: ${{ !github.event.release.prerelease }}
     name: ${{ matrix.package }} wheel ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -45,7 +42,6 @@ jobs:
           if-no-files-found: error
 
   sdists:
-    if: ${{ !github.event.release.prerelease }}
     name: source packages
     runs-on: ubuntu-latest
     steps:
@@ -94,9 +90,9 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
+          skip-existing: true
 
   npm:
-    if: ${{ !github.event.release.prerelease }}
     name: publish to npm (pithio and @pithio/<platform>)
     runs-on: ubuntu-latest
     permissions:
@@ -130,16 +126,16 @@ jobs:
             if [ "$ext" = ".exe" ]; then unzip -q "bins/pithio-$target.zip" -d unpack; else tar xzf "bins/pithio-$target.tar.gz" -C unpack; fi
             cp "unpack/pithio-$target/pithio$ext" "$dir/"
             cp LICENSE.md "$dir/"
-            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
+            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
               "$os" "$cpu" "$version" "$os" "$cpu" "$os" "$cpu" "$ext" > "$dir/package.json"
             (cd "$dir" && npm publish --access public)
           done
           cp -r npm/pithio pkg/pithio
           cp README.md LICENSE.md pkg/pithio/
+          node -e "const f='pkg/pithio/package.json', p=require('./'+f); p.repository={type:'git',url:'git+https://github.com/allenjoseph05/pithio.git'}; require('fs').writeFileSync(f, JSON.stringify(p, null, 2))"
           (cd pkg/pithio && npm publish --access public)
 
   node-native:
-    if: ${{ !github.event.release.prerelease }}
     name: node SDK native ${{ matrix.key }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -206,7 +202,7 @@ jobs:
             mkdir -p "$dir"
             cp "native/node-native-$key/pithio.node" LICENSE.md "$dir/"
             libc=""; [ "$os" = "linux" ] && libc=',"libc":["glibc"]'
-            printf '{"name":"@pithio/node-%s","version":"%s","description":"pithio native module for %s %s","license":"SEE LICENSE IN LICENSE.md","os":["%s"],"cpu":["%s"]%s,"files":["pithio.node","LICENSE.md"]}\n' \
+            printf '{"name":"@pithio/node-%s","version":"%s","description":"pithio native module for %s %s","license":"SEE LICENSE IN LICENSE.md","repository":{"type":"git","url":"git+https://github.com/allenjoseph05/pithio.git"},"os":["%s"],"cpu":["%s"]%s,"files":["pithio.node","LICENSE.md"]}\n' \
               "$key" "$version" "$os" "$cpu" "$os" "$cpu" "$libc" > "$dir/package.json"
             (cd "$dir" && npm pack --pack-destination ../../out > /dev/null)
           done

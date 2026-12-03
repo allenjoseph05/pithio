@@ -3,15 +3,34 @@
   "version": "0.1.1",
   "description": "Shorter tool output for AI coding agents, without losing the answer",
   "license": "SEE LICENSE IN LICENSE.md",
-  "bin": { "pithio": "bin/pithio.js" },
-  "files": ["bin/pithio.js", "README.md", "LICENSE.md"],
-  "engines": { "node": ">=18" },
-  "keywords": ["ai", "agents", "llm", "tokens", "claude-code", "mcp"],
+  "bin": {
+    "pithio": "bin/pithio.js"
+  },
+  "files": [
+    "bin/pithio.js",
+    "README.md",
+    "LICENSE.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "llm",
+    "tokens",
+    "claude-code",
+    "mcp"
+  ],
   "optionalDependencies": {
     "@pithio/win32-x64": "0.1.1",
     "@pithio/darwin-arm64": "0.1.1",
     "@pithio/darwin-x64": "0.1.1",
     "@pithio/linux-x64": "0.1.1",
     "@pithio/linux-arm64": "0.1.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/allenjoseph05/pithio.git"
   }
 }
