@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the latest pithio release on macOS or Linux: curl -fsSL https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.sh | sh
+# Install the latest pithio release (or PITHIO_VERSION, e.g. v0.1.0) on macOS or Linux: curl -fsSL https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.sh | sh
 set -eu
 
 repo="allenjoseph05/pithio"
@@ -17,7 +17,11 @@ case "$(uname -m)" in
 esac
 
 name="pithio-$arch-$os"
-url="https://github.com/$repo/releases/latest/download/$name.tar.gz"
+if [ -n "${PITHIO_VERSION:-}" ]; then
+  url="https://github.com/$repo/releases/download/$PITHIO_VERSION/$name.tar.gz"
+else
+  url="https://github.com/$repo/releases/latest/download/$name.tar.gz"
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 

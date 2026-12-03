@@ -1,10 +1,10 @@
-# Install the latest pithio release on Windows: irm https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.ps1 | iex
+# Install the latest pithio release (or $env:PITHIO_VERSION, e.g. v0.1.0) on Windows: irm https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 
 $repo = "allenjoseph05/pithio"
 $name = "pithio-x86_64-pc-windows-msvc"
 $dest = if ($env:PITHIO_INSTALL_DIR) { $env:PITHIO_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "pithio\bin" }
-$url = "https://github.com/$repo/releases/latest/download/$name.zip"
+$url = if ($env:PITHIO_VERSION) { "https://github.com/$repo/releases/download/$($env:PITHIO_VERSION)/$name.zip" } else { "https://github.com/$repo/releases/latest/download/$name.zip" }
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("pithio-" + [guid]::NewGuid())
 
 try {
