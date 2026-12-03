@@ -1,0 +1,46 @@
+name: Bug report
+description: pithio shortened something badly, crashed, or did not run.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Please remove anything private (tokens, names, internal URLs) from outputs before pasting them.
+        Security issues go through Security → Report a vulnerability, not here.
+  - type: input
+    id: version
+    attributes:
+      label: pithio version
+      description: Output of `pithio --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options: [Claude Code, GitHub Copilot CLI, Codex CLI, Gemini CLI, Cursor, MCP gateway, pithio run, other]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: e.g. Windows 11, macOS 15 (Apple Silicon), Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The output (or the smallest part of it that shows the problem), and the command or tool that produced it
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pithio doctor`
+      render: text

@@ -1,0 +1,15 @@
+[package]
+name = "pithio-python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pithio-core = { path = "../pithio-core" }
+pyo3 = { version = "0.28", features = ["abi3-py310"] }
+serde_json = "1"

@@ -1,0 +1,162 @@
+name: release
+
+# Prebuilt binaries for every platform. Runs on a version tag (v*), or by hand (artifacts only, no release).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
+          - { os: macos-latest, target: aarch64-apple-darwin, ext: "" }
+          - { os: macos-latest, target: x86_64-apple-darwin, ext: "" }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, ext: "" }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, ext: "", cross: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install cross
+        if: matrix.cross
+        run: cargo install cross --locked
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.cross }}" = "true" ]; then tool=cross; else tool=cargo; fi
+          $tool build --release -p pithio --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          name="pithio-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/pithio${{ matrix.ext }}" "dist/$name/"
+          cd dist
+          if [ "${{ matrix.ext }}" = ".exe" ]; then 7z a "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi
+          ls -la
+      - name: Check the binary runs
+        if: "!matrix.cross && matrix.target != 'x86_64-apple-darwin'"
+        shell: bash
+        run: dist/pithio-${{ matrix.target }}/pithio${{ matrix.ext }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pithio-${{ matrix.target }}
+          path: dist/pithio-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  wheels:
+    # Python wheels carrying the `pithio` command (`pip install pithio`); built here, published separately.
+    name: wheel ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          # ring (TLS for remote MCP servers) needs the newer cross compiler of manylinux_2_28 on ARM64
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, manylinux: "2_28" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist -m crates/pithio/Cargo.toml
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: source package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist -m crates/pithio/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  npm:
+    # npm packages: `pithio` (a launcher) and one @pithio/<platform> package per binary; packed here, published separately.
+    name: npm packages
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@v4
+        with:
+          path: bins
+          merge-multiple: true
+      - name: Assemble and pack
+        shell: bash
+        run: |
+          set -e
+          version=$(node -p "require('./npm/pithio/package.json').version")
+          mkdir -p out
+          for spec in "x86_64-pc-windows-msvc win32 x64 .exe" "aarch64-apple-darwin darwin arm64 ''" \
+                      "x86_64-apple-darwin darwin x64 ''" "x86_64-unknown-linux-gnu linux x64 ''" \
+                      "aarch64-unknown-linux-gnu linux arm64 ''"; do
+            eval set -- $spec
+            target=$1; os=$2; cpu=$3; ext=$4
+            dir="pkg/$os-$cpu"; mkdir -p "$dir"
+            if [ "$ext" = ".exe" ]; then unzip -q "bins/pithio-$target.zip" -d unpack; else tar xzf "bins/pithio-$target.tar.gz" -C . && mkdir -p unpack && mv "pithio-$target" unpack/; fi
+            cp "unpack/pithio-$target/pithio$ext" "$dir/"
+            cp LICENSE.md "$dir/"
+            printf '{"name":"@pithio/%s-%s","version":"%s","description":"pithio binary for %s %s","license":"SEE LICENSE IN LICENSE.md","os":["%s"],"cpu":["%s"],"files":["pithio%s","LICENSE.md"]}\n' \
+              "$os" "$cpu" "$version" "$os" "$cpu" "$os" "$cpu" "$ext" > "$dir/package.json"
+            (cd "$dir" && npm pack --pack-destination ../../out > /dev/null)
+          done
+          cp -r npm/pithio pkg/pithio
+          cp README.md LICENSE.md pkg/pithio/
+          (cd pkg/pithio && npm pack --pack-destination ../../out > /dev/null)
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: out/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          draft: true

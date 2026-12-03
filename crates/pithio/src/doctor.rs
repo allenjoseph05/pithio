@@ -1,0 +1,196 @@
+//! `pithio doctor [--project DIR]`: is pithio installed and wired up? Checks the binary and PATH, the store, every
+//! agent's hook registration (the files `pithio init` writes) and runs a self-test (shorten, store, recover) in a
+//! temporary folder. Prints one line per check; exits 1 if any check fails.
+use crate::cli;
+use pithio_core::{pipeline, store::Store};
+use std::path::{Path, PathBuf};
+
+#[derive(PartialEq)]
+enum Level {
+    Ok,
+    Info,
+    Warn,
+    Fail,
+}
+
+struct Report(Vec<(Level, String)>);
+
+impl Report {
+    fn add(&mut self, level: Level, text: impl Into<String>) {
+        self.0.push((level, text.into()));
+    }
+}
+
+pub fn main(args: &[&str]) -> i32 {
+    let project = match args {
+        [] => PathBuf::from("."),
+        ["--project", dir] => PathBuf::from(dir),
+        _ => {
+            eprintln!("usage: pithio doctor [--project DIR]");
+            return 2;
+        }
+    };
+    let r = run(&project);
+    println!("pithio doctor");
+    for (level, text) in &r.0 {
+        let tag = match level {
+            Level::Ok => "ok  ",
+            Level::Info => "info",
+            Level::Warn => "warn",
+            Level::Fail => "FAIL",
+        };
+        println!("  {tag}  {text}");
+    }
+    i32::from(r.0.iter().any(|(l, _)| *l == Level::Fail))
+}
+
+fn run(project: &Path) -> Report {
+    let mut r = Report(Vec::new());
+    binary(&mut r);
+    if cli::paused() {
+        r.add(Level::Warn, "shortening is paused (`pithio off`): agents get full output; resume with `pithio on`");
+    }
+    store(&mut r);
+    claude_code(&mut r, project);
+    other_agents(&mut r, project);
+    self_test(&mut r);
+    r
+}
+
+fn binary(r: &mut Report) {
+    let exe = std::env::current_exe().ok();
+    let shown = exe.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "?".into());
+    r.add(Level::Ok, format!("pithio {} at {shown}", env!("CARGO_PKG_VERSION")));
+    let name = if cfg!(windows) { "pithio.exe" } else { "pithio" };
+    let on_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|c| c.is_file()))
+        .unwrap_or(None);
+    match (on_path, exe) {
+        (None, _) => r.add(Level::Warn, "`pithio` is not on PATH: hooks registered by full path still work; add its folder to PATH to type `pithio`"),
+        (Some(p), Some(e)) if same_file(&p, &e) => r.add(Level::Ok, "`pithio` on PATH is this binary"),
+        (Some(p), _) => r.add(Level::Warn, format!("`pithio` on PATH is a different binary: {}", p.display())),
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn store(r: &mut Report) {
+    let home = cli::home();
+    match Store::new(&home) {
+        Ok(store) => {
+            let dir = home.join("originals");
+            let probe = dir.join(".doctor-probe");
+            let writable = std::fs::write(&probe, b"ok").is_ok();
+            let _ = std::fs::remove_file(&probe);
+            let originals = store.originals();
+            let (n, bytes) = (originals.len(), originals.iter().map(|(_, b, _)| b).sum::<u64>());
+            if writable {
+                r.add(Level::Ok, format!("store {} is writable; {n} originals kept ({:.1} MB; each kept one day)",
+                                         home.display(), bytes as f64 / 1e6));
+            } else {
+                r.add(Level::Fail, format!("store {} is not writable: shortened outputs cannot be recovered", home.display()));
+            }
+        }
+        Err(e) => r.add(Level::Fail, format!("store {} cannot be created: {e}", home.display())),
+    }
+}
+
+fn hook_binary(command: &str) -> Option<PathBuf> {
+    let c = command.trim();
+    let bin = if let Some(rest) = c.strip_prefix('"') { rest.split('"').next()? } else { c.split_whitespace().next()? };
+    Some(PathBuf::from(bin))
+}
+
+fn claude_code(r: &mut Report, project: &Path) {
+    let user = PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()))
+        .join(".claude").join("settings.json");
+    let mut found = false;
+    for (scope, path) in [("user", user), ("project", project.join(".claude").join("settings.json"))] {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(cfg) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else {
+            r.add(Level::Warn, format!("Claude Code ({scope}): {} is not valid JSON", path.display()));
+            continue;
+        };
+        let hooks: Vec<String> = cfg["hooks"]["PostToolUse"].as_array().into_iter().flatten()
+            .flat_map(|g| g["hooks"].as_array().cloned().unwrap_or_default())
+            .filter_map(|h| h["command"].as_str().map(String::from))
+            .filter(|c| c.contains("pithio") && c.trim_end().ends_with("hook"))
+            .collect();
+        if hooks.is_empty() {
+            continue;
+        }
+        found = true;
+        for c in &hooks {
+            match hook_binary(c) {
+                Some(b) if b.is_file() || b.as_os_str() == "pithio" => r.add(Level::Ok, format!("Claude Code ({scope}): hook registered ({})", b.display())),
+                Some(b) => r.add(Level::Fail, format!("Claude Code ({scope}): the hook names {}, which does not exist; rerun `pithio init --agent claude-code --write`", b.display())),
+                None => r.add(Level::Warn, format!("Claude Code ({scope}): cannot read the hook command `{c}`")),
+            }
+        }
+        let allowed = cfg["permissions"]["allow"].as_array().into_iter().flatten()
+            .filter_map(|v| v.as_str()).any(|rule| rule.contains(" more:*)"));
+        if allowed {
+            r.add(Level::Ok, format!("Claude Code ({scope}): recovery (`pithio more`) runs without a prompt"));
+        } else {
+            r.add(Level::Warn, format!("Claude Code ({scope}): Claude Code will ask before each recovery; rerun `pithio init --agent claude-code --write` to allow `pithio more`"));
+        }
+    }
+    if !found {
+        r.add(Level::Info, "Claude Code: no pithio hook found (set up with `pithio init --agent claude-code --write`)");
+    }
+}
+
+fn other_agents(r: &mut Report, project: &Path) {
+    for (agent, rel) in [("Codex", ".codex/hooks.json"), ("Cursor", ".cursor/hooks.json"),
+                         ("Copilot CLI", ".github/hooks/pithio.json"), ("Gemini CLI", ".gemini/settings.json")] {
+        let path = project.join(rel);
+        match std::fs::read_to_string(&path) {
+            Ok(text) if text.contains("pithio") => r.add(Level::Ok, format!("{agent}: pithio registered in {}", path.display())),
+            Ok(_) => r.add(Level::Info, format!("{agent}: {} exists but has no pithio hook", path.display())),
+            Err(_) => {}
+        }
+    }
+}
+
+fn self_test(r: &mut Report) {
+    let Ok(dir) = tempfile::tempdir() else {
+        r.add(Level::Fail, "self-test: cannot create a temporary folder");
+        return;
+    };
+    let items: Vec<String> = (1..=120).map(|i| format!("{{\"id\":{i},\"name\":\"item {i}\",\"status\":\"open\"}}")).collect();
+    let text = format!("[{}]", items.join(","));
+    let outcome = Store::new(dir.path()).map_err(|e| e.to_string()).and_then(|store| {
+        let out = pipeline::process(&text, &store, &cli::settings(), None).map_err(|_| "the engine failed".to_string())?;
+        let handle = out.text.split("handle='").nth(1).and_then(|s| s.get(..16)).ok_or("no recovery handle in the output")?.to_string();
+        let item = store.item(&handle, 57, &[]).map_err(|e| e.to_string())?;
+        Ok((out.tokens_in, out.tokens_out, item.contains("\"item 57\"")))
+    });
+    match outcome {
+        Ok((a, b, true)) => r.add(Level::Ok, format!("self-test: a 120-item list shortened {a} -> {b} tokens; item 57 recovered")),
+        Ok((_, _, false)) => r.add(Level::Fail, "self-test: recovery returned the wrong item"),
+        Err(e) => r.add(Level::Fail, format!("self-test: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hook_commands_name_their_binary() {
+        assert_eq!(hook_binary("\"C:\\Program Files\\pithio\\pithio.exe\" hook"), Some(PathBuf::from("C:\\Program Files\\pithio\\pithio.exe")));
+        assert_eq!(hook_binary("/usr/local/bin/pithio hook"), Some(PathBuf::from("/usr/local/bin/pithio")));
+    }
+
+    #[test]
+    fn self_test_passes() {
+        let mut r = Report(Vec::new());
+        self_test(&mut r);
+        assert!(r.0.iter().all(|(l, _)| *l == Level::Ok), "{:?}", r.0.iter().map(|x| &x.1).collect::<Vec<_>>());
+    }
+}

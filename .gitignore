@@ -1,0 +1,11 @@
+/target/
+**/node_modules/
+**/__pycache__/
+*.pyc
+/dist/
+*.node
+.venv/
+.DS_Store
+.env
+/crates/pithio-node/*.tgz
+/crates/pithio-node/native.d.ts

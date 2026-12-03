@@ -1,0 +1,14 @@
+{
+  "name": "@pithio/node",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "pithio.node"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "napi build --release --dts native.d.ts"
+  },
+  "napi": { "binaryName": "pithio" },
+  "devDependencies": { "@napi-rs/cli": "^3.0.0" }
+}

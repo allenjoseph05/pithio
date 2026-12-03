@@ -1,0 +1,20 @@
+[package]
+name = "pithio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "pithio command line: Claude Code hook, recovery, stats"
+
+[features]
+# development entry points for the benchmarks (`pithio debug`, `pithio q --batch` ...); not in release builds
+dev = ["pithio-core/measurement"]
+
+[dependencies]
+pithio-core = { path = "../pithio-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value"] }
+regex = "1"
+indexmap = "2"
+ureq = "2"
+tempfile = "3"
+getrandom = "0.2"

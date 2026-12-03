@@ -1,0 +1,350 @@
+//! Long documents: focus-aware selection (paragraphs scored with BM25 against the focus text, the best kept in their
+//! original order), an outline when there is no focus (headings, each paragraph's first sentence, and the lines that
+//! hold the rest), and repeated paragraphs shown once.
+
+use crate::bm25::{words, Bm25};
+use crate::text;
+use crate::tokens::ntok;
+use regex::Regex;
+use std::collections::BTreeSet;
+use std::sync::OnceLock;
+
+fn heading() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\A(#{1,6} |[A-Z][^.!?]{0,80}\n[=\-~^]{3,}\z)").unwrap())
+}
+
+fn split_sentences(p: &str) -> Vec<String> {
+    let cs: Vec<char> = p.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if i > 0 && matches!(cs[i - 1], '.' | '!' | '?') && text::is_space(cs[i]) {
+            let mut j = i;
+            while j < cs.len() && text::is_space(cs[j]) {
+                j += 1;
+            }
+            if j < cs.len() && (cs[j].is_ascii_uppercase() || cs[j].is_ascii_digit() || matches!(cs[j], '"' | '\'' | '(' | '[')) {
+                out.push(std::mem::take(&mut cur));
+                i = j;
+                continue;
+            }
+        }
+        cur.push(cs[i]);
+        i += 1;
+    }
+    out.push(cur);
+    out
+}
+
+fn split_paragraphs(text: &str) -> Vec<String> {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '\n' {
+            let mut j = i + 1;
+            let mut last_nl = None;
+            while j < cs.len() && text::is_space(cs[j]) {
+                if cs[j] == '\n' {
+                    last_nl = Some(j);
+                }
+                j += 1;
+            }
+            if let Some(k) = last_nl {
+                out.push(std::mem::take(&mut cur));
+                i = k + 1;
+                continue;
+            }
+        }
+        cur.push(cs[i]);
+        i += 1;
+    }
+    out.push(cur);
+    out
+}
+
+pub fn units(text: &str, max_unit_tokens: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in split_paragraphs(text).into_iter().filter(|p| !text::strip(p).is_empty()) {
+        if ntok(&p) <= max_unit_tokens {
+            out.push(p);
+            continue;
+        }
+        let mut cur = String::new();
+        for s in split_sentences(&p) {
+            if !cur.is_empty() && ntok(&format!("{cur} {s}")) > max_unit_tokens {
+                out.push(std::mem::replace(&mut cur, s));
+            } else {
+                cur = text::strip(&format!("{cur} {s}")).to_string();
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+    }
+    out
+}
+
+/// `select(text, focus, keep)` → (trimmed text, n units, n kept).
+pub fn select(text: &str, focus: &str, keep: f64) -> (String, usize, usize) {
+    let us = units(text, 200);
+    if us.len() < 4 {
+        return (text.to_string(), us.len(), us.len());
+    }
+    let toks: Vec<usize> = us.iter().map(|u| ntok(u)).collect();
+    let budget = keep * toks.iter().sum::<usize>() as f64;
+    let docs: Vec<Vec<String>> = us.iter().map(|u| { let w = words(u); if w.is_empty() { vec!["<e>".into()] } else { w } }).collect();
+    let sc = Bm25::new(&docs).scores(&words(focus));
+    let mut chosen: BTreeSet<usize> = us.iter().enumerate().filter(|(_, u)| heading().is_match(text::strip(u))).map(|(i, _)| i).collect();
+    let mut used: usize = chosen.iter().map(|i| toks[*i]).sum();
+    let mut order: Vec<usize> = (0..us.len()).collect();
+    order.sort_by(|&a, &b| (-sc[a]).partial_cmp(&-sc[b]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+    for i in order {
+        if chosen.contains(&i) {
+            continue;
+        }
+        if (used + toks[i]) as f64 > budget && !chosen.is_empty() {
+            continue;
+        }
+        chosen.insert(i);
+        used += toks[i];
+    }
+    let mut out = Vec::new();
+    let mut gap = 0usize;
+    let gap_line = |g: usize| format!("[… {g} paragraph{} omitted …]", if g > 1 { "s" } else { "" });
+    for (i, u) in us.iter().enumerate() {
+        if chosen.contains(&i) {
+            if gap > 0 {
+                out.push(gap_line(gap));
+                gap = 0;
+            }
+            out.push(u.clone());
+        } else {
+            gap += 1;
+        }
+    }
+    if gap > 0 {
+        out.push(gap_line(gap));
+    }
+    (out.join("\n\n"), us.len(), chosen.len())
+}
+
+
+pub(crate) struct Block<'a> {
+    pub(crate) lines: Vec<&'a str>,
+    pub(crate) first: usize,
+}
+
+impl Block<'_> {
+    pub(crate) fn last(&self) -> usize {
+        self.first + self.lines.len() - 1
+    }
+}
+
+pub(crate) fn blocks(text: &str) -> Vec<Block<'_>> {
+    let mut out: Vec<Block> = Vec::new();
+    let mut cur: Option<Block> = None;
+    let mut fence = false;
+    for (i, l) in text.split('\n').enumerate() {
+        let t = l.trim_start();
+        let underline = !fence && cur.as_ref().and_then(|b| b.lines.last())
+            .is_some_and(|p| !p.trim().is_empty() && t.trim_end().chars().all(|c| c == '~') && t.trim_end().len() >= p.trim().chars().count());
+        let opens = (t.starts_with("```") || t.starts_with("~~~")) && !underline;
+        if fence || opens {
+            let b = cur.get_or_insert(Block { lines: Vec::new(), first: i + 1 });
+            b.lines.push(l);
+            if opens {
+                fence = !fence;
+            }
+            continue;
+        }
+        if text::strip(l).is_empty() {
+            if let Some(b) = cur.take() {
+                out.push(b);
+            }
+        } else {
+            cur.get_or_insert(Block { lines: Vec::new(), first: i + 1 }).lines.push(l);
+        }
+    }
+    out.extend(cur);
+    out
+}
+
+pub(crate) fn is_heading(b: &Block) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| Regex::new(r"^(#{1,6} \S|=+ .* =+$)").unwrap());
+    let setext = b.lines.len() == 2 && !b.lines[1].is_empty() && b.lines[1].trim().chars().all(|c| matches!(c, '=' | '-' | '~' | '^'))
+        && b.lines[1].trim().len() >= 3;
+    (b.lines.len() == 1 && r.is_match(b.lines[0].trim())) || setext
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if text::len(s) <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max).collect();
+    match head.rfind(' ') {
+        Some(p) if p > max / 2 => format!("{}…", &head[..p]),
+        _ => format!("{head}…"),
+    }
+}
+
+fn outline_block(b: &Block, max_lead: usize) -> String {
+    let lines = |a: usize, z: usize| if a == z { format!("line {a}") } else { format!("lines {a}-{z}") };
+    if is_heading(b) {
+        return b.lines.join("\n");
+    }
+    let first = b.lines[0].trim_start();
+    let indented = b.lines.iter().all(|l| l.starts_with("   ") || l.starts_with('\t'));
+    if first.starts_with("```") || first.starts_with("~~~") || indented {
+        return format!("{}\n[… code block, {}]", b.lines[0], lines(b.first, b.last()));
+    }
+    if b.first == 1 && first.trim_end() == "---" && b.lines.len() <= 12 {
+        return b.lines.join("\n");
+    }
+    if first.starts_with('|') {
+        let shown = b.lines.len().min(2);
+        let rest = if b.lines.len() > shown { format!("\n[… {} table rows, {}]", b.lines.len() - shown, lines(b.first + shown, b.last())) } else { String::new() };
+        return format!("{}{rest}", b.lines[..shown].join("\n"));
+    }
+    static ITEM: OnceLock<Regex> = OnceLock::new();
+    let item = ITEM.get_or_init(|| Regex::new(r"^\s*([-*+•]|\d{1,3}[.)])\s").unwrap());
+    let items: Vec<usize> = b.lines.iter().enumerate().filter(|(_, l)| item.is_match(l)).map(|(i, _)| i).collect();
+    if items.len() >= 2 && items[0] == 0 {
+        let shown: Vec<String> = items.iter().take(3).map(|&i| cut(b.lines[i], 160)).collect();
+        let rest = if items.len() > 3 { format!("\n[… {} more items, {}]", items.len() - 3, lines(b.first + items[3], b.last())) } else if b.lines.len() > shown.len() {
+            format!(" [… {}]", lines(b.first, b.last()))
+        } else { String::new() };
+        return format!("{}{rest}", shown.join("\n"));
+    }
+    let para = b.lines.iter().map(|l| text::strip(l)).collect::<Vec<_>>().join(" ");
+    let sentences = split_sentences(&para);
+    let lead = cut(text::strip(&sentences[0]), max_lead);
+    if sentences.len() == 1 && lead == para {
+        return para;
+    }
+    format!("{lead} [… {}]", lines(b.first, b.last()))
+}
+
+/// The contract's level 3 for a long document without a focus: every heading, and every paragraph by its first
+/// sentence with the lines that hold the rest; if that is still over `budget` tokens, every heading with the lines of
+/// its section. None when the document has fewer than 4 blocks.
+pub fn outline(text: &str, budget: usize) -> Option<(String, usize, &'static str)> {
+    let bs = blocks(text);
+    if bs.len() < 4 {
+        return None;
+    }
+    for (max_lead, how) in [(300, "every heading, and every paragraph by its first sentence"),
+                            (140, "every heading, and every paragraph by the start of its first sentence"),
+                            (70, "every heading, and every paragraph by its first words")] {
+        let body = bs.iter().map(|b| outline_block(b, max_lead)).collect::<Vec<_>>().join("\n\n");
+        if ntok(&body) <= budget {
+            return Some((add_passages(body, &bs, budget), bs.len(), how));
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    let mut i = 0;
+    while i < bs.len() {
+        let start = i;
+        let head = if is_heading(&bs[i]) { i += 1; Some(bs[start].lines.join("\n")) } else { None };
+        let body_start = i;
+        while i < bs.len() && !is_heading(&bs[i]) {
+            i += 1;
+        }
+        let mut s = head.unwrap_or_default();
+        if body_start < i {
+            let a = bs[body_start].first;
+            let z = bs[i - 1].last();
+            let lead = outline_block(&bs[body_start], 200);
+            let lead = lead.split(" [… ").next().unwrap_or("").split("\n[… ").next().unwrap_or("").to_string();
+            let sep = if s.is_empty() { "" } else { "\n" };
+            let n = i - body_start;
+            s = format!("{s}{sep}{lead} [… {n} block{}, lines {a}-{z}]", if n > 1 { "s" } else { "" });
+        }
+        let t = ntok(&s);
+        if used + t > budget && !out.is_empty() {
+            let a = bs[start].first;
+            let z = bs.last().map(Block::last).unwrap_or(a);
+            out.push(format!("[… the rest of the document, lines {a}-{z}, is NOT outlined here: fetch it]"));
+            break;
+        }
+        used += t;
+        out.push(s);
+    }
+    Some((add_passages(out.join("\n\n"), &bs, budget), bs.len(), "every heading with the lines of its section and its opening sentence"))
+}
+
+fn add_passages(outline: String, blocks: &[Block], budget: usize) -> String {
+    const HEADER: &str = "\n\n[Additional complete passages in source order]\n";
+    let budget = budget.min(5700);
+    let mut room = budget.saturating_sub(ntok(&outline) + ntok(HEADER) + 5);
+    let mut chars = 23_500usize.saturating_sub(outline.chars().count() + HEADER.len());
+    if room == 0 || chars == 0 {
+        return outline;
+    }
+    let candidates: Vec<_> = blocks.iter().map(|b| b.lines.join("\n"))
+        .filter(|s| !outline.contains(s.as_str())).collect();
+    let count = candidates.len();
+    let mut selected = BTreeSet::new();
+    for offset in 0..count.div_ceil(8) {
+        for span in 0..8 {
+            let i = span * count / 8 + offset;
+            if i >= (span + 1) * count / 8 { continue; }
+            let passage = &candidates[i];
+            let length = passage.chars().count() + 2;
+            if length > chars { continue; }
+            let size = ntok(passage) + 2;
+            if size <= room {
+                selected.insert(i);
+                room -= size;
+                chars -= length;
+            }
+        }
+    }
+    if selected.is_empty() { return outline; }
+    let passages = selected.into_iter().map(|i| candidates[i].as_str()).collect::<Vec<_>>().join("\n\n");
+    let expanded = format!("{outline}{HEADER}{passages}");
+    if ntok(&expanded) <= budget { expanded } else { outline }
+}
+
+#[cfg(test)]
+#[test]
+fn complete_passages_keep_source_order_and_the_outline() {
+    let source = (0..32).map(|i| format!("Passage {i} contains extra details for its section."))
+        .collect::<Vec<_>>().join("\n\n");
+    let outline = "Existing outline and recovery references";
+    let view = add_passages(outline.into(), &blocks(&source), 200);
+    let (preserved, appendix) = view.split_once("\n\n[Additional complete passages in source order]\n").unwrap();
+    assert_eq!(preserved, outline);
+    let positions = appendix.split("\n\n").map(|p| source.split("\n\n").position(|s| s == p).unwrap())
+        .collect::<Vec<_>>();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(positions.last().unwrap() >= &28);
+    assert!(ntok(&view) <= 200);
+}
+
+/// The contract's level 2 for prose: a paragraph that repeats one shown earlier, exactly, is replaced by a pointer to
+/// it (scraped pages repeat disclaimers and navigation). None when nothing repeats.
+pub fn fold_repeated_paragraphs(text: &str) -> Option<(String, usize)> {
+    let bs = blocks(text);
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut folded = 0;
+    let mut out: Vec<String> = Vec::new();
+    for b in &bs {
+        let t = b.lines.join("\n");
+        if text::len(&t) >= 80 && !is_heading(b) {
+            if let Some(first) = seen.get(&t) {
+                out.push(format!("[same paragraph as line {first} above]"));
+                folded += 1;
+                continue;
+            }
+            seen.insert(t.clone(), b.first);
+        }
+        out.push(t);
+    }
+    if folded == 0 { None } else { Some((out.join("\n\n"), folded)) }
+}

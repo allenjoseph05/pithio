@@ -1,0 +1,70 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First public release.
+
+- Shortens the tool output of coding agents before the model reads it: JSON from APIs and MCP connectors (compact
+  numbered tables; every item when the result fits 6,000 tokens, otherwise capped lists with value counts over every
+  item), CSV, logs and GitHub Actions logs, test runners,
+  compiler diagnostics, git log and diff, stack traces, web pages (main content as Markdown), browser accessibility
+  snapshots. Source code and short outputs are left alone.
+- Tables (CSV, SQL results) whose columns repeat over consecutive rows are written once per group of rows, losslessly:
+  every value stays visible, checked by decoding before use; a table too large to show whole names every group with
+  its rows. Every shortened output states its level: lossless, every item or kind shown, or focused.
+- Long documents (web pages, Markdown, plain text) too large to show whole get an outline: every heading and every
+  paragraph by its first sentence, with the lines that hold the rest; with a focus, the most relevant paragraphs.
+- Large source files read but not edited (fetched from a repository or a URL) get an outline: every definition with
+  its exact line number. Local files the agent may edit, diffs and search results always pass whole.
+- Space-aligned tables (`kubectl get`, `docker ps`, `tasklist`, PowerShell tables, right-aligned numbers included)
+  and JSON Lines are read as tables and records; CSV exports with title lines above the header and fully quoted
+  fields are grouped exactly. A table too large to show whole lists the rows not shown by name, and its short view
+  fits the same budget as everything else.
+- A log too large for its repeats-only view gets a digest within the budget: every line naming a problem, the first
+  line of every kind of line (or, for very long lines, every kind as a template with its count and lines), the
+  addresses in what is not shown, and line numbers for every gap.
+- Deeply nested JSON (SBOMs, package metadata, GeoJSON) fits the budget too: lists inside the data and large keyed
+  collections are cut to the most entries that fit, each cut saying how many were left out and how to fetch them;
+  records keep every field unless nothing else fits.
+- Config, markup and build files (YAML, TOML, INI, XML, Makefiles) are recognised by their own syntax and never folded
+  like logs: whole when they fit, otherwise every line down to the indentation that fits, with its line number.
+- Field-structured lines (access logs, `ls -l` listings) are never folded like logs: whole when they fit, otherwise
+  exact counts of every value per field, every problem line and every line with a rare value (rarest first), and the
+  addresses and names of the lines not shown.
+- Search results (`grep -rn`, `git grep -n`, `rg -n`): grouped by file losslessly (each path once); when too large,
+  every file with its match count and line numbers and the first matches of each.
+- Stores the full output locally for one day; the agent fetches what was removed with `pithio more` (an item, a
+  record, a field, matching lines, or a page; lists inside the data with `--path`).
+- Hooks for Claude Code, GitHub Copilot CLI, Codex CLI, Gemini CLI and Cursor (`pithio init --agent ...`); an MCP
+  gateway for any MCP client (`pithio init`, `pithio serve`); `pithio run` for any shell command; `pithio rules`
+  for agents without hooks.
+- `pithio doctor` checks the installation; `pithio stats` shows what was shortened; `pithio forget` deletes the
+  stored originals.
+- `pithio show` lists recent shortened outputs and shows one next to what was removed (`--original` for the full
+  output); `pithio audit` checks the stored outputs: answer lines kept, tables decode exactly, same input gives the
+  same output, originals intact.
+- `pithio dashboard`: a page on this computer only: tokens saved over time by source, every shortened output next to
+  its original, model usage and spend, agent setup commands, a pause switch, how long originals are kept (1, 7 or 30
+  days), and a button to delete stored originals.
+- `pithio off` / `pithio on` pause and resume shortening for every agent, or one with `--agent`; `pithio status`; `pithio uninstall
+  --agent NAME` removes an agent's hook and keeps the user's settings.
+- Safe mode: outputs that look like they hold a secret are never stored.
+- `pithio q HANDLE QUERY`: exact answers over a stored output (SQL, or `count`, `find`, `grep`, `contains`), for JSON,
+  CSV, logs, search results, config files and documents; `pithio grep [HANDLE] TEXT` for matching lines.
+- A command run again with byte-identical output gets one line pointing to the earlier run instead of the output again.
+- Prebuilt binaries for Windows x64, macOS (Apple Silicon and Intel) and Linux (x64 and ARM64).
+
+- `pithio diagnose` and the dashboard's Usage page: where an agent's tokens and money go (exact bill from Claude Code's
+  session files at list prices, split by part) and the waste in it (cache rebuilds by cause, outputs pithio would
+  shorten, large outputs carried after use, repeats, possible loops).
+- Fixed: recovery output (`pithio more`) is never shortened again; source files read inside compound shell commands
+  are recognised as source.
+- `pithio proxy`: a local pass-through proxy for the Anthropic API that records each call's exact bill and what the
+  request was made of (counts only); with `--shrink` it also shortens complete and repeats-only tool results in the
+  newest turn. `pithio diagnose --source api` and the Usage page show its calls.
+- `pithio.wrap(client)` for the Anthropic and OpenAI SDKs in Python and Node: shortens tool results in every request,
+  adds the `pithio_more` recovery tool, records each call's bill. Node also gains `compressMessages`, `item`,
+  `recoveryTool` and `handleToolCall`. Call records (proxy and libraries) now go to `~/.pithio/calls.jsonl`;
+  `pithio diagnose --source api` reads them.
+- OpenAI Responses API in `wrap` (Python and Node); Vercel AI SDK middleware `aiSdkMiddleware()` with
+  `aiSdkRecoveryTool` (Node).

@@ -1,0 +1,16 @@
+# Architecture decision records
+
+Why pithio behaves as it does. The code has no comments explaining decisions; they are here.
+
+- [0001-contract-levels](0001-contract-levels.md)
+- [0002-budgets-and-agent-limits](0002-budgets-and-agent-limits.md)
+- [0003-cache-safety-and-determinism](0003-cache-safety-and-determinism.md)
+- [0004-shape-detection-order](0004-shape-detection-order.md)
+- [0005-json-views](0005-json-views.md)
+- [0006-logs-and-ci](0006-logs-and-ci.md)
+- [0007-tables](0007-tables.md)
+- [0008-safe-mode](0008-safe-mode.md)
+- [0009-query-engine](0009-query-engine.md)
+- [0010-compatibility-with-the-reference-engine](0010-compatibility-with-the-reference-engine.md)
+- [0011-store-and-recovery](0011-store-and-recovery.md)
+- [0012-documents-and-source](0012-documents-and-source.md)

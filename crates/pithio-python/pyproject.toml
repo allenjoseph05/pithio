@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+# Distribution name to be decided before publishing (the `pithio` name on PyPI currently carries the CLI wheel).
+name = "pithio-sdk"
+description = "Shorter context for AI applications, without losing the answer: local, recoverable, measured."
+requires-python = ">=3.10"
+license = { file = "../../LICENSE.md" }
+readme = "README.md"
+dynamic = ["version"]
+classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
+
+[project.optional-dependencies]
+langchain = ["langchain-core>=0.3"]
+llamaindex = ["llama-index-core>=0.12"]
+litellm = ["litellm>=1.50"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "pithio._native"
+features = ["pyo3/extension-module"]

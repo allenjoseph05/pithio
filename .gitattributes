@@ -1,0 +1,15 @@
+* -text
+
+# Language statistics: only the product (crates/) counts. Test data, results, benchmark tooling, experiments and
+# the frozen Python reference engine are excluded from GitHub's language bar.
+data/** linguist-vendored
+results/** linguist-documentation
+reports/** linguist-documentation
+research_notes/** linguist-documentation
+docs/** linguist-documentation
+bench/** linguist-vendored
+tests/** linguist-vendored
+prototype/** linguist-vendored
+exp*/** linguist-vendored
+tools/** linguist-vendored
+pithio/** linguist-vendored

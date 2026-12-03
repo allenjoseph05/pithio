@@ -1,0 +1,72 @@
+name: ci
+
+# Code changes only (docs and results commits do not run it). Linux on every push; macOS and Windows count 10x and 2x
+# against a private repo's Actions minutes, so they run by hand (Actions -> ci -> Run workflow, "all systems") and
+# before a release.
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/**", "tools/comments/**"]
+  pull_request:
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/workflows/**", "tools/comments/**"]
+  workflow_dispatch:
+    inputs:
+      all_systems:
+        description: "Also run on macOS and Windows"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.all_systems && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: cargo build --release -p pithio
+      - name: Lint
+        run: cargo clippy --release -p pithio-core -p pithio -- -D warnings
+      - name: No new comments (ratchet; tools/comments/README.md)
+        run: python tools/comments/comments.py check
+      - name: Test
+        run: cargo test --release -p pithio-core -p pithio
+      - name: Smoke test the binary
+        shell: bash
+        run: |
+          bin=target/release/pithio
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --help
+          "$bin" doctor
+          python -c "import json; print(json.dumps([{'id': i, 'name': 'item %d' % i} for i in range(3000)]))" > items.json  # too large for a complete view: the focused view is tested
+          "$bin" run -- python -c "print(open('items.json').read())" > out.txt
+          head -c 400 out.txt
+          grep -q "showing only" out.txt
+          # what was shortened is listed, shown next to what was removed, and passes the audit
+          "$bin" show | tee show.txt
+          handle=$(awk 'NR==2 {print $(NF-1)}' show.txt)
+          "$bin" show "$handle" | grep -q "what the agent was given"
+          "$bin" audit
+          # the agents' own shells (what the Codex / Gemini pre-hooks run): bash -c / bash -lc on Unix, PowerShell on Windows
+          if [ "$RUNNER_OS" = "Windows" ]; then shells="powershell powershell-noprofile"; else shells="bash bash-login"; fi
+          for sh in $shells; do
+            hex=$(python -c "print('python -c \"print(open(\'items.json\').read())\"'.encode().hex())")
+            "$bin" run --shell "$sh" --hex "$hex" > "out_$sh.txt"
+            grep -q "showing only" "out_$sh.txt" || { echo "shell wrapper $sh did not shorten"; head -c 400 "out_$sh.txt"; exit 1; }
+            echo "shell wrapper $sh ok"
+          done

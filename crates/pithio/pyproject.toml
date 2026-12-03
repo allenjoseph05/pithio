@@ -1,0 +1,25 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pithio"
+description = "Shorter tool output for AI coding agents, without losing the answer"
+readme = "../../README.md"
+requires-python = ">=3.8"
+license = { file = "../../LICENSE.md" }
+keywords = ["ai", "agents", "llm", "tokens", "claude-code", "mcp"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Rust",
+  "Topic :: Software Development",
+]
+dynamic = ["version"]
+
+[tool.maturin]
+# The wheel carries the `pithio` command (the Rust binary), installed on PATH by pip.
+bindings = "bin"
+manifest-path = "Cargo.toml"
+strip = true

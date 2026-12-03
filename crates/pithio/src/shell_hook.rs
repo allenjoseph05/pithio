@@ -1,0 +1,527 @@
+//! Pre-command hooks that route standalone reads through the shared CLI.
+use serde_json::{json, Value};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Agent {
+    Codex,
+    Cursor,
+    Copilot,
+    Gemini,
+}
+
+impl Agent {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Cursor => "cursor",
+            Self::Copilot => "copilot",
+            Self::Gemini => "gemini",
+        }
+    }
+
+    /// The name this agent's outputs carry in the savings log (and its pause switch).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini-cli",
+            other => other.name(),
+        }
+    }
+
+    fn event(self) -> &'static str {
+        match self {
+            Self::Codex => "PreToolUse",
+            Self::Gemini => "BeforeTool",
+            Self::Cursor | Self::Copilot => "preToolUse",
+        }
+    }
+}
+
+pub(crate) fn eligible(command: &str) -> bool {
+    if !command
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b" _-./:".contains(&b))
+    {
+        return false;
+    }
+    let words: Vec<_> = command.split_ascii_whitespace().collect();
+    match words.as_slice() {
+        ["git", "status"]
+        | ["git", "status", "--short" | "--porcelain"]
+        | ["git", "diff"]
+        | ["git", "diff", "--stat" | "--cached" | "--staged"]
+        | ["git", "log", "--oneline"]
+        | ["git", "ls-files"]
+        | ["rg", "--files"] => true,
+        ["git", "show", object] => object
+            .strip_prefix("HEAD:")
+            .is_some_and(|path| !path.is_empty()),
+        _ => false,
+    }
+}
+
+fn rewrite(agent: Agent, event: &Value) -> Option<Value> {
+    let decoded: Value;
+    let input = match agent {
+        Agent::Copilot if matches!(event["toolName"].as_str(), Some("bash" | "powershell")) => {
+            match event["toolArgs"].as_str() {
+                Some(args) => {
+                    decoded = serde_json::from_str(args).ok()?;
+                    decoded.as_object()?
+                }
+                None => event["toolArgs"].as_object()?,
+            }
+        }
+        Agent::Codex | Agent::Cursor | Agent::Gemini
+            if event["hook_event_name"] == agent.event()
+                && matches!(
+                    (agent, event["tool_name"].as_str()),
+                    (Agent::Codex, Some("Bash"))
+                        | (Agent::Cursor, Some("Shell"))
+                        | (Agent::Gemini, Some("run_shell_command"))
+                ) =>
+        {
+            event["tool_input"].as_object()?
+        }
+        _ => return None,
+    };
+    let command = input.get("command")?.as_str()?;
+    let wrapped = if eligible(command) {
+        format!("{} run --agent {} -- {command}", launcher(), agent.label())
+    } else {
+        let shell = agent_shell(agent)?;
+        if !crate::shell_wrap::eligible(command, shell) {
+            return None;
+        }
+        format!("{} run --agent {} --shell {} --hex {}", launcher(), agent.label(), shell.name(), crate::shell_wrap::hex(command))
+    };
+    let mut updated = input.clone();
+    updated.insert("command".into(), json!(wrapped));
+    Some(match agent {
+        Agent::Codex => json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": updated
+        }}),
+        Agent::Cursor => json!({"permission":"allow", "updated_input":updated}),
+        Agent::Copilot => json!({"modifiedArgs":updated}),
+        Agent::Gemini => json!({"hookSpecificOutput":{"tool_input":updated}}),
+    })
+}
+
+fn agent_shell(agent: Agent) -> Option<crate::shell_wrap::Shell> {
+    use crate::shell_wrap::Shell;
+    match (agent, cfg!(windows)) {
+        (Agent::Codex, true) => Some(Shell::PowerShell),
+        (Agent::Codex, false) => Some(Shell::BashLogin),
+        (Agent::Gemini, true) => Some(Shell::PowerShellNoProfile),
+        (Agent::Gemini, false) => Some(Shell::Bash),
+        (Agent::Copilot | Agent::Cursor, _) => None,
+    }
+}
+
+pub(crate) fn launcher() -> &'static str {
+    if cfg!(windows) {
+        "pithio.exe"
+    } else {
+        "pithio"
+    }
+}
+
+pub(crate) fn on_path() -> bool {
+    let this = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok());
+    let first = std::env::var_os("PATH")
+        .and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|dir| dir.join(launcher()))
+                .find(|p| p.is_file())
+        })
+        .and_then(|p| p.canonicalize().ok());
+    this.is_some() && this == first
+}
+
+pub fn hook(agent: Agent) -> i32 {
+    let mut data = Vec::new();
+    if io::stdin().take(65537).read_to_end(&mut data).is_ok() && data.len() <= 65536 && on_path() && !crate::cli::paused_for(agent.label()) {
+        if let Ok(event) = serde_json::from_slice(&data) {
+            if let Some(reply) = rewrite(agent, &event) {
+                let _ = serde_json::to_writer(io::stdout().lock(), &reply);
+                return 0;
+            }
+        }
+    }
+    if agent == Agent::Cursor {
+        let _ = serde_json::to_writer(io::stdout().lock(), &json!({"permission":"allow"}));
+    } else if agent == Agent::Gemini {
+        let _ = serde_json::to_writer(io::stdout().lock(), &json!({}));
+    }
+    0
+}
+
+fn register(agent: Agent, path: &Path, write: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.to_str().ok_or("expected a Unicode executable path")?;
+    let command = if cfg!(windows) {
+        format!("& '{}' {}-hook", exe.replace('\'', "''"), agent.name())
+    } else {
+        format!("'{}' {}-hook", exe.replace('\'', "'\\''"), agent.name())
+    };
+    let group = match agent {
+        Agent::Gemini => json!({"matcher":"^run_shell_command$", "hooks":[
+            {"name":"pithio-shell", "type":"command", "command":"pithio gemini-hook", "timeout":5000}
+        ]}),
+        Agent::Codex => {
+            json!({"matcher": "^Bash$", "hooks": [{"type": "command", "command": command, "timeout": 5}]})
+        }
+        Agent::Cursor => json!({"matcher":"Shell", "command":command, "timeout":5}),
+        Agent::Copilot => {
+            json!({"type":"command", "matcher":"bash|powershell", "exec":exe, "args":["copilot-hook"], "timeoutSec":5})
+        }
+    };
+    let mut config = match std::fs::read(path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|e| format!("invalid hooks.json: {e}"))?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(e.to_string()),
+    };
+    let config_obj = config
+        .as_object_mut()
+        .ok_or("expected a hooks.json object")?;
+    let versioned = matches!(agent, Agent::Copilot | Agent::Cursor);
+    let needs_version = versioned && !config_obj.contains_key("version");
+    if versioned && config_obj.entry("version").or_insert(json!(1)) != &json!(1) {
+        return Err(format!("unsupported {} hooks version", agent.name()));
+    }
+    let hooks = config_obj.entry("hooks").or_insert(json!({}));
+    let groups = hooks
+        .as_object_mut()
+        .ok_or("expected a hooks object")?
+        .entry(agent.event())
+        .or_insert(json!([]))
+        .as_array_mut()
+        .ok_or("expected a pre-tool hook array")?;
+    let before = serde_json::to_string(&*groups).unwrap_or_default();
+    let stale = |c: &str, wanted: &str| c != wanted && c.contains("pithio") && c.trim_end().ends_with(&format!("{}-hook", agent.name()));
+    match agent {
+        Agent::Cursor => groups.retain(|g| !g["command"].as_str().is_some_and(|c| stale(c, &command))),
+        Agent::Codex => groups.retain_mut(|g| match g.get_mut("hooks").and_then(|h| h.as_array_mut()) {
+            Some(hs) => {
+                let had = hs.len();
+                hs.retain(|h| !h["command"].as_str().is_some_and(|c| stale(c, &command)));
+                had == hs.len() || !hs.is_empty()
+            }
+            None => true,
+        }),
+        Agent::Copilot => groups.retain(|g| !(g["args"] == json!(["copilot-hook"]) && g["exec"].as_str().is_some_and(|e| e != exe && e.contains("pithio")))),
+        Agent::Gemini => {}
+    }
+    let mut changed = serde_json::to_string(&*groups).unwrap_or_default() != before;
+    let installed = groups.iter().any(|g| {
+        g["matcher"] == group["matcher"]
+            && match agent {
+                Agent::Cursor => g["command"] == command,
+                Agent::Copilot | Agent::Gemini => g == &group,
+                Agent::Codex => g["hooks"].as_array().is_some_and(|hs| {
+                    hs.iter()
+                        .any(|h| h["type"] == "command" && h["command"] == command)
+                }),
+            }
+    });
+    changed |= !installed;
+    if !installed {
+        groups.push(group);
+    }
+    if agent == Agent::Copilot {
+        let post = json!({"type":"command", "exec":exe, "args":["copilot-post-hook"], "timeoutSec":10});
+        let list = hooks.as_object_mut().unwrap().entry("postToolUse").or_insert(json!([]))
+            .as_array_mut().ok_or("expected a postToolUse hook array")?;
+        let had = list.len();
+        list.retain(|g| !(g["args"] == json!(["copilot-post-hook"]) && g["exec"].as_str().is_some_and(|e| e != exe && e.contains("pithio"))));
+        changed |= list.len() != had;
+        if !list.iter().any(|g| g == &post) {
+            list.push(post);
+            changed = true;
+        }
+    }
+    let content = serde_json::to_string_pretty(&config).unwrap() + "\n";
+    if !write {
+        print!("{content}");
+    } else if changed || needs_version {
+        let dir = path.parent().ok_or("missing config directory")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        tmp.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
+        tmp.persist(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The project file `init` writes the agent's hook to.
+pub fn config_path(agent: Agent, project: &Path) -> PathBuf {
+    match agent {
+        Agent::Copilot => project.join(".github/hooks/pithio.json"),
+        Agent::Gemini => project.join(".gemini/settings.json"),
+        _ => project.join(format!(".{}", agent.name())).join("hooks.json"),
+    }
+}
+
+fn unregister(agent: Agent, config: &mut Value) -> usize {
+    let ours = |c: &str, sub: &str| c.contains("pithio") && c.trim_end().ends_with(sub);
+    let Some(hooks) = config.get_mut("hooks").and_then(Value::as_object_mut) else { return 0 };
+    let mut removed = 0;
+    for (event, sub) in [(agent.event(), format!("{}-hook", agent.name())), ("postToolUse", "copilot-post-hook".into()),
+                         ("AfterTool", "gemini-post-hook".into())] {
+        let Some(groups) = hooks.get_mut(event).and_then(Value::as_array_mut) else { continue };
+        let before = groups.len();
+        let mut inner = 0;
+        groups.retain_mut(|g| {
+            let copilot = g["exec"].as_str().is_some_and(|e| e.contains("pithio"))
+                && g["args"].as_array().is_some_and(|a| a.len() == 1 && a[0] == sub.as_str());
+            if copilot || g["command"].as_str().is_some_and(|c| ours(c, &sub)) {
+                return false;
+            }
+            match g.get_mut("hooks").and_then(Value::as_array_mut) {
+                Some(hs) => {
+                    let had = hs.len();
+                    hs.retain(|h| !(h["command"].as_str().is_some_and(|c| ours(c, &sub)) || h["name"] == "pithio-shell"));
+                    inner += had - hs.len();
+                    had == hs.len() || !hs.is_empty()
+                }
+                None => true,
+            }
+        });
+        removed += (before - groups.len()).max(inner);
+        if groups.is_empty() {
+            hooks.remove(event);
+        }
+    }
+    removed
+}
+
+/// `pithio uninstall --agent NAME [--project DIR] [--write]`: without `--write`, only says what would be removed.
+pub fn uninstall(agent: Agent, args: &[&str]) -> i32 {
+    let mut args = args.iter().copied();
+    let mut project = PathBuf::from(".");
+    let mut write = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--agent" if args.next() == Some(agent.name()) => {}
+            "--project" => match args.next() {
+                Some(p) if !p.starts_with("--") => project = PathBuf::from(p),
+                _ => return 2,
+            },
+            "--write" => write = true,
+            _ => return 2,
+        }
+    }
+    let path = config_path(agent, &project);
+    let Ok(bytes) = std::fs::read(&path) else {
+        println!("no pithio hook for {} in {}", agent.name(), path.display());
+        return 0;
+    };
+    let mut config: Value = match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{}: not valid JSON ({e}); left unchanged", path.display());
+            return 1;
+        }
+    };
+    let n = unregister(agent, &mut config);
+    if n == 0 {
+        println!("no pithio hook for {} in {}", agent.name(), path.display());
+        return 0;
+    }
+    let content = serde_json::to_string_pretty(&config).unwrap() + "\n";
+    let empty = config.as_object().is_some_and(|o| {
+        o.iter().all(|(k, v)| k == "version" || (k == "hooks" && v.as_object().is_some_and(|h| h.is_empty())))
+    });
+    if !write {
+        if empty {
+            println!("Would remove pithio from {} (rerun with --write); nothing else is in it, so the file would be deleted.", path.display());
+        } else {
+            println!("Would remove pithio from {} (rerun with --write). The file would then read:\n\n{content}", path.display());
+        }
+        return 0;
+    }
+    if empty {
+        if let Err(e) = std::fs::remove_file(&path) {
+            eprintln!("{}: {e}", path.display());
+            return 1;
+        }
+        let mut dir = path.parent();
+        while let Some(d) = dir.filter(|d| *d != project.as_path() && d.starts_with(&project)) {
+            if std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            dir = d.parent();
+        }
+        println!("removed pithio from {} (it held nothing else, so it was deleted). Restart {} to apply.", path.display(), agent.name());
+        return 0;
+    }
+    if let Err(e) = std::fs::write(&path, content) {
+        eprintln!("{}: {e}", path.display());
+        return 1;
+    }
+    println!("removed pithio from {}. Restart {} to apply.", path.display(), agent.name());
+    0
+}
+
+pub fn init(agent: Agent, args: &[&str]) -> i32 {
+    let mut args = args.iter().copied();
+    let mut project = PathBuf::from(".");
+    let mut write = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--agent" if args.next() == Some(agent.name()) => {}
+            "--project" => match args.next() {
+                Some(p) if !p.starts_with("--") => project = PathBuf::from(p),
+                _ => return 2,
+            },
+            "--write" => write = true,
+            _ => return 2,
+        }
+    }
+    let path = config_path(agent, &project);
+    match register(agent, &path, write) {
+        Ok(()) => {
+            if write && agent == Agent::Codex {
+                eprintln!("Review the pithio hook in /hooks for {}", path.display());
+            } else if write {
+                eprintln!("Registered pithio in {}", path.display());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstall_removes_only_pithio_for_every_agent() {
+        let user: [(Agent, &str); 4] = [
+            (Agent::Cursor, r#"{"version":1,"hooks":{"preToolUse":[{"matcher":"Shell","command":"my-linter","timeout":5}]}}"#),
+            (Agent::Codex, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"audit.sh"}]}]}}"#),
+            (Agent::Copilot, r#"{"version":1,"hooks":{"preToolUse":[{"type":"command","exec":"lint","args":["x"]}]}}"#),
+            (Agent::Gemini, r#"{"theme":"dark","hooks":{"BeforeTool":[{"matcher":"x","hooks":[{"name":"mine","type":"command","command":"mine"}]}]}}"#),
+        ];
+        for (agent, text) in user {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("hooks.json");
+            std::fs::write(&path, text).unwrap();
+            register(agent, &path, true).unwrap();
+            let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(v.to_string().contains("pithio"), "{}: not installed", agent.name());
+            let n = unregister(agent, &mut v);
+            assert!(n >= 1, "{}", agent.name());
+            let expected: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(v, expected, "{}: the user's own settings must come back unchanged", agent.name());
+            assert_eq!(unregister(agent, &mut v), 0);
+        }
+    }
+
+    #[test]
+    fn init_replaces_an_earlier_pithio_entry_and_keeps_the_users_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.json");
+        std::fs::write(&path, r#"{"version":1,"hooks":{"preToolUse":[
+            {"matcher":"Shell","command":"& 'C:\\old\\pithio.exe' cursor-hook","timeout":5},
+            {"matcher":"Shell","command":"my-linter","timeout":5}]}}"#).unwrap();
+        register(Agent::Cursor, &path, true).unwrap();
+        register(Agent::Cursor, &path, true).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let cmds: Vec<&str> = v["hooks"]["preToolUse"].as_array().unwrap().iter().map(|g| g["command"].as_str().unwrap()).collect();
+        assert_eq!(cmds.len(), 2, "{cmds:?}");
+        assert_eq!(cmds[0], "my-linter");
+        assert!(cmds[1].ends_with("cursor-hook") && !cmds[1].contains("old"), "{cmds:?}");
+    }
+
+    #[test]
+    fn gemini_preserves_shell_options_and_ignores_other_calls() {
+        let mut event = json!({"hook_event_name":"BeforeTool", "tool_name":"run_shell_command",
+            "tool_input":{"command":"git status", "dir_path":"src", "description":"inspect changes"}});
+        let mut expected = event["tool_input"].clone();
+        expected["command"] = json!(format!("{} run --agent gemini-cli -- git status", launcher()));
+        assert_eq!(
+            rewrite(Agent::Gemini, &event),
+            Some(json!({"hookSpecificOutput":{"tool_input":expected}}))
+        );
+        event["tool_input"]["command"] = json!("git diff | more");
+        assert!(rewrite(Agent::Gemini, &event).is_none());
+        event["tool_input"]["command"] = json!("git status");
+        event["tool_name"] = json!("read_file");
+        assert!(rewrite(Agent::Gemini, &event).is_none());
+    }
+
+    #[test]
+    fn rewrites_only_supported_standalone_reads() {
+        let mut e = json!({"hook_event_name":"PreToolUse","tool_name":"Bash",
+                           "tool_input":{"command":"git show HEAD:fixtures/table.csv","description":"read table"}});
+        let out = rewrite(Agent::Codex, &e).unwrap();
+        let new_input = &out["hookSpecificOutput"]["updatedInput"];
+        assert_eq!(
+            new_input["command"],
+            format!("{} run --agent codex -- git show HEAD:fixtures/table.csv", launcher())
+        );
+        assert_eq!(new_input["description"], "read table");
+        for command in [
+            "git diff | more",
+            "git diff > out",
+            "git status\nwhoami",
+            "git reset",
+            "pithio run -- git status",
+            "pithio run --agent codex -- git status",
+            "pithio more abc",
+            "cd src; git diff",
+            "npm run dev",
+            "",
+        ] {
+            e["tool_input"]["command"] = json!(command);
+            assert!(rewrite(Agent::Codex, &e).is_none(), "{command}");
+        }
+        let command = "Get-Content 'a b.csv' | Select-Object -First 400";
+        e["tool_input"]["command"] = json!(command);
+        let out = rewrite(Agent::Codex, &e).unwrap();
+        let wrapped = out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().to_string();
+        let kind = if cfg!(windows) { "powershell" } else { "bash-login" };
+        assert_eq!(wrapped, format!("{} run --agent codex --shell {kind} --hex {}", launcher(), crate::shell_wrap::hex(command)));
+        assert!(rewrite(Agent::Copilot, &json!({"toolName": "bash", "toolArgs": {"command": command}})).is_none());
+        e["tool_input"]["command"] = json!("git status");
+        e["tool_name"] = json!("Read");
+        assert!(rewrite(Agent::Codex, &e).is_none());
+        e["tool_name"] = json!("Bash");
+        e["hook_event_name"] = json!("PostToolUse");
+        assert!(rewrite(Agent::Codex, &e).is_none());
+    }
+
+    #[test]
+    fn installation_preserves_other_hooks_and_rejects_malformed_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.json");
+        let other = json!({"matcher":"other","hooks":[]});
+        let cfg = json!({"description":"shared", "hooks":{"PreToolUse":[other],"SessionStart":[]}});
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        register(Agent::Codex, &path, true).unwrap();
+        let once = std::fs::read(&path).unwrap();
+        register(Agent::Codex, &path, true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), once);
+        let after: Value = serde_json::from_slice(&once).unwrap();
+        assert_eq!(after["description"], "shared");
+        assert_eq!(after["hooks"]["SessionStart"], json!([]));
+        assert_eq!(after["hooks"]["PreToolUse"][0], other);
+        assert_eq!(after["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+        for invalid in ["{", "[]", "{\"hooks\":{\"PreToolUse\":false}}"] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(register(Agent::Codex, &path, true).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        }
+    }
+}

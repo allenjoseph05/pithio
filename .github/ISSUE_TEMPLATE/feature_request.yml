@@ -1,0 +1,15 @@
+name: Feature or coverage request
+description: An output type, command, agent or connector pithio should handle.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should pithio handle, and in which agent?
+      description: For a new output type, a real (anonymised) example helps most.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: How often does it come up in your work?
