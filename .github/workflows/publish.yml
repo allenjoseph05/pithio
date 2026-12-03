@@ -143,8 +143,6 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, key: win32-x64, lib: pithio_node.dll }
-          - { os: macos-latest, target: aarch64-apple-darwin, key: darwin-arm64, lib: libpithio_node.dylib }
-          - { os: macos-latest, target: x86_64-apple-darwin, key: darwin-x64, lib: libpithio_node.dylib }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, key: linux-x64, lib: libpithio_node.so, cross: true }
           - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, key: linux-arm64, lib: libpithio_node.so, cross: true }
     steps:
@@ -169,9 +167,37 @@ jobs:
           path: out/pithio.node
           if-no-files-found: error
 
+  node-native-macos:
+    name: node SDK native macOS (Apple Silicon and Intel)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release -p pithio-node --target $t; done
+          mkdir -p out/darwin-arm64 out/darwin-x64
+          cp target/aarch64-apple-darwin/release/libpithio_node.dylib out/darwin-arm64/pithio.node
+          cp target/x86_64-apple-darwin/release/libpithio_node.dylib out/darwin-x64/pithio.node
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-native-darwin-arm64
+          path: out/darwin-arm64/pithio.node
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-native-darwin-x64
+          path: out/darwin-x64/pithio.node
+          if-no-files-found: error
+
   node-sdk:
     name: node SDK packages (@pithio/node and @pithio/node-<platform>)
-    needs: node-native
+    needs: [node-native, node-native-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: read
