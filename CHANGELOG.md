@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1 (2026-12-03)
+
+- Node SDK on npm: `npm install @pithio/node` (`wrap`, `compress`, `query`, `more`, Vercel AI SDK middleware), with a
+  native module for Windows x64, macOS (Apple Silicon and Intel) and Linux x64 and ARM64.
+- Releases publish to PyPI and npm from GitHub with trusted publishing (no stored tokens).
+
+## 0.1.0 (2026-12-03)
 
 First public release.
 

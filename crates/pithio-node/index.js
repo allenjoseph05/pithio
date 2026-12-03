@@ -1,6 +1,20 @@
 'use strict';
 
-const native = require('./pithio.node');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function loadNative() {
+  const local = path.join(__dirname, 'pithio.node');
+  if (fs.existsSync(local)) return require(local);
+  const pkg = `@pithio/node-${process.platform}-${process.arch}`;
+  try {
+    return require(`${pkg}/pithio.node`);
+  } catch (err) {
+    throw new Error(`pithio: no native build for ${process.platform} ${process.arch}; supported: Windows x64, macOS (Apple Silicon, Intel), Linux x64 and ARM64 with glibc (${err.message})`);
+  }
+}
+
+const native = loadNative();
 
 function checkText(name, value) {
   if (typeof value !== 'string') throw new TypeError(`${name} must be a string`);

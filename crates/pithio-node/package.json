@@ -1,14 +1,38 @@
 {
   "name": "@pithio/node",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.1",
+  "description": "Shorter context for AI applications, without losing the answer: local, recoverable, measured.",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/allenjoseph05/pithio.git",
+    "directory": "crates/pithio-node"
+  },
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "pithio.node"],
-  "engines": { "node": ">=20" },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "LICENSE.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "napi build --release --dts native.d.ts"
   },
-  "napi": { "binaryName": "pithio" },
-  "devDependencies": { "@napi-rs/cli": "^3.0.0" }
+  "napi": {
+    "binaryName": "pithio"
+  },
+  "optionalDependencies": {
+    "@pithio/node-win32-x64": "0.1.1",
+    "@pithio/node-darwin-arm64": "0.1.1",
+    "@pithio/node-darwin-x64": "0.1.1",
+    "@pithio/node-linux-x64": "0.1.1",
+    "@pithio/node-linux-arm64": "0.1.1"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.0.0"
+  }
 }
