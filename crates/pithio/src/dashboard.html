@@ -171,6 +171,9 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--hover); pa
 .chip.off { background: var(--hover); color: var(--muted); }
 .gone-note { justify-self: end; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .out.gone { cursor: default; opacity: .62; }
+.out.same .pct { color: var(--muted); font-weight: 500; }
+.activity-filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.show-all { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 .out.gone:hover { background: transparent; }
 .mini-switch { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; font-size: 12.5px; color: var(--ink-2); padding: 0; }
 .mini-switch .knob { width: 28px; height: 16px; border-radius: 99px; background: var(--read); position: relative; }
@@ -274,10 +277,12 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--hover); pa
 
   <section class="panel" data-panel="outputs" hidden>
     <div class="overview-heading"><h1>Activity</h1>
-      <input type="search" id="q" placeholder="Search by tool, source or method" aria-label="Search outputs"></div>
+      <div class="activity-filters">
+        <label class="show-all"><input type="checkbox" id="unchanged"> Show unchanged</label>
+        <input type="search" id="q" placeholder="Search by tool, source or method" aria-label="Search outputs"></div></div>
     <div class="card">
-      <h2>Shortened outputs</h2>
-      <p class="hint">Originals and compressed views are stored locally for one day.</p>
+      <h2 id="otitle">Shortened outputs</h2>
+      <p class="hint">Originals of shortened outputs are kept on this computer for the time set in Settings.</p>
       <div class="list" id="all"></div>
       <div class="page-controls" id="opages" hidden>
         <button class="btn" id="oprev" type="button">Previous</button>
@@ -442,6 +447,13 @@ function kind(m) {
     ["shaped", "JSON data", "shown as compact tables", "json"], ["table-capped", "Table", "rows past the limit removed", "json"],
     ["html->markdown", "Web page", "main content as Markdown", "web"], ["doctree->markdown", "Document", "converted to Markdown", "note"],
     ["prose-selected", "Text", "most relevant parts kept", "note"]];
+  if (m.startsWith("passthrough")) {
+    const why = (m.match(/^passthrough\((.*)\)$/) || [])[1] || "";
+    const reasons = [["short", "too short to need it"], ["no gain", "shortening would not help"], ["local file", "source file kept whole"],
+      ["recovery", "an original fetched back"], ["over the agent", "over the agent's limit even when shortened"]];
+    const r = reasons.find(([k]) => why.startsWith(k));
+    return { title: "Output", how: "left as is" + (r ? ": " + r[1] : ""), icon: "term" };
+  }
   const hit = map.find(([k]) => m.startsWith(k)) || [m, "Output", m, "term"];
   let how = hit[2];
   if (m.includes("+capped")) how += ", long list capped";
@@ -453,20 +465,22 @@ function kind(m) {
 let DATA = null, activeTab = "overview", connectionLost = false;
 
 function outputList(rs, filtered) {
-  if (!rs.length) return [el("div", { class: "empty", text: filtered ? "No matching outputs." : "No shortened outputs." })];
+  if (!rs.length) return [el("div", { class: "empty", text: filtered ? "No matching outputs." : $("#unchanged").checked ? "No outputs recorded yet." : "No shortened outputs." })];
   const maxIn = Math.max(...rs.map(r => r.in));
   return rs.map(r => {
     const k = kind(r.method);
     const bar = el("div"); bar.style.width = (r.out / r.in * 100) + "%";
     const tr = el("div", { class: "tr" }, bar); tr.style.width = Math.max(18, r.in / maxIn * 100) + "%";
     const until = r.expires ? ` until ${new Date(r.expires * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
-    const chip = r.recovered ? el("span", { class: "chip back", text: "fetched back" }) : r.stored ? el("span", { class: "chip kept", text: `original kept${until}` })
+    const same = r.out >= r.in;
+    const chip = same ? el("span", { class: "gone-note", text: "unchanged" }) : r.recovered ? el("span", { class: "chip back", text: "fetched back" }) : r.stored ? el("span", { class: "chip kept", text: `original kept${until}` })
       : el("span", { class: "gone-note", text: r.handle ? "original deleted" : "not stored" });
     const parts = [
       el("div", { class: "ic" }, icon(k.icon)),
       el("div", { class: "what" }, el("b", { text: `${k.title} · ${r.tool}` }), el("span", { text: `${k.how} · ${sourceLabel(r.server)} · ${ago(r.t)}` })),
       el("div", { class: "mini" }, tr, el("span", { text: `${fmt(r.in)} → ${fmt(r.out)} tokens` })),
-      el("div", { class: "pct", text: `−${saved(r.in, r.out)}%` }), chip];
+      el("div", { class: "pct", text: same ? "0%" : `−${saved(r.in, r.out)}%` }), chip];
+    if (same) return el("div", { class: "out gone same", title: "pithio left this output as it was" }, ...parts);
     if (!r.stored) return el("div", { class: "out gone", title: r.handle ? "The original was deleted when its storage time ended" : "This output was not stored" }, ...parts);
     const b = el("button", { class: "out", type: "button", title: "Compare the original with what the agent read" }, ...parts);
     b.addEventListener("click", () => openDetail(r));
@@ -636,8 +650,9 @@ let cursors = [null], nextOutput = null, outputRequest = 0, outputPending = fals
 async function loadOutputs(pages = cursors) {
   if (!LIVE && !DATA) return;
   const q = $("#q").value.trim();
+  const unchanged = $("#unchanged").checked;
   const cursor = pages.at(-1);
-  const key = JSON.stringify([q, cursor]);
+  const key = JSON.stringify([q, unchanged, cursor]);
   const request = ++outputRequest;
   outputPending = true;
   $("#oprev").disabled = $("#onext").disabled = true;
@@ -647,10 +662,11 @@ async function loadOutputs(pages = cursors) {
     let result;
     if (LIVE) {
       const filter = new URLSearchParams({ q });
+      if (unchanged) filter.set("unchanged", "1");
       if (cursor) filter.set("before", cursor);
       result = await api("/api/outputs?" + filter);
     } else {
-      const sample = DATA.records.slice().reverse().filter(r => r.out < r.in &&
+      const sample = DATA.records.slice().reverse().filter(r => (unchanged || r.out < r.in) &&
         [r.tool, r.server, r.method].some(s => s.toLowerCase().includes(q.toLowerCase())));
       const start = cursor || 0;
       result = { rows: sample.slice(start, start + 40), next: sample.length > start + 40 ? start + 40 : null };
@@ -659,6 +675,7 @@ async function loadOutputs(pages = cursors) {
     cursors = pages;
     nextOutput = result.next;
     outputKey = key;
+    $("#otitle").textContent = unchanged ? "All outputs" : "Shortened outputs";
     $("#all").replaceChildren(...outputList(result.rows, !!q));
     $("#opages").hidden = !nextOutput && pages.length === 1;
     $("#opage").textContent = `Page ${pages.length}`;
@@ -841,6 +858,7 @@ function showTab(name) {
   if (name === "bill" && !usagePending) loadUsage(modelPage);
   scrollTo({ top: 0 });
 }
+$("#unchanged").onchange = () => { ++outputRequest; loadOutputs([null]); };
 $("#q").oninput = () => {
   ++outputRequest;
   clearTimeout(searchTimer);

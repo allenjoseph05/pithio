@@ -12,7 +12,7 @@ use std::path::Path;
 const DAY: i64 = 86400;
 const PAGE_SIZE: usize = 40;
 const RECENT_PER_SOURCE: usize = 4;
-type Counts = [u64; 5];
+type Counts = [u64; 6];
 type Buckets = BTreeMap<(i64, String), Counts>;
 
 #[derive(Default, Deserialize)]
@@ -101,16 +101,19 @@ impl Rows {
                     saved as u64,
                     1,
                     u64::from(saved > 0),
+                    if saved > 0 { line.input as u64 } else { 0 },
                 ],
                 now,
             );
         }
-        if line.input >= 0 && line.output >= 0 && saved > 0 {
-            let recent = self.recent.entry(line.server.clone()).or_default();
-            if recent.len() == RECENT_PER_SOURCE {
-                recent.pop_front();
+        if line.input >= 0 && line.output >= 0 {
+            if saved > 0 {
+                let recent = self.recent.entry(line.server.clone()).or_default();
+                if recent.len() == RECENT_PER_SOURCE {
+                    recent.pop_front();
+                }
+                recent.push_back(self.activity.len());
             }
-            recent.push_back(self.activity.len());
             self.activity.push(Record {
                 t: line.t,
                 server: line.server,
@@ -193,7 +196,7 @@ impl MeterIndex {
         self.totals = None;
     }
 
-    pub(super) fn activity(&self, store: &Store, before: Option<&str>, search: &str) -> Value {
+    pub(super) fn activity(&self, store: &Store, before: Option<&str>, search: &str, unchanged: bool) -> Value {
         let rows = &self.rows;
         let end = before
             .and_then(|s| s.split_once(':'))
@@ -206,6 +209,7 @@ impl MeterIndex {
             .iter()
             .enumerate()
             .rev()
+            .filter(|(_, row)| unchanged || row.tokens_out < row.tokens_in)
             .filter(|(_, row)| {
                 query.is_empty()
                     || [&row.server, &row.tool, &row.method].iter().any(|field| {
@@ -281,7 +285,7 @@ fn add(total: &mut Counts, counts: &Counts) {
 
 fn bucket(t: i64, source: &str, values: &Counts) -> Value {
     json!({"t": t, "source": source, "input": values[0], "read": values[1],
-        "saved": values[2], "outputs": values[3], "shortened": values[4]})
+        "saved": values[2], "outputs": values[3], "shortened": values[4], "shortened_input": values[5]})
 }
 
 #[cfg(test)]
@@ -301,20 +305,42 @@ mod tests {
         }
         let mut index = MeterIndex::default();
         index.refresh(dir.path(), now + 1);
-        let first = index.activity(&store, None, "");
+        let first = index.activity(&store, None, "", false);
         assert_eq!(first["rows"].as_array().unwrap().len(), PAGE_SIZE);
         assert_eq!(first["rows"][0]["tool"], "task-84");
         let before = first["next"].as_str();
         meter.record("shell", "latest", 200, 1, "logs", None);
         index.refresh(dir.path(), now + 1);
-        let second = index.activity(&store, before, "");
+        let second = index.activity(&store, before, "", false);
         assert_eq!(second["rows"][0]["tool"], "task-44");
-        let old = index.activity(&store, None, "TASK-03");
+        let old = index.activity(&store, None, "TASK-03", false);
         assert_eq!(old["rows"][0]["tool"], "task-03");
         assert_eq!(
             index.overview(&store, now + 1).1["periods"][2]["tokens"],
             85 * 75 + 199
         );
+    }
+
+    #[test]
+    fn activity_hides_unchanged_outputs_unless_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let meter = Meter::new(dir.path());
+        let now = crate::gain::now();
+        meter.record("shell", "short", 40, 40, "passthrough(short)", None);
+        meter.record("shell", "logs", 1000, 100, "logs", None);
+        let mut index = MeterIndex::default();
+        index.refresh(dir.path(), now + 1);
+        let tools = |unchanged| {
+            index.activity(&store, None, "", unchanged)["rows"].as_array().unwrap().iter()
+                .map(|r| r["tool"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(tools(false), ["logs"]);
+        assert_eq!(tools(true), ["logs", "short"]);
+        let (history, _, recent) = index.overview(&store, now + 1);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(history["days"][0]["shortened_input"], 1000);
+        assert_eq!(history["days"][0]["input"], 1040);
     }
 
     #[test]
@@ -345,14 +371,14 @@ mod tests {
         assert_eq!(history["days"].as_array().unwrap().len(), 1);
         assert_eq!(history["all"].as_array().unwrap().len(), 2);
         assert_eq!(
-            index.activity(&store, None, "")["rows"][0]["recovered"],
+            index.activity(&store, None, "", false)["rows"][0]["recovered"],
             true
         );
         fs::write(&path, format!("{}\n", sample(now, 3))).unwrap();
         index.refresh(dir.path(), now);
         assert_eq!(index.overview(&store, now).1["periods"][2]["tokens"], 1);
         assert_eq!(
-            index.activity(&store, None, "")["rows"][0]["recovered"],
+            index.activity(&store, None, "", false)["rows"][0]["recovered"],
             false
         );
     }

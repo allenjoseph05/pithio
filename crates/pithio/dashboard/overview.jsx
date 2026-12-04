@@ -13,9 +13,9 @@ const SECTIONS = [
 ];
 const count = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const empty = () => ({ input: 0, read: 0, saved: 0, outputs: 0, shortened: 0 });
+const empty = () => ({ input: 0, read: 0, saved: 0, outputs: 0, shortened: 0, shortened_input: 0 });
 const add = (total, row) => {
-  for (const key of Object.keys(total)) total[key] += row[key];
+  for (const key of Object.keys(total)) total[key] += row[key] ?? 0;
 };
 const textDate = (time, width = "short") => new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC", month: width, day: "numeric",
@@ -36,6 +36,7 @@ function sampleHistory(records) {
       row.saved += Math.max(0, r.in - r.out);
       row.outputs++;
       row.shortened += Number(r.out < r.in);
+      if (r.out < r.in) row.shortened_input += r.in;
     }
     return [...groups.values()];
   };
@@ -154,6 +155,8 @@ function Overview({ data, actions }) {
     && (!selectedSource || r.server === selectedSource)).slice(-4).reverse();
   const metrics = [
     ["Tokens saved", count.format(total.saved), null],
+    ["Average cut when shortened", total.shortened_input ? `${(total.saved / total.shortened_input * 100).toFixed(1)}%` : "—",
+      total.shortened > 0 ? `across ${count.format(total.shortened)} shortened outputs` : null],
     ["Overall reduction", total.input ? `${((1 - total.read / total.input) * 100).toFixed(1)}%` : "—",
       total.outputs > 0 ? `${compact.format(total.input)} original tokens` : null],
     ["Outputs shortened", count.format(total.shortened), `of ${count.format(total.outputs)} recorded`],

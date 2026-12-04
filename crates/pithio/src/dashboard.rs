@@ -251,7 +251,8 @@ fn serve(mut stream: TcpStream, st: &State) {
                 let mut meter = st.meter.lock().unwrap();
                 meter.refresh(&st.root, crate::gain::now());
                 meter.activity(&store, query_param(&req.query, "before").as_deref(),
-                    &query_param(&req.query, "q").unwrap_or_default())
+                    &query_param(&req.query, "q").unwrap_or_default(),
+                    query_param(&req.query, "unchanged").as_deref() == Some("1"))
             };
             json_reply(&mut stream, &rows);
         }

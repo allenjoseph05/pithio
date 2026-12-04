@@ -91,6 +91,7 @@
   background-repeat: no-repeat; background-size: 16px; background-position: right 10px center;
 }
 .dashboard-shell input[type="search"] { width: min(100%, 290px); padding-inline: var(--space-3); }
+.dashboard-shell .activity-filters input[type="search"] { width: 260px; max-width: 100%; }
 .dashboard-shell .seg {
   min-height: var(--control-height); padding: 3px; gap: 2px; border: 1px solid var(--line); background: var(--bg);
 }
@@ -131,7 +132,7 @@ button.connection-bad { color: var(--bad); text-align: left; background: none; b
 .overview-heading h1 { margin: 0; font-size: clamp(25px, 3vw, 32px); letter-spacing: -.035em; line-height: 1.25; font-weight: 650; }
 .overview-filters { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
 .overview-filters select { max-width: 200px; }
-.meter-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin-bottom: var(--space-4); }
+.meter-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); margin-bottom: var(--space-4); }
 .dashboard-shell .metric { min-height: 108px; display: flex; flex-direction: column; gap: 4px; }
 .dashboard-shell .metric h2 { font-size: 13px; color: var(--ink-2); font-weight: 500; }
 .metric strong { font-size: clamp(24px, 2.8vw, 32px); line-height: 1.15; letter-spacing: -.04em; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -248,7 +249,7 @@ button.connection-bad { color: var(--bad); text-align: left; background: none; b
   .nav-footer { border: 0; display: flex; align-items: center; gap: 4px; margin: 0; padding: 0; }
   .nav-footer .local-note { display: none; }
   .dashboard-shell main { margin: 0 auto; padding: var(--space-5) var(--space-4) var(--space-8); }
-  .meter-cards { gap: var(--space-2); }
+  .meter-cards { gap: var(--space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 590px) {
   .nav-layout nav button { justify-content: center; padding-inline: 4px; font-size: 12px; }
