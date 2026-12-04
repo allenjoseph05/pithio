@@ -1,5 +1,9 @@
 # pithio
 
+[![CI](https://github.com/allenjoseph05/pithio/actions/workflows/ci.yml/badge.svg)](https://github.com/allenjoseph05/pithio/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE.md)
+[![good first issues](https://img.shields.io/github/issues/allenjoseph05/pithio/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/allenjoseph05/pithio/labels/good%20first%20issue)
+
 **Local context compression for AI agents. Less to read, details within reach.**
 
 pithio shortens the text and data your agents read from terminals, APIs, web pages and connected tools, before the
@@ -112,7 +116,12 @@ cargo build --release -p pithio
 cargo test --release -p pithio-core -p pithio
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+## Contributing
+
+Contributions are welcome, including first contributions. Issues labelled
+[good first issue](https://github.com/allenjoseph05/pithio/labels/good%20first%20issue) are scoped, explain where to
+look, and come with help. Comment on one to have it assigned. Start with [CONTRIBUTING.md](CONTRIBUTING.md); questions
+go to [Discussions](https://github.com/allenjoseph05/pithio/discussions). Security reports: [SECURITY.md](SECURITY.md).
 
 ## Licence
 

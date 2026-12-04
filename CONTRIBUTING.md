@@ -2,6 +2,23 @@
 
 Thank you for helping. Bug reports with a reproducible example are the most useful contribution.
 
+## Your first contribution
+
+New to open source, or to Rust? You're welcome here.
+
+1. Pick an issue labelled [good first issue](https://github.com/allenjoseph05/pithio/labels/good%20first%20issue).
+   Each one says what to change, where to look and when it's done.
+2. Comment on the issue that you'd like to work on it. It will be assigned to you, usually within a day, so two people
+   don't do the same work.
+3. Fork the repository, make the change on a branch, and run the checks below.
+4. Open a pull request that links the issue (`Fixes #12`). A draft pull request early on is fine if you'd like
+   feedback before you finish.
+5. The first time, the CLA check asks you to post one sentence on the pull request (see
+   [below](#contributor-license-agreement)). It takes a few seconds.
+
+Stuck, or unsure about an approach? Ask in the issue or in
+[Discussions](https://github.com/allenjoseph05/pithio/discussions). There are no silly questions.
+
 ## Reporting a bug
 
 Open an issue with: the version (`pithio --version`), your system and agent, the command or tool that produced the
