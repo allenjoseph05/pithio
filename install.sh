@@ -36,4 +36,18 @@ case ":$PATH:" in
   *":$dest:"*) ;;
   *) echo "Add $dest to your PATH, for example: echo 'export PATH=\"$dest:\$PATH\"' >> ~/.profile" ;;
 esac
+
+first="$(command -v pithio 2>/dev/null || true)"
+if [ -n "$first" ] && [ "$first" != "$dest/pithio" ]; then
+  case "$first" in
+    *"/.cargo/"*) fix="cargo uninstall pithio" ;;
+    *node_modules* | *"/npm"*) fix="npm uninstall -g pithio" ;;
+    *python* | *pipx* | *site-packages*) fix="pip uninstall pithio" ;;
+    *) fix="delete or rename $first, or put $dest first on your PATH" ;;
+  esac
+  echo ""
+  echo "Warning: another pithio comes first, so typing 'pithio' runs it: $first ($("$first" --version 2>/dev/null || echo unknown version))."
+  echo "Remove it with: $fix   then open a new terminal."
+  echo ""
+fi
 echo "Next: pithio setup   (connects every coding agent on this computer; or one: pithio setup codex)"

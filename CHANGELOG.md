@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 (2026-12-05)
+
+- Two copies of pithio (for example one from cargo or pip and one from the installer): the installers, `pithio setup`
+  and `pithio doctor` now say when typing `pithio` runs another copy, which version it is, and the command that
+  removes it. The Windows installer puts its folder first on the user PATH, so the copy it installs is the one that runs.
+
 ## 0.1.3 (2026-12-05)
 
 - One command to connect pithio: `pithio setup` connects every coding agent found on the computer, for all of its

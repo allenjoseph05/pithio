@@ -18,10 +18,34 @@ try {
 }
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if (-not (($userPath -split ";") -contains $dest)) {
-    [Environment]::SetEnvironmentVariable("Path", (($userPath.TrimEnd(";"), $dest) -join ";").TrimStart(";"), "User")
-    $env:Path = "$env:Path;$dest"
-    Write-Host "Added $dest to your PATH (open a new terminal for other windows to see it)."
+$others = @(($userPath -split ";") | Where-Object { $_ -and ($_.TrimEnd("\") -ne $dest.TrimEnd("\")) })
+$wanted = (@($dest) + $others) -join ";"
+if ($wanted -ne $userPath) {
+    [Environment]::SetEnvironmentVariable("Path", $wanted, "User")
+    Write-Host "Put $dest first on your PATH (open a new terminal for other windows to see it)."
 }
+$env:Path = (@($dest) + @(($env:Path -split ";") | Where-Object { $_ -and ($_.TrimEnd("\") -ne $dest.TrimEnd("\")) })) -join ";"
 Write-Host ("Installed " + (& (Join-Path $dest "pithio.exe") --version) + " to $dest")
+
+$machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+$first = $null
+foreach ($dir in (($machinePath + ";" + $wanted) -split ";" | Where-Object { $_ })) {
+    foreach ($file in "pithio.exe", "pithio.cmd", "pithio.bat", "pithio.ps1") {
+        $candidate = Join-Path $dir $file
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $first = $candidate; break }
+    }
+    if ($first) { break }
+}
+if ($first -and ((Split-Path -Parent $first).TrimEnd("\") -ne $dest.TrimEnd("\"))) {
+    $lower = $first.ToLower()
+    $fix = if ($lower -match "\\\.cargo\\") { "cargo uninstall pithio" }
+           elseif ($lower -match "\\npm\\|node_modules") { "npm uninstall -g pithio" }
+           elseif ($lower -match "python|\\scripts\\|pipx") { "pip uninstall pithio" }
+           else { "delete or rename $first" }
+    $other = try { & $first --version } catch { "unknown version" }
+    Write-Host ""
+    Write-Host "Warning: another pithio comes first, so typing 'pithio' would run it: $first ($other)." -ForegroundColor Yellow
+    Write-Host "Remove it with: $fix   then open a new terminal." -ForegroundColor Yellow
+    Write-Host ""
+}
 Write-Host "Next: pithio setup   (connects every coding agent on this computer; or one: pithio setup codex)"

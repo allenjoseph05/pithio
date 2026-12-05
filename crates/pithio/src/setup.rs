@@ -219,8 +219,10 @@ pub fn main(args: &[&str], add: bool) -> i32 {
                          s.name, path.display(), s.id);
             }
         }
-        if done.iter().any(|s| matches!(s.via, Via::Shell(_) | Via::Hook)) && !shell_hook::on_path() {
-            println!("  warn  `pithio` is not on PATH (or another copy comes first): Codex, Cursor, Copilot, Gemini, Droid, Devin and Vibe run it by name. Add this binary's folder to PATH.");
+        if let Some(warning) = crate::doctor::shadowed() {
+            println!("  warn  {warning}");
+        } else if done.iter().any(|s| matches!(s.via, Via::Shell(_) | Via::Hook)) && !shell_hook::on_path() {
+            println!("  warn  `pithio` is not on PATH: Codex, Cursor, Copilot, Gemini, Droid, Devin and Vibe run it by name. Add this binary's folder to PATH.");
         }
         if !done.is_empty() {
             println!("\nRestart those agents to start. Check: pithio doctor. Undo: pithio remove (or pithio remove <agent>).");

@@ -61,15 +61,46 @@ fn binary(r: &mut Report) {
     let exe = std::env::current_exe().ok();
     let shown = exe.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "?".into());
     r.add(Level::Ok, format!("pithio {} at {shown}", env!("CARGO_PKG_VERSION")));
-    let name = if cfg!(windows) { "pithio.exe" } else { "pithio" };
-    let on_path = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|c| c.is_file()))
-        .unwrap_or(None);
-    match (on_path, exe) {
+    match (first_on_path(), exe) {
         (None, _) => r.add(Level::Warn, "`pithio` is not on PATH: hooks registered by full path still work; add its folder to PATH to type `pithio`"),
         (Some(p), Some(e)) if same_file(&p, &e) => r.add(Level::Ok, "`pithio` on PATH is this binary"),
-        (Some(p), _) => r.add(Level::Warn, format!("`pithio` on PATH is a different binary: {}", p.display())),
+        _ => r.add(Level::Warn, shadowed().unwrap_or_default()),
     }
+}
+
+/// The `pithio` a terminal runs when the user types `pithio`: the first one on PATH.
+pub fn first_on_path() -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["pithio.exe", "pithio.cmd", "pithio.bat"] } else { &["pithio"] };
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).find_map(|d| names.iter().map(|n| d.join(n)).find(|c| c.is_file()))
+}
+
+/// How to remove a copy of pithio, judged by where it is installed.
+pub fn removal_hint(copy: &Path) -> String {
+    let s = copy.to_string_lossy().to_lowercase().replace('\\', "/");
+    if s.contains("/.cargo/") {
+        "cargo uninstall pithio".into()
+    } else if s.contains("/npm") || s.contains("node_modules") {
+        "npm uninstall -g pithio".into()
+    } else if s.contains("python") || s.contains("/scripts/") || s.contains("site-packages") || s.contains("pipx") {
+        "pip uninstall pithio".into()
+    } else {
+        format!("delete or rename {}", copy.display())
+    }
+}
+
+/// A warning when typing `pithio` runs another copy than this one, naming it, its version and how to remove it.
+pub fn shadowed() -> Option<String> {
+    let first = first_on_path()?;
+    let this = std::env::current_exe().ok()?;
+    if same_file(&first, &this) {
+        return None;
+    }
+    let version = std::process::Command::new(&first).arg("--version").output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "unknown version".into());
+    Some(format!("typing `pithio` runs another copy: {} ({version}), not this one ({}, pithio {}). Remove the other copy with `{}`, then open a new terminal.",
+                 first.display(), this.display(), env!("CARGO_PKG_VERSION"), removal_hint(&first)))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -208,6 +239,15 @@ mod tests {
     fn hook_commands_name_their_binary() {
         assert_eq!(hook_binary("\"C:\\Program Files\\pithio\\pithio.exe\" hook"), Some(PathBuf::from("C:\\Program Files\\pithio\\pithio.exe")));
         assert_eq!(hook_binary("/usr/local/bin/pithio hook"), Some(PathBuf::from("/usr/local/bin/pithio")));
+    }
+
+    #[test]
+    fn each_kind_of_install_gets_its_own_removal_command() {
+        assert_eq!(removal_hint(Path::new("C:\\Users\\a\\.cargo\\bin\\pithio.exe")), "cargo uninstall pithio");
+        assert_eq!(removal_hint(Path::new("C:\\Users\\a\\AppData\\Roaming\\npm\\pithio.cmd")), "npm uninstall -g pithio");
+        assert_eq!(removal_hint(Path::new("C:\\Python313\\Scripts\\pithio.exe")), "pip uninstall pithio");
+        assert_eq!(removal_hint(Path::new("/usr/lib/node_modules/pithio/bin/pithio")), "npm uninstall -g pithio");
+        assert!(removal_hint(Path::new("/home/a/.local/bin/pithio")).starts_with("delete or rename"));
     }
 
     #[test]
