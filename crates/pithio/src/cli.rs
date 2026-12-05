@@ -6,7 +6,7 @@ use pithio_core::pipeline::Settings;
 use pithio_core::json::{self, Val};
 use pithio_core::store::Store;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn home() -> PathBuf {
     Store::home()
@@ -359,106 +359,109 @@ fn more_main(args: &[&str]) -> i32 {
 const HOOK_MATCHER: &str = "^(Bash|PowerShell|Read|Grep|WebFetch|mcp__.*)$";
 
 fn init_claude_code(args: &[&str]) -> i32 {
-    let write = args.contains(&"--write");
     let target = claude_settings(args);
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "pithio".into());
-    let command = if exe.contains(' ') { format!("\"{exe}\" hook") } else { format!("{exe} hook") };
-    let entry = serde_json::json!({"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": command, "timeout": 30}]});
-    let allow = more_rules(&exe);
-    if !write {
+    if !args.contains(&"--write") {
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "pithio".into());
+        let (entry, _) = claude_entries(&exe);
         println!("Add this to {} (merge with any existing \"hooks\" and \"permissions\"), or rerun with --write:\n", target.display());
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({"hooks": {"PostToolUse": [entry]},
-                                                                       "permissions": {"allow": allow}})).unwrap());
+                                                                       "permissions": {"allow": more_rules(&exe)}})).unwrap());
         return 0;
     }
+    match claude_install(&target) {
+        Ok(backup) => {
+            if let Some(b) = backup {
+                println!("backup: {}", b.display());
+            }
+            println!("wrote pithio hook to {}. Restart Claude Code. See savings: pithio stats", target.display());
+            0
+        }
+        Err(e) => { eprintln!("{e}"); 1 }
+    }
+}
+
+fn claude_entries(exe: &str) -> (serde_json::Value, serde_json::Value) {
+    let quoted = |sub: &str| if exe.contains(' ') { format!("\"{exe}\" {sub}") } else { format!("{exe} {sub}") };
+    (serde_json::json!({"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": quoted("hook"), "timeout": 30}]}),
+     serde_json::json!({"hooks": [{"type": "command", "command": quoted("session-hook"), "timeout": 10}]}))
+}
+
+fn drop_pithio_hooks(groups: &mut Vec<serde_json::Value>) -> usize {
+    let mut removed = 0;
+    groups.retain_mut(|group| match group.get_mut("hooks").and_then(|v| v.as_array_mut()) {
+        Some(hs) if hs.iter().any(is_pithio_hook) => {
+            let had = hs.len();
+            hs.retain(|h| !is_pithio_hook(h));
+            removed += had - hs.len();
+            !hs.is_empty()
+        }
+        _ => true,
+    });
+    removed
+}
+
+/// Adds pithio's hooks and its recovery permissions to a Claude Code settings file and keeps everything else in it.
+/// The first change to an existing file leaves a backup beside it; its path is returned.
+pub fn claude_install(target: &Path) -> Result<Option<PathBuf>, String> {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "pithio".into());
+    let (entry, session) = claude_entries(&exe);
     let mut cfg: serde_json::Value = serde_json::json!({});
     let mut bom = "";
     let mut existing = None;
     if target.exists() {
-        let Ok(text) = std::fs::read_to_string(&target) else { eprintln!("cannot read {}", target.display()); return 1 };
+        let text = std::fs::read_to_string(target).map_err(|_| format!("cannot read {}", target.display()))?;
         let body = match text.strip_prefix('\u{feff}') {
             Some(rest) => { bom = "\u{feff}"; rest }
             None => text.as_str(),
         };
-        let Ok(v) = serde_json::from_str(body) else { eprintln!("{} is not valid JSON; left unchanged", target.display()); return 1 };
-        cfg = v;
+        cfg = serde_json::from_str(body).map_err(|_| format!("{} is not valid JSON; left unchanged", target.display()))?;
         existing = Some(text);
     }
-    let unchanged = |what: &str| { eprintln!("{}: {what}; left unchanged. Add the hook by hand (pithio init --agent claude-code prints it).", target.display()); 1 };
-    let Some(top) = cfg.as_object_mut() else { return unchanged("top level is not a JSON object") };
-    let hooks = top.entry("hooks").or_insert(serde_json::json!({}));
-    let Some(hooks) = hooks.as_object_mut() else { return unchanged("\"hooks\" is not an object") };
-    let post = hooks.entry("PostToolUse").or_insert(serde_json::json!([]));
-    let Some(arr) = post.as_array_mut() else { return unchanged("\"hooks.PostToolUse\" is not a list") };
-    let is_pithio = is_pithio_hook;
-    arr.retain_mut(|group| match group.get_mut("hooks").and_then(|v| v.as_array_mut()) {
-        Some(hs) if hs.iter().any(is_pithio) => {
-            hs.retain(|h| !is_pithio(h));
-            !hs.is_empty()
-        }
-        _ => true,
-    });
-    arr.push(entry);
-    let session_cmd = if exe.contains(' ') { format!("\"{exe}\" session-hook") } else { format!("{exe} session-hook") };
-    let ss = hooks.entry("SessionStart").or_insert(serde_json::json!([]));
-    let Some(ss) = ss.as_array_mut() else { return unchanged("\"hooks.SessionStart\" is not a list") };
-    ss.retain_mut(|group| match group.get_mut("hooks").and_then(|v| v.as_array_mut()) {
-        Some(hs) if hs.iter().any(is_pithio) => {
-            hs.retain(|h| !is_pithio(h));
-            !hs.is_empty()
-        }
-        _ => true,
-    });
-    ss.push(serde_json::json!({"hooks": [{"type": "command", "command": session_cmd, "timeout": 10}]}));
-    let perms = top.entry("permissions").or_insert(serde_json::json!({}));
-    let Some(perms) = perms.as_object_mut() else { return unchanged("\"permissions\" is not an object") };
-    let list = perms.entry("allow").or_insert(serde_json::json!([]));
-    let Some(list) = list.as_array_mut() else { return unchanged("\"permissions.allow\" is not a list") };
-    for rule in allow {
+    let unchanged = |what: &str| format!("{}: {what}; left unchanged. Add the hook by hand (pithio init --agent claude-code prints it).", target.display());
+    let top = cfg.as_object_mut().ok_or_else(|| unchanged("top level is not a JSON object"))?;
+    let hooks = top.entry("hooks").or_insert(serde_json::json!({})).as_object_mut().ok_or_else(|| unchanged("\"hooks\" is not an object"))?;
+    let post = hooks.entry("PostToolUse").or_insert(serde_json::json!([])).as_array_mut()
+        .ok_or_else(|| unchanged("\"hooks.PostToolUse\" is not a list"))?;
+    drop_pithio_hooks(post);
+    post.push(entry);
+    let ss = hooks.entry("SessionStart").or_insert(serde_json::json!([])).as_array_mut()
+        .ok_or_else(|| unchanged("\"hooks.SessionStart\" is not a list"))?;
+    drop_pithio_hooks(ss);
+    ss.push(session);
+    let perms = top.entry("permissions").or_insert(serde_json::json!({})).as_object_mut()
+        .ok_or_else(|| unchanged("\"permissions\" is not an object"))?;
+    let list = perms.entry("allow").or_insert(serde_json::json!([])).as_array_mut()
+        .ok_or_else(|| unchanged("\"permissions.allow\" is not a list"))?;
+    for rule in more_rules(&exe) {
         if !list.iter().any(|r| r.as_str() == Some(rule.as_str())) {
             list.push(serde_json::Value::String(rule));
         }
     }
+    let mut backup_written = None;
     if let Some(text) = &existing {
         let backup = target.with_file_name("settings.json.pithio-backup");
         if !backup.exists() {
-            if std::fs::write(&backup, text).is_err() { eprintln!("cannot write backup"); return 1 }
-            println!("backup: {}", backup.display());
+            std::fs::write(&backup, text).map_err(|_| "cannot write backup".to_string())?;
+            backup_written = Some(backup);
         }
     }
     if let Some(dir) = target.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if std::fs::write(&target, format!("{bom}{}", serde_json::to_string_pretty(&cfg).unwrap())).is_err() { eprintln!("cannot write"); return 1 }
-    println!("wrote pithio hook to {}. Restart Claude Code. See savings: pithio stats", target.display());
-    0
+    std::fs::write(target, format!("{bom}{}", serde_json::to_string_pretty(&cfg).unwrap()))
+        .map_err(|_| format!("cannot write {}", target.display()))?;
+    Ok(backup_written)
 }
 
-fn uninstall_claude_code(args: &[&str]) -> i32 {
-    let write = args.contains(&"--write");
-    let target = claude_settings(args);
-    let Ok(text) = std::fs::read_to_string(&target) else {
-        println!("no pithio hook in {}", target.display());
-        return 0;
-    };
-    let (bom, body) = match text.strip_prefix('\u{feff}') { Some(rest) => ("\u{feff}", rest), None => ("", text.as_str()) };
-    let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(body) else {
-        eprintln!("{} is not valid JSON; left unchanged", target.display());
-        return 1;
-    };
+fn claude_without(text: &str, target: &Path) -> Result<Option<String>, String> {
+    let (bom, body) = match text.strip_prefix('\u{feff}') { Some(rest) => ("\u{feff}", rest), None => ("", text) };
+    let mut cfg = serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|_| format!("{} is not valid JSON; left unchanged", target.display()))?;
     let mut removed = 0;
     if let Some(hooks) = cfg.get_mut("hooks").and_then(|h| h.as_object_mut()) {
         for event in ["PostToolUse", "SessionStart"] {
             if let Some(arr) = hooks.get_mut(event).and_then(|p| p.as_array_mut()) {
-                arr.retain_mut(|group| match group.get_mut("hooks").and_then(|v| v.as_array_mut()) {
-                    Some(hs) if hs.iter().any(is_pithio_hook) => {
-                        let had = hs.len();
-                        hs.retain(|h| !is_pithio_hook(h));
-                        removed += had - hs.len();
-                        !hs.is_empty()
-                    }
-                    _ => true,
-                });
+                removed += drop_pithio_hooks(arr);
                 if arr.is_empty() {
                     hooks.remove(event);
                 }
@@ -473,23 +476,43 @@ fn uninstall_claude_code(args: &[&str]) -> i32 {
         list.retain(|r| !r.as_str().is_some_and(|r| r.contains("pithio") && [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.ends_with(s))));
         removed += had - list.len();
     }
-    if removed == 0 {
-        println!("no pithio hook in {}", target.display());
-        return 0;
-    }
-    let out = format!("{bom}{}", serde_json::to_string_pretty(&cfg).unwrap());
-    if !write {
-        println!("Would remove pithio's hook and its `pithio more` permission rules from {} (rerun with --write). The file would then read:\n\n{out}",
-                 target.display());
-        return 0;
-    }
+    Ok((removed > 0).then(|| format!("{bom}{}", serde_json::to_string_pretty(&cfg).unwrap())))
+}
+
+/// Removes pithio's hooks and permissions from a Claude Code settings file, keeping a backup of the file as it was.
+/// Returns the backup's path, or None when the file holds nothing of pithio's.
+pub fn claude_remove(target: &Path) -> Result<Option<PathBuf>, String> {
+    let Ok(text) = std::fs::read_to_string(target) else { return Ok(None) };
+    let Some(out) = claude_without(&text, target)? else { return Ok(None) };
     let backup = target.with_file_name("settings.json.before-pithio-uninstall");
-    if std::fs::write(&backup, &text).is_err() || std::fs::write(&target, out).is_err() {
-        eprintln!("cannot write {}", target.display());
-        return 1;
+    if std::fs::write(&backup, &text).is_err() || std::fs::write(target, out).is_err() {
+        return Err(format!("cannot write {}", target.display()));
     }
-    println!("removed pithio from {} (backup: {}). Restart Claude Code to apply.", target.display(), backup.display());
-    0
+    Ok(Some(backup))
+}
+
+fn uninstall_claude_code(args: &[&str]) -> i32 {
+    let target = claude_settings(args);
+    if !args.contains(&"--write") {
+        let Ok(text) = std::fs::read_to_string(&target) else { println!("no pithio hook in {}", target.display()); return 0 };
+        return match claude_without(&text, &target) {
+            Ok(Some(out)) => {
+                println!("Would remove pithio's hook and its `pithio more` permission rules from {} (rerun with --write). The file would then read:\n\n{out}",
+                         target.display());
+                0
+            }
+            Ok(None) => { println!("no pithio hook in {}", target.display()); 0 }
+            Err(e) => { eprintln!("{e}"); 1 }
+        };
+    }
+    match claude_remove(&target) {
+        Ok(Some(backup)) => {
+            println!("removed pithio from {} (backup: {}). Restart Claude Code to apply.", target.display(), backup.display());
+            0
+        }
+        Ok(None) => { println!("no pithio hook in {}", target.display()); 0 }
+        Err(e) => { eprintln!("{e}"); 1 }
+    }
 }
 
 pub fn is_pithio_hook(h: &serde_json::Value) -> bool {
@@ -671,6 +694,8 @@ fn agent_arg<'a>(args: &[&'a str]) -> Option<&'a str> {
 pub fn dispatch(a: &[&str]) -> Option<i32> {
     match a {
         ["gain"] => Some(crate::gain::main()),
+        ["setup", rest @ ..] => Some(crate::setup::main(rest, true)),
+        ["remove", rest @ ..] => Some(crate::setup::main(rest, false)),
         ["codex-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Codex)),
         ["cursor-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Cursor)),
         ["copilot-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Copilot)),

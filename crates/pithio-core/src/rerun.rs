@@ -28,9 +28,10 @@ fn path(store: &Store, session: &str, command: &str) -> PathBuf {
     store.dir.join("reruns").join(key(session, command))
 }
 
-/// Remember this run of the command: its output's handle (the output is stored for recovery) and the time.
+/// Remember this run of the command: its output's handle (the output is stored for recovery) and the time. An output
+/// that looks like it holds a secret is not stored, so its rerun gets the usual view.
 pub fn record(store: &Store, session: &str, command: &str, text: &str) {
-    if !store.keeps() || session.is_empty() || text.len() < MIN_CHARS {
+    if !store.keeps() || session.is_empty() || text.len() < MIN_CHARS || crate::safety::sensitive(text).is_some() {
         return;
     }
     let Ok(handle) = store.put(text) else { return };

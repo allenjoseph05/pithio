@@ -171,34 +171,78 @@ fn parse(args: &[&str]) -> Result<(String, Option<PathBuf>, bool), String> {
     Ok((agent.ok_or("--agent is required")?, project, write))
 }
 
-/// Rules files must be project files; plugins default to the user's (all projects).
-pub fn init(args: &[&str]) -> i32 {
-    let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
-    let is_plugin = is_plugin(&agent);
-    let project = if is_plugin { project } else { Some(project.unwrap_or_else(|| PathBuf::from("."))) };
-    let Some((path, whole)) = target(&agent, project.as_deref()) else { eprintln!("pithio: unknown agent {agent}"); return 2 };
-    let body = content(&agent);
-    if !write {
-        println!("Would write {} ({}). Rerun with --write:\n\n{body}", path.display(),
-                 if whole { "a file of its own" } else { "a marked block; the rest of the file is kept" });
-        return 0;
+fn scope(agent: &str, project: Option<&Path>) -> Option<PathBuf> {
+    match project {
+        Some(p) => Some(p.to_path_buf()),
+        None if is_plugin(agent) => None,
+        None => Some(PathBuf::from(".")),
     }
-    let existing = std::fs::read_to_string(&path).ok();
-    let new = match (&existing, whole) {
-        (Some(old), false) => replace_block(old, &body),
+}
+
+/// The file pithio writes for the agent: a plugin for every project when `project` is None, else the project's file.
+pub fn path_for(agent: &str, project: Option<&Path>) -> Option<PathBuf> {
+    let project = scope(agent, project);
+    target(agent, project.as_deref()).map(|(p, _)| p)
+}
+
+/// Writes the agent's plugin or rules block, keeping the rest of a shared rules file. Returns the file written.
+pub fn install_at(agent: &str, project: Option<&Path>) -> Result<PathBuf, String> {
+    let project = scope(agent, project);
+    let (path, whole) = target(agent, project.as_deref()).ok_or_else(|| format!("unknown agent {agent}"))?;
+    let body = content(agent);
+    let new = match (std::fs::read_to_string(&path).ok(), whole) {
+        (Some(old), false) => replace_block(&old, &body),
         _ => body,
     };
     if let Some(dir) = path.parent() {
-        if let Err(e) = std::fs::create_dir_all(dir) { eprintln!("pithio: {e}"); return 1 }
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    if let Err(e) = std::fs::write(&path, new) { eprintln!("pithio: cannot write {}: {e}", path.display()); return 1 }
+    std::fs::write(&path, new).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     if agent == "hermes" {
-        if let Err(e) = std::fs::write(path.with_file_name("plugin.yaml"), HERMES_MANIFEST) { eprintln!("pithio: {e}"); return 1 }
+        std::fs::write(path.with_file_name("plugin.yaml"), HERMES_MANIFEST).map_err(|e| e.to_string())?;
+    }
+    Ok(path)
+}
+
+fn ours(agent: &str, project: Option<&Path>) -> Option<(PathBuf, bool, String)> {
+    let project = scope(agent, project);
+    let (path, whole) = target(agent, project.as_deref())?;
+    let old = std::fs::read_to_string(&path).ok()?;
+    let mine = if whole { old.contains("pithio") } else { old.contains(BEGIN) };
+    mine.then_some((path, whole, old))
+}
+
+/// Removes the agent's plugin or rules block. Returns the file it was removed from, or None when there was none.
+pub fn remove_at(agent: &str, project: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let Some((path, whole, old)) = ours(agent, project) else { return Ok(None) };
+    let result = if agent == "hermes" {
+        std::fs::remove_dir_all(path.parent().unwrap_or(&path))
+    } else if whole {
+        std::fs::remove_file(&path)
+    } else {
+        let kept = replace_block(&old, "");
+        if kept.trim().is_empty() { std::fs::remove_file(&path) } else { std::fs::write(&path, kept) }
+    };
+    result.map(|_| Some(path)).map_err(|e| e.to_string())
+}
+
+/// Rules files must be project files; plugins default to the user's (all projects).
+pub fn init(args: &[&str]) -> i32 {
+    let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
+    if !write {
+        let project = scope(&agent, project.as_deref());
+        let Some((path, whole)) = target(&agent, project.as_deref()) else { eprintln!("pithio: unknown agent {agent}"); return 2 };
+        println!("Would write {} ({}). Rerun with --write:\n\n{}", path.display(),
+                 if whole { "a file of its own" } else { "a marked block; the rest of the file is kept" }, content(&agent));
+        return 0;
+    }
+    let path = match install_at(&agent, project.as_deref()) { Ok(p) => p, Err(e) => { eprintln!("pithio: {e}"); return 1 } };
+    if agent == "hermes" {
         println!("wrote pithio to {}. Enable it with `hermes plugins enable pithio`, then restart Hermes.",
                  path.parent().unwrap_or(&path).display());
         return 0;
     }
-    let next = if is_plugin { format!("Restart {agent} (or run /reload) to load it.") } else { format!("{agent} reads it in new sessions.") };
+    let next = if is_plugin(&agent) { format!("Restart {agent} (or run /reload) to load it.") } else { format!("{agent} reads it in new sessions.") };
     println!("wrote pithio to {}. {next}", path.display());
     0
 }
@@ -212,29 +256,20 @@ fn replace_block(old: &str, block: &str) -> String {
 
 pub fn uninstall(args: &[&str]) -> i32 {
     let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
-    let is_plugin = is_plugin(&agent);
-    let project = if is_plugin { project } else { Some(project.unwrap_or_else(|| PathBuf::from("."))) };
-    let Some((path, whole)) = target(&agent, project.as_deref()) else { eprintln!("pithio: unknown agent {agent}"); return 2 };
-    let Ok(old) = std::fs::read_to_string(&path) else { println!("no pithio file for {agent} at {}", path.display()); return 0 };
-    let ours = if whole { old.contains("pithio") } else { old.contains(BEGIN) };
-    if !ours {
-        println!("no pithio file for {agent} at {}", path.display());
-        return 0;
+    if !known(&agent) {
+        eprintln!("pithio: unknown agent {agent}");
+        return 2;
     }
     if !write {
-        println!("Would remove pithio from {} (rerun with --write).", path.display());
+        match ours(&agent, project.as_deref()) {
+            Some((path, _, _)) => println!("Would remove pithio from {} (rerun with --write).", path.display()),
+            None => println!("no pithio file for {agent}"),
+        }
         return 0;
     }
-    let result = if agent == "hermes" {
-        std::fs::remove_dir_all(path.parent().unwrap_or(&path))
-    } else if whole {
-        std::fs::remove_file(&path)
-    } else {
-        let kept = replace_block(&old, "");
-        if kept.trim().is_empty() { std::fs::remove_file(&path) } else { std::fs::write(&path, kept) }
-    };
-    match result {
-        Ok(()) => { println!("removed pithio from {}.", path.display()); 0 }
+    match remove_at(&agent, project.as_deref()) {
+        Ok(Some(path)) => { println!("removed pithio from {}.", path.display()); 0 }
+        Ok(None) => { println!("no pithio file for {agent}"); 0 }
         Err(e) => { eprintln!("pithio: {e}"); 1 }
     }
 }

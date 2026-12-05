@@ -203,7 +203,9 @@ button.connection-bad { color: var(--bad); text-align: left; background: none; b
 .skeleton i { display: block; background: var(--hover); height: 14px; border-radius: 4px; }
 .skeleton i:nth-child(2) { width: 75%; }
 .skeleton i:nth-child(3) { width: 52%; }
-.setup-grid { display: grid; grid-template-columns: minmax(184px, 250px) minmax(0, 710px); align-items: start; gap: var(--space-4); }
+.setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 1000px; align-items: start; gap: var(--space-4); }
+.setup-guide h2 { margin: 0 0 var(--space-3); }
+.setup-guide .setup-picker { margin-bottom: var(--space-4); }
 .setup-picker label { display: block; font-weight: 600; margin-bottom: 5px; }
 .setup-picker label:not(:first-child) { margin-top: var(--space-4); }
 .setup-picker select { width: 100%; }

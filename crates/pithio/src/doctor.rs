@@ -1,5 +1,5 @@
 //! `pithio doctor [--project DIR]`: is pithio installed and wired up? Checks the binary and PATH, the store, every
-//! agent's hook registration (the files `pithio init` writes) and runs a self-test (shorten, store, recover) in a
+//! agent's hook registration (the files `pithio setup` writes) and runs a self-test (shorten, store, recover) in a
 //! temporary folder. Prints one line per check; exits 1 if any check fails.
 use crate::cli;
 use pithio_core::{pipeline, store::Store};
@@ -128,7 +128,7 @@ fn claude_code(r: &mut Report, project: &Path) {
         for c in &hooks {
             match hook_binary(c) {
                 Some(b) if b.is_file() || b.as_os_str() == "pithio" => r.add(Level::Ok, format!("Claude Code ({scope}): hook registered ({})", b.display())),
-                Some(b) => r.add(Level::Fail, format!("Claude Code ({scope}): the hook names {}, which does not exist; rerun `pithio init --agent claude-code --write`", b.display())),
+                Some(b) => r.add(Level::Fail, format!("Claude Code ({scope}): the hook names {}, which does not exist; rerun `pithio setup claude-code`", b.display())),
                 None => r.add(Level::Warn, format!("Claude Code ({scope}): cannot read the hook command `{c}`")),
             }
         }
@@ -137,23 +137,46 @@ fn claude_code(r: &mut Report, project: &Path) {
         if allowed {
             r.add(Level::Ok, format!("Claude Code ({scope}): recovery (`pithio more`) runs without a prompt"));
         } else {
-            r.add(Level::Warn, format!("Claude Code ({scope}): Claude Code will ask before each recovery; rerun `pithio init --agent claude-code --write` to allow `pithio more`"));
+            r.add(Level::Warn, format!("Claude Code ({scope}): Claude Code will ask before each recovery; rerun `pithio setup claude-code` to allow `pithio more`"));
         }
     }
     if !found {
-        r.add(Level::Info, "Claude Code: no pithio hook found (set up with `pithio init --agent claude-code --write`)");
+        r.add(Level::Info, "Claude Code: no pithio hook found (set up with `pithio setup claude-code`)");
     }
 }
 
 fn other_agents(r: &mut Report, project: &Path) {
-    for (agent, rel) in [("Codex", ".codex/hooks.json"), ("Cursor", ".cursor/hooks.json"),
-                         ("Copilot CLI", ".github/hooks/pithio.json"), ("Gemini CLI", ".gemini/settings.json")] {
-        let path = project.join(rel);
-        match std::fs::read_to_string(&path) {
-            Ok(text) if text.contains("pithio") => r.add(Level::Ok, format!("{agent}: pithio registered in {}", path.display())),
-            Ok(_) => r.add(Level::Info, format!("{agent}: {} exists but has no pithio hook", path.display())),
-            Err(_) => {}
+    use crate::setup::{self, Via};
+    let home = setup::user_home();
+    let mut any = false;
+    for s in setup::SPECS.iter().filter(|s| s.via != Via::Claude) {
+        let mut scopes = Vec::new();
+        if s.via != Via::Rules {
+            scopes.push(("all projects", setup::file(s, &home, None)));
         }
+        scopes.push(("this project", setup::file(s, &home, Some(project))));
+        for (scope, path) in scopes {
+            let marked = |t: &str| if s.via == Via::Rules { t.contains("pithio:begin") || path.ends_with("pithio.md") } else { t.contains("pithio") };
+            if std::fs::read_to_string(&path).is_ok_and(|t| marked(&t)) {
+                any = true;
+                r.add(Level::Ok, format!("{} ({scope}): pithio set up in {}", s.name, path.display()));
+            }
+        }
+    }
+    for (s, path) in setup::project_copies(&home, project) {
+        if std::fs::read_to_string(setup::file(s, &home, None)).is_ok_and(|t| t.contains("pithio")) {
+            r.add(Level::Info, format!("{}: set up both for all projects and in this project ({}); that works, and `pithio remove {} --project {}` removes the extra copy",
+                                       s.name, path.display(), s.id, project.display()));
+        }
+    }
+    let missing: Vec<&str> = setup::SPECS.iter()
+        .filter(|s| !matches!(s.via, Via::Claude | Via::Rules) && setup::found(s, &home))
+        .filter(|s| !std::fs::read_to_string(setup::file(s, &home, None)).is_ok_and(|t| t.contains("pithio")))
+        .map(|s| s.id).collect();
+    if !missing.is_empty() {
+        r.add(Level::Info, format!("found but not set up: {} (set up with `pithio setup`)", missing.join(", ")));
+    } else if !any {
+        r.add(Level::Info, "no other agent is set up (`pithio setup` sets up every agent found on this computer)");
     }
 }
 

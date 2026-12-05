@@ -21,7 +21,24 @@ pub const AGENTS: [&str; 3] = ["droid", "devin", "vibe"];
 const BEGIN: &str = "# pithio:begin";
 const END: &str = "# pithio:end";
 
-fn config(agent: &str, project: &Path) -> PathBuf {
+/// The agent's own hook file for every project on this computer. Devin keeps these hooks under a "hooks" key in its
+/// config file, not in a file of their own.
+pub fn user_config(agent: &str, home: &Path) -> PathBuf {
+    match agent {
+        "devin" => {
+            let base = match (cfg!(windows), std::env::var_os("APPDATA"), std::env::var_os("XDG_CONFIG_HOME")) {
+                (true, Some(appdata), _) => PathBuf::from(appdata),
+                (false, _, Some(xdg)) if !xdg.is_empty() => PathBuf::from(xdg),
+                _ => home.join(".config"),
+            };
+            base.join("devin").join("config.json")
+        }
+        _ => config(agent, home),
+    }
+}
+
+/// The project file `init` writes the agent's hook to.
+pub fn config(agent: &str, project: &Path) -> PathBuf {
     match agent {
         "droid" => project.join(".factory").join("hooks.json"),
         "devin" => project.join(".devin").join("hooks.v1.json"),
@@ -76,12 +93,20 @@ fn is_ours(h: &Value) -> bool {
     h["command"].as_str().is_some_and(|c| c.contains("pithio") && c.trim_end().ends_with("-hook"))
 }
 
-fn edit_json(agent: &str, text: Option<&str>, add: bool) -> Result<(Value, bool), String> {
+fn edit_json(agent: &str, text: Option<&str>, add: bool, wrapped: bool) -> Result<(Value, bool), String> {
     let mut cfg: Value = match text {
         Some(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("not valid JSON ({e})"))?,
         None => json!({}),
     };
-    let obj = cfg.as_object_mut().ok_or("not a JSON object")?;
+    let top = cfg.as_object_mut().ok_or("not a JSON object")?;
+    if wrapped && !add && !top.contains_key("hooks") {
+        return Ok((cfg, false));
+    }
+    let obj = if wrapped {
+        top.entry("hooks").or_insert(json!({})).as_object_mut().ok_or("\"hooks\" is not an object")?
+    } else {
+        top
+    };
     let list = obj.entry("PreToolUse").or_insert(json!([])).as_array_mut().ok_or("PreToolUse is not a list")?;
     let before = list.len();
     let mut inner_removed = 0;
@@ -100,6 +125,9 @@ fn edit_json(agent: &str, text: Option<&str>, add: bool) -> Result<(Value, bool)
         list.push(json!({"matcher": matcher, "hooks": [{"type": "command", "command": command(agent), "timeout": 5}]}));
     } else if list.is_empty() {
         obj.remove("PreToolUse");
+        if wrapped && obj.is_empty() {
+            cfg.as_object_mut().map(|o| o.remove("hooks"));
+        }
     }
     Ok((cfg, changed))
 }
@@ -142,52 +170,67 @@ fn updated(agent: &str, path: &Path, add: bool) -> Result<(Option<String>, bool)
         let sep = if base.is_empty() || base.ends_with('\n') { "" } else { "\n" };
         return Ok((Some(format!("{base}{sep}{}", toml_block(agent))), had));
     }
-    let (cfg, had) = edit_json(agent, old.as_deref(), add)?;
+    let wrapped = path.file_name().is_some_and(|n| n == "config.json");
+    let (cfg, had) = edit_json(agent, old.as_deref(), add, wrapped)?;
     Ok((Some(serde_json::to_string_pretty(&cfg).unwrap() + "\n"), had))
+}
+
+/// Writes pithio's hook into the agent's hook file at `path`, keeping the user's own hooks.
+pub fn install_at(agent: &str, path: &Path) -> Result<(), String> {
+    let (content, _) = updated(agent, path, true)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, content.unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+/// Removes pithio's hook from the agent's hook file at `path` (deleting the file if nothing else is left in it).
+/// Returns whether there was a hook to remove.
+pub fn remove_at(agent: &str, path: &Path) -> Result<bool, String> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let (content, had) = updated(agent, path, false)?;
+    if !had {
+        return Ok(false);
+    }
+    let content = content.unwrap_or_default();
+    let empty = content.trim().is_empty() || content.trim() == "{}";
+    if empty { std::fs::remove_file(path) } else { std::fs::write(path, content) }.map(|_| true).map_err(|e| e.to_string())
 }
 
 pub fn init(args: &[&str]) -> i32 {
     let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
     let path = config(&agent, &project);
-    let (content, _) = match updated(&agent, &path, true) { Ok(v) => v, Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); return 1 } };
-    let content = content.unwrap_or_default();
     if !write {
-        println!("Would write {} (rerun with --write):\n\n{content}", path.display());
-        return 0;
+        return match updated(&agent, &path, true) {
+            Ok((content, _)) => { println!("Would write {} (rerun with --write):\n\n{}", path.display(), content.unwrap_or_default()); 0 }
+            Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
+        };
     }
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    match install_at(&agent, &path) {
+        Ok(()) => { println!("registered pithio in {}. Restart {agent} to apply; `pithio` must be on PATH.", path.display()); 0 }
+        Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
     }
-    if let Err(e) = std::fs::write(&path, content) {
-        eprintln!("{}: {e}", path.display());
-        return 1;
-    }
-    println!("registered pithio in {}. Restart {agent} to apply; `pithio` must be on PATH.", path.display());
-    0
 }
 
 pub fn uninstall(args: &[&str]) -> i32 {
     let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
     let path = config(&agent, &project);
-    if !path.exists() {
-        println!("no pithio hook for {agent} in {}", path.display());
-        return 0;
-    }
-    let (content, had) = match updated(&agent, &path, false) { Ok(v) => v, Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); return 1 } };
-    if !had {
-        println!("no pithio hook for {agent} in {}", path.display());
-        return 0;
-    }
-    let content = content.unwrap_or_default();
     if !write {
-        println!("Would remove pithio from {} (rerun with --write). The file would then read:\n\n{content}", path.display());
-        return 0;
+        return match path.exists().then(|| updated(&agent, &path, false)) {
+            Some(Ok((content, true))) => {
+                println!("Would remove pithio from {} (rerun with --write). The file would then read:\n\n{}", path.display(), content.unwrap_or_default());
+                0
+            }
+            Some(Err(e)) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
+            _ => { println!("no pithio hook for {agent} in {}", path.display()); 0 }
+        };
     }
-    let empty = content.trim().is_empty() || content.trim() == "{}";
-    let r = if empty { std::fs::remove_file(&path) } else { std::fs::write(&path, content) };
-    match r {
-        Ok(()) => { println!("removed pithio from {}. Restart {agent} to apply.", path.display()); 0 }
-        Err(e) => { eprintln!("{}: {e}", path.display()); 1 }
+    match remove_at(&agent, &path) {
+        Ok(true) => { println!("removed pithio from {}. Restart {agent} to apply.", path.display()); 0 }
+        Ok(false) => { println!("no pithio hook for {agent} in {}", path.display()); 0 }
+        Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
     }
 }
 

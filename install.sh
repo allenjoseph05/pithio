@@ -36,4 +36,4 @@ case ":$PATH:" in
   *":$dest:"*) ;;
   *) echo "Add $dest to your PATH, for example: echo 'export PATH=\"$dest:\$PATH\"' >> ~/.profile" ;;
 esac
-echo "Next: pithio init --agent claude-code --write   (or codex, cursor, copilot, gemini)"
+echo "Next: pithio setup   (connects every coding agent on this computer; or one: pithio setup codex)"

@@ -159,7 +159,7 @@ pub fn hook(agent: Agent) -> i32 {
     0
 }
 
-fn register(agent: Agent, path: &Path, write: bool) -> Result<(), String> {
+pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_str().ok_or("expected a Unicode executable path")?;
     let command = if cfg!(windows) {
@@ -259,6 +259,16 @@ fn register(agent: Agent, path: &Path, write: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The agent's own hook file for every project on this computer.
+pub fn user_config_path(agent: Agent, home: &Path) -> PathBuf {
+    let from_env = |var: &str, dir: &str| std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(dir));
+    match agent {
+        Agent::Codex => from_env("CODEX_HOME", ".codex").join("hooks.json"),
+        Agent::Copilot => from_env("COPILOT_HOME", ".copilot").join("hooks").join("pithio.json"),
+        _ => config_path(agent, home),
+    }
+}
+
 /// The project file `init` writes the agent's hook to.
 pub fn config_path(agent: Agent, project: &Path) -> PathBuf {
     match agent {
@@ -301,6 +311,50 @@ fn unregister(agent: Agent, config: &mut Value) -> usize {
     removed
 }
 
+enum Removal {
+    Absent,
+    Kept(String),
+    Emptied,
+}
+
+fn removal(agent: Agent, path: &Path) -> Result<Removal, String> {
+    let Ok(bytes) = std::fs::read(path) else { return Ok(Removal::Absent) };
+    let mut config: Value = serde_json::from_slice(&bytes).map_err(|e| format!("not valid JSON ({e}); left unchanged"))?;
+    if unregister(agent, &mut config) == 0 {
+        return Ok(Removal::Absent);
+    }
+    let empty = config.as_object().is_some_and(|o| {
+        o.iter().all(|(k, v)| k == "version" || (k == "hooks" && v.as_object().is_some_and(|h| h.is_empty())))
+    });
+    if empty {
+        return Ok(Removal::Emptied);
+    }
+    if let Some(o) = config.as_object_mut().filter(|o| o.get("hooks").and_then(Value::as_object).is_some_and(|h| h.is_empty())) {
+        o.remove("hooks");
+    }
+    Ok(Removal::Kept(serde_json::to_string_pretty(&config).unwrap() + "\n"))
+}
+
+/// Removes pithio's hook from the agent's hook file; a file left with nothing else is deleted, with the empty folders
+/// above it up to `root`. Returns whether there was a hook to remove.
+pub fn remove_at(agent: Agent, path: &Path, root: &Path) -> Result<bool, String> {
+    match removal(agent, path)? {
+        Removal::Absent => Ok(false),
+        Removal::Kept(content) => std::fs::write(path, content).map(|_| true).map_err(|e| e.to_string()),
+        Removal::Emptied => {
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+            let mut dir = path.parent();
+            while let Some(d) = dir.filter(|d| *d != root && d.starts_with(root)) {
+                if std::fs::remove_dir(d).is_err() {
+                    break;
+                }
+                dir = d.parent();
+            }
+            Ok(true)
+        }
+    }
+}
+
 /// `pithio uninstall --agent NAME [--project DIR] [--write]`: without `--write`, only says what would be removed.
 pub fn uninstall(agent: Agent, args: &[&str]) -> i32 {
     let mut args = args.iter().copied();
@@ -318,54 +372,20 @@ pub fn uninstall(agent: Agent, args: &[&str]) -> i32 {
         }
     }
     let path = config_path(agent, &project);
-    let Ok(bytes) = std::fs::read(&path) else {
-        println!("no pithio hook for {} in {}", agent.name(), path.display());
-        return 0;
-    };
-    let mut config: Value = match serde_json::from_slice(&bytes) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("{}: not valid JSON ({e}); left unchanged", path.display());
-            return 1;
-        }
-    };
-    let n = unregister(agent, &mut config);
-    if n == 0 {
-        println!("no pithio hook for {} in {}", agent.name(), path.display());
-        return 0;
-    }
-    let content = serde_json::to_string_pretty(&config).unwrap() + "\n";
-    let empty = config.as_object().is_some_and(|o| {
-        o.iter().all(|(k, v)| k == "version" || (k == "hooks" && v.as_object().is_some_and(|h| h.is_empty())))
-    });
     if !write {
-        if empty {
-            println!("Would remove pithio from {} (rerun with --write); nothing else is in it, so the file would be deleted.", path.display());
-        } else {
-            println!("Would remove pithio from {} (rerun with --write). The file would then read:\n\n{content}", path.display());
+        match removal(agent, &path) {
+            Ok(Removal::Absent) => println!("no pithio hook for {} in {}", agent.name(), path.display()),
+            Ok(Removal::Emptied) => println!("Would remove pithio from {} (rerun with --write); nothing else is in it, so the file would be deleted.", path.display()),
+            Ok(Removal::Kept(content)) => println!("Would remove pithio from {} (rerun with --write). The file would then read:\n\n{content}", path.display()),
+            Err(e) => { eprintln!("{}: {e}", path.display()); return 1 }
         }
         return 0;
     }
-    if empty {
-        if let Err(e) = std::fs::remove_file(&path) {
-            eprintln!("{}: {e}", path.display());
-            return 1;
-        }
-        let mut dir = path.parent();
-        while let Some(d) = dir.filter(|d| *d != project.as_path() && d.starts_with(&project)) {
-            if std::fs::remove_dir(d).is_err() {
-                break;
-            }
-            dir = d.parent();
-        }
-        println!("removed pithio from {} (it held nothing else, so it was deleted). Restart {} to apply.", path.display(), agent.name());
-        return 0;
+    match remove_at(agent, &path, &project) {
+        Ok(false) => println!("no pithio hook for {} in {}", agent.name(), path.display()),
+        Ok(true) => println!("removed pithio from {}. Restart {} to apply.", path.display(), agent.name()),
+        Err(e) => { eprintln!("{}: {e}", path.display()); return 1 }
     }
-    if let Err(e) = std::fs::write(&path, content) {
-        eprintln!("{}: {e}", path.display());
-        return 1;
-    }
-    println!("removed pithio from {}. Restart {} to apply.", path.display(), agent.name());
     0
 }
 

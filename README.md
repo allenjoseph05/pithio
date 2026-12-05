@@ -28,15 +28,16 @@ Or with a package manager: `pip install pithio` or `npm install -g pithio`. Or d
 [Releases](https://github.com/allenjoseph05/pithio/releases), or build it with
 `cargo install --git https://github.com/allenjoseph05/pithio pithio`.
 
-**2. Connect your agent:**
+**2. Connect your agents:**
 
 ```sh
-pithio init --agent claude-code --write      # or: codex, cursor, copilot, gemini
-pithio doctor                                # checks the setup
+pithio setup            # every coding agent on this computer, for all projects
+pithio doctor           # checks the setup
 ```
 
-That is all: from your agent's next session, its tool outputs are shortened. `pithio dashboard` shows what was saved;
-`pithio uninstall --agent claude-code --write` removes it again.
+That is all: from each agent's next session, its tool outputs are shortened. To connect one agent only, name it:
+`pithio setup codex` (or `claude-code`, `cursor`, `copilot`, `gemini`, ...). `pithio dashboard` shows what was saved;
+`pithio remove` (or `pithio remove codex`) disconnects it again.
 
 ## Results
 

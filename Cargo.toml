@@ -4,7 +4,7 @@ members = ["crates/pithio-core", "crates/pithio", "crates/pithio-python", "crate
 default-members = ["crates/pithio-core", "crates/pithio"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "Apache-2.0"
 

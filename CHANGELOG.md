@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.3 (2026-12-05)
+
+- One command to connect pithio: `pithio setup` connects every coding agent found on the computer, for all of its
+  projects; `pithio setup <agent>` connects one. `pithio remove` and `pithio remove <agent>` disconnect them. Codex,
+  Cursor, Copilot CLI, Gemini CLI, Factory Droid, Devin and Mistral Vibe are now set up for all projects too (before,
+  only in one project at a time); `--project DIR` still sets up a single project. `pithio init --agent ...` and
+  `pithio uninstall --agent ...` keep working.
+- `pithio doctor` checks every agent's settings for all projects as well as the current project, and lists agents
+  that are installed but not connected.
+- The dashboard's Setup page shows the same commands.
+- Output that looks like it holds a secret is no longer written to disk by the repeat-command check or the copy of
+  the shortened view.
+- The answers of `pithio q` and `pithio grep` are no longer shortened again.
+- An output is left unchanged when shortening it would save less than the note pithio adds.
+- A page of `pithio more` is at most 20,000 characters, and says how to get the rest.
+- Dashboard: Activity shows shortened outputs by default ("Show unchanged" switch), and an average-cut card.
+
 ## 0.1.2 (2026-12-03)
 
 - pithio is now licensed under the Apache License 2.0 (it was FSL-1.1-ALv2). Versions 0.1.0 and 0.1.1 are also

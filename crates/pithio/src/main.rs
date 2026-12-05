@@ -1,5 +1,5 @@
 //! pithio command line: the hook, the shell entry point (`run`), the MCP gateway (`serve`), recovery (`more`),
-//! setup (`init`) and savings (`stats`).
+//! setup (`setup`, `remove`) and savings (`stats`).
 
 
 mod cli;
@@ -18,10 +18,11 @@ mod shell_wrap;
 mod hook_agents;
 mod plugins;
 mod run;
+mod setup;
 mod trust;
 
 
-const USAGE: &str = "usage: pithio run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | uninstall --agent NAME [--project DIR] [--write] | forget | init --agent <gemini|copilot|cursor|codex|claude-code> [--project DIR] [--write] | doctor [--project DIR] | rules | --version";
+const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
 
 fn main() {
     let mut os_args = std::env::args_os().skip(1).peekable();

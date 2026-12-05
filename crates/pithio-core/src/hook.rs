@@ -85,11 +85,11 @@ pub fn names_data_file(command: &str) -> bool {
     DATA_EXT.iter().any(|e| c.contains(e)) || c.contains("/log") || c.contains("\\log") || c.contains(".log")
 }
 
-/// Whether a shell command runs pithio's own recovery (`pithio more`, under any path): its output is the original
-/// the agent asked for and is never shortened again.
+/// Whether a shell command runs pithio's own recovery (`pithio more`, `pithio q` or `pithio grep`, under any path):
+/// its output is the part of the original the agent asked for, already sized, and is never shortened again.
 pub fn is_recovery(command: Option<&str>) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| Regex::new(r#"(?i)(^|[\s;&|("'/\\])pithio(\.exe)?["']?\s+more\b"#).unwrap());
+    let r = R.get_or_init(|| Regex::new(r#"(?i)(^|[\s;&|("'/\\])pithio(\.exe)?["']?\s+(more|q|grep)\b"#).unwrap());
     command.is_some_and(|c| r.is_match(c))
 }
 
@@ -107,6 +107,10 @@ pub fn trim_from(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -
     }
     if is_recovery(command) {
         ctx.notes.push(Note::unchanged(tool, ntok(text), "passthrough(recovery)"));
+        return Ok(None);
+    }
+    if text.lines().any(|l| l.starts_with("[pithio:")) {
+        ctx.notes.push(Note::unchanged(tool, ntok(text), "passthrough(already shortened)"));
         return Ok(None);
     }
     if command.is_some_and(|c| reads_local_file(tool, Some(c)) && !names_data_file(c)) {
@@ -148,16 +152,18 @@ pub fn trim_from(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -
     let handle = more_re().captures(&r.text).map(|c| c[1].to_string());
     let out = more_re().replace_all(&r.text, |c: &regex::Captures| format!("kept locally as handle {}", &c[1])).into_owned();
     let t_out = ntok(&out);
-    if t_out >= ntok(text) {
+    let records = handle.is_some() && crate::detect::detect(text) == "records";
+    let query = if handle.is_some() { crate::frame::hint(text) } else { None };
+    let note = Note { tool: tool.into(), tokens_in: r.tokens_in, tokens_out: t_out, method: r.method, handle, whole_file: false, records, query };
+    let note_cost = ntok(&context_note(std::slice::from_ref(&note), "pithio more"));
+    if t_out + note_cost >= ntok(text) {
         ctx.notes.push(Note::unchanged(tool, r.tokens_in, "passthrough(no gain)"));
         return Ok(None);
     }
-    let records = handle.is_some() && crate::detect::detect(text) == "records";
-    if let Some(h) = &handle {
+    if let Some(h) = &note.handle {
         ctx.store.put_shown(h, &out);
     }
-    let query = if handle.is_some() { crate::frame::hint(text) } else { None };
-    ctx.notes.push(Note { tool: tool.into(), tokens_in: r.tokens_in, tokens_out: t_out, method: r.method, handle, whole_file: false, records, query });
+    ctx.notes.push(note);
     Ok(Some(out))
 }
 
@@ -498,10 +504,13 @@ mod tests {
             assert!(!reads_local_file("Bash", Some(cmd)), "{cmd}");
         }
         for cmd in ["pithio more 0123456789abcdef", "cd /c/x && pithio more 0123456789abcdef --grep err",
-                    r#""C:\Users\a b\.cargo\bin\pithio.exe" more 0123456789abcdef"#, "& 'C:/bin/pithio.exe' more abc | head"] {
+                    r#""C:\Users\a b\.cargo\bin\pithio.exe" more 0123456789abcdef"#, "& 'C:/bin/pithio.exe' more abc | head",
+                    r#"pithio q 0123456789abcdef "count status = 500""#, "pithio grep 0123456789abcdef timeout",
+                    r#"cd x && "C:\bin\pithio.exe" q 0123456789abcdef"#] {
             assert!(is_recovery(Some(cmd)), "{cmd}");
         }
-        for cmd in ["pithio stats", "echo pithiomore", "cat more.txt", "git commit -m 'pithio: more tests'"] {
+        for cmd in ["pithio stats", "echo pithiomore", "cat more.txt", "git commit -m 'pithio: more tests'",
+                    "grep pithio src", "rg -n pithio crates", "pithio quiet", "pithio grepx"] {
             assert!(!is_recovery(Some(cmd)), "{cmd}");
         }
         let dir = tempfile::tempdir().unwrap();
@@ -511,7 +520,68 @@ mod tests {
         let rows: Vec<String> = (0..600).map(|i| format!("{{\"id\": {i}, \"name\": \"item {i}\", \"status\": \"ok\"}}")).collect();
         let big = format!("[{}]", rows.join(",\n"));
         assert!(trim_from(&big, "Bash", Some("pithio more 0123456789abcdef"), &mut ctx).unwrap().is_none());
+        assert!(trim_from(&big, "Bash", Some("pithio q 0123456789abcdef \"grep item\""), &mut ctx).unwrap().is_none());
         assert!(trim_from(&big, "Bash", Some("cat items.json"), &mut ctx).unwrap().is_some(), "an ordinary large read is still shortened");
+    }
+
+    #[test]
+    fn a_saving_smaller_than_the_note_leaves_the_output_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let settings = Settings::default();
+        let mut ctx = Ctx { store: &store, settings: &settings, notes: vec![] };
+        let text = small_gain_log();
+        let engine = process(&text, &store, &settings, None).unwrap();
+        assert!(engine.tokens_out < engine.tokens_in, "the engine alone shortens it a little: {}", engine.method);
+        assert_eq!(trim_from(&text, "Bash", Some("make all"), &mut ctx).unwrap(), None);
+        assert_eq!(ctx.notes.last().unwrap().method, "passthrough(no gain)");
+    }
+
+    #[test]
+    fn an_output_pithio_already_shortened_is_not_shortened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let settings = Settings::default();
+        let mut ctx = Ctx { store: &store, settings: &settings, notes: vec![] };
+        let log: Vec<String> = (0..2000).map(|i| format!("2026-12-04T10:00:{:02} INFO worker-{} request id={} status=200", i % 60, i % 12, 10000 + i)).collect();
+        let once = trim_from(&log.join("\n"), "Bash", Some("kubectl logs api"), &mut ctx).unwrap().expect("shortened the first time");
+        assert_eq!(trim_from(&once, "Bash", Some("kubectl logs api"), &mut ctx).unwrap(), None);
+        assert_eq!(ctx.notes.last().unwrap().method, "passthrough(already shortened)");
+    }
+
+    #[test]
+    fn a_secret_in_a_shell_output_reaches_no_stored_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let secret = "AWS_SECRET_ACCESS_KEY=q8Tz1Lw9VbN3xYp0Rk7sFj2HcD5mGa4EuW6iO1tZ";
+        let log: Vec<String> = (0..2000).map(|i| format!("2026-12-04T10:00:{:02} INFO worker-{} request id={} status=200", i % 60, i % 12, 10000 + i)).collect();
+        let stdout = format!("{secret}\n{}", log.join("\n"));
+        let event = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "Bash",
+            "tool_input": {"command": "kubectl logs api"}, "tool_response": {"stdout": stdout, "stderr": ""}}).to_string();
+        let (reply, notes) = run(&event, &store, &Settings::default(), "pithio more");
+        assert!(reply.is_some() && notes.iter().any(Note::shortened));
+        let mut files = Vec::new();
+        let mut dirs = vec![dir.path().to_path_buf()];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                if e.path().is_dir() { dirs.push(e.path()) } else { files.push(e.path()) }
+            }
+        }
+        assert!(!files.is_empty());
+        for f in files {
+            assert!(!std::fs::read_to_string(&f).unwrap_or_default().contains("q8Tz1Lw9VbN3"), "{}", f.display());
+        }
+    }
+
+    fn small_gain_log() -> String {
+        let services = ["auth", "billing", "search", "upload", "export", "mail", "cron"];
+        let actions = ["login", "invoice", "query", "file", "report", "digest", "job", "token", "refund", "index"];
+        let mut lines: Vec<String> = (0..70).map(|i| format!("2026-12-04 10:{:02}:{:02} INFO {} handled {}",
+            i / 60, i % 60, services[i % 7], actions[i / 7])).collect();
+        for _ in 0..6 {
+            lines.push("2026-12-04 10:01:10 WARN cache miss for key session".into());
+        }
+        lines.join("\n") + "\n"
     }
 
     #[test]

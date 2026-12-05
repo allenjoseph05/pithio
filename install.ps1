@@ -24,4 +24,4 @@ if (-not (($userPath -split ";") -contains $dest)) {
     Write-Host "Added $dest to your PATH (open a new terminal for other windows to see it)."
 }
 Write-Host ("Installed " + (& (Join-Path $dest "pithio.exe") --version) + " to $dest")
-Write-Host "Next: pithio init --agent claude-code --write   (or codex, cursor, copilot, gemini)"
+Write-Host "Next: pithio setup   (connects every coding agent on this computer; or one: pithio setup codex)"

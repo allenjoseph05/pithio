@@ -90,9 +90,11 @@ impl Store {
     }
 
     /// Keep the text the agent was given in place of the original `handle` (`<handle>.shown.txt`, removed with it),
-    /// so `pithio show` and `pithio audit` can put the two side by side. The latest shortening of an original wins.
+    /// so `pithio show` and `pithio audit` can put the two side by side. The latest shortening of an original wins. A
+    /// shortened text that looks like it holds a secret (a view that kept its secret lines) is not kept.
     pub fn put_shown(&self, handle: &str, shown: &str) {
-        if !self.keep || !valid_handle(handle) || !self.dir.join(format!("{handle}.txt")).exists() {
+        if !self.keep || !valid_handle(handle) || !self.dir.join(format!("{handle}.txt")).exists()
+            || crate::safety::sensitive(shown).is_some() {
             return;
         }
         if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(&self.dir) {
@@ -341,22 +343,38 @@ text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }
         n
     }
 
-    /// Lines `start_line..start_line+max_lines` with a trailer (`[lines a-b of n; next: ...]`).
+    /// Lines `start_line..start_line+max_lines`, at most `PAGE_CHARS` characters, with a trailer
+    /// (`[lines a-b of n; next: ...]`). A single line longer than a page shows its first `PAGE_CHARS` characters and
+    /// says how to reach the rest (search, one item or record, a query).
     pub fn get(&self, handle: &str, start_line: usize, max_lines: usize) -> Option<String> {
         let text = self.original(handle)?;
         let text = if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text };
         let lines: Vec<&str> = text.split(['\r', '\n']).collect();
         let start = start_line.max(1);
         let lo = (start - 1).min(lines.len());
-        let hi = lo.saturating_add(max_lines).min(lines.len());
+        let limit = lo.saturating_add(max_lines).min(lines.len());
+        let (mut hi, mut size) = (lo, 0usize);
+        while hi < limit {
+            let n = lines[hi].chars().count() + 1;
+            if hi > lo && size + n > PAGE_CHARS {
+                break;
+            }
+            size += n;
+            hi += 1;
+        }
         let chunk = &lines[lo..hi];
         let end = (start - 1) + chunk.len();
-        let more = if end < lines.len() {
-            format!("\n[lines {start}-{end} of {}; next: pithio_more(handle='{handle}', start_line={})]", lines.len(), end + 1)
+        let next = if end < lines.len() {
+            format!("; next: pithio_more(handle='{handle}', start_line={})", end + 1)
         } else {
-            format!("\n[lines {start}-{end} of {}]", lines.len())
+            String::new()
         };
-        Some(chunk.join("\n") + &more)
+        if chunk.len() == 1 && size > PAGE_CHARS + 1 {
+            let head: String = chunk[0].chars().take(PAGE_CHARS).collect();
+            return Some(format!("{head}\n[line {start} of {} is {} characters; the first {PAGE_CHARS} are shown. For the rest, \
+search it, fetch one item or record, or query it{next}]", lines.len(), size - 1));
+        }
+        Some(format!("{}\n[lines {start}-{end} of {}{next}]", chunk.join("\n"), lines.len()))
     }
 }
 
@@ -380,6 +398,8 @@ fn is_original(p: &Path) -> bool {
 
 /// The most a recovery answer returns in one call (characters).
 pub const RECOVERY_CHARS: usize = 8192;
+/// The most one page of a stored original returns (characters): under the agents' own tool-output limits.
+pub const PAGE_CHARS: usize = 20_000;
 const SHORTEN_DEPTH: usize = 12;
 
 fn compact(v: &Val, s_max: usize, l_max: usize, depth: usize) -> Val {
@@ -621,6 +641,22 @@ mod tests {
             .set_modified(day_ago).unwrap();
         let _ = Store::new(dir.path()).unwrap();
         assert!(store.get(&old, 1, 10).is_none() && store.get(&new, 1, 10).is_some());
+    }
+
+    #[test]
+    fn a_page_stays_under_the_page_size_and_says_how_to_go_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let wide: Vec<String> = (0..200).map(|i| format!("{i:04} {}", "x".repeat(300))).collect();
+        let h = store.put(&wide.join("\n")).unwrap();
+        let page = store.get(&h, 1, 200).unwrap();
+        assert!(page.chars().count() <= PAGE_CHARS + 200, "{}", page.len());
+        let next: usize = page.rsplit("start_line=").next().unwrap().trim_end_matches(")]").parse().unwrap();
+        assert!(next > 1 && next < 200 && page.contains(&format!("{:04} ", next - 2)) && !page.contains(&format!("{:04} ", next - 1)));
+        assert!(store.get(&h, next, 200).unwrap().starts_with(&format!("{:04} ", next - 1)));
+        let h2 = store.put(&big_records().replace('\n', "")).unwrap();
+        let one = store.get(&h2, 1, 200).unwrap();
+        assert!(one.chars().count() <= PAGE_CHARS + 300 && one.contains("the first 20000 are shown") && one.contains("query it"), "{}", &one[one.len() - 300..]);
     }
 
     #[test]
