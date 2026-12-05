@@ -237,7 +237,7 @@ jobs:
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
-          name: node-sdk-packages
+          name: node-npm-packages
           path: out/*.tgz
           if-no-files-found: error
       - name: Publish (once the packages have a trusted publisher; repository variable NODE_SDK_PUBLISH=true)
