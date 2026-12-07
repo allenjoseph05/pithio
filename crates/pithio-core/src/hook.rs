@@ -141,6 +141,25 @@ pub fn trim_from(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -
             s.preview_chars = s.preview_chars.min(pc);
             s.max_rows = s.max_rows.min(mr);
             s.full_view_tokens = s.full_view_tokens.min(budget / 5);
+            let next = process(text, ctx.store, &s, None).map_err(|_| ())?;
+            let same = next.text == r.text;
+            r = next;
+            if same {
+                break;
+            }
+        }
+    }
+    if let Some(budget) = char_budget(tool) {
+        let (mi, pc, mr) = TIGHTER[TIGHTER.len() - 1];
+        let mut view = settings.full_view_tokens.min(budget / 5);
+        for _ in 0..3 {
+            let n = text::len(&r.text);
+            if n <= budget || !r.method.contains("prose-") {
+                break;
+            }
+            view = (view * budget * 9 / (10 * n)).max(500);
+            let s = Settings { max_items: settings.max_items.min(mi), preview_chars: settings.preview_chars.min(pc),
+                               max_rows: settings.max_rows.min(mr), full_view_tokens: view, ..settings.clone() };
             r = process(text, ctx.store, &s, None).map_err(|_| ())?;
         }
     }
@@ -194,6 +213,7 @@ pub fn context_note(notes: &[Note], more_cmd: &str) -> String {
     notes.iter().filter(|n| n.shortened()).map(|n| {
         let how = match &n.handle {
             Some(h) if n.records => format!(" The full original is stored on this machine: `{more_cmd} {h}` reads it (add --start N to page, --grep TEXT for matching lines, --item N for item N of the list (1 = first), --record FIELD VALUE for one record, --field NAME for one field of it)."),
+            Some(h) if n.method.contains("prose-") => format!(" The full original is stored on this machine. To get left-out parts, first run `{more_cmd} {h} --about \"WHAT YOU NEED\"`: it returns only the left-out paragraphs that best match (about 1,200 tokens); `--grep TEXT` gives matching lines, and `{more_cmd} {h}` reads it all (add --start N to page)."),
             Some(h) => format!(" The full original is stored on this machine: `{more_cmd} {h}` reads it (add --start N to page, --grep TEXT for matching lines)."),
             None => String::new(),
         };
@@ -257,6 +277,76 @@ macro_rules! opt {
 /// the hook cannot handle (it then prints nothing and the output passes unchanged).
 #[allow(clippy::result_unit_err)]
 pub fn rewrite(payload: &Val, ctx: &mut Ctx) -> Result<Option<Val>, ()> {
+    let asked = if ctx.settings.question.is_none() && worth_trying(payload, ctx.settings.prose_min_tokens) {
+        question(payload)
+    } else {
+        None
+    };
+    let Some(q) = asked else { return rewrite_inner(payload, ctx) };
+    let s = Settings { question: Some(q), ..ctx.settings.clone() };
+    let mut inner = Ctx { store: ctx.store, settings: &s, notes: std::mem::take(&mut ctx.notes) };
+    let r = rewrite_inner(payload, &mut inner);
+    ctx.notes = inner.notes;
+    r
+}
+
+fn clip(s: &str, n: usize) -> String {
+    s.trim().chars().take(n).collect()
+}
+
+fn texts_of(content: Option<&serde_json::Value>, skip_tags: bool) -> Option<String> {
+    let keep = |t: &str| !t.trim().is_empty() && !(skip_tags && t.trim_start().starts_with('<'));
+    match content? {
+        serde_json::Value::String(t) if keep(t) => Some(t.clone()),
+        serde_json::Value::Array(items) => {
+            let parts: Vec<&str> = items.iter()
+                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                .filter(|t| keep(t))
+                .collect();
+            if parts.is_empty() { None } else { Some(parts.join("\n")) }
+        }
+        _ => None,
+    }
+}
+
+fn turn_from_transcript(path: &str) -> (Option<String>, Option<String>) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return (None, None) };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(len.saturating_sub(512 * 1024))).is_err() || f.read_to_end(&mut buf).is_err() {
+        return (None, None);
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let mut agent = None;
+    for line in text.lines().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("assistant") if agent.is_none() => agent = texts_of(v.pointer("/message/content"), false),
+            Some("user") => {
+                if let Some(u) = texts_of(v.pointer("/message/content"), true) {
+                    return (agent, Some(u));
+                }
+            }
+            _ => {}
+        }
+    }
+    (agent, None)
+}
+
+fn question(payload: &Val) -> Option<String> {
+    let p = payload.as_dict()?;
+    let args: Vec<String> = p.get("tool_input").and_then(Val::as_dict)
+        .map(|a| a.values().filter_map(Val::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let (agent, user) = p.get("transcript_path").and_then(Val::as_str).map(turn_from_transcript).unwrap_or((None, None));
+    let parts: Vec<String> = [agent.map(|a| clip(&a, 800)), Some(clip(&args.join(" "), 1000)), user.map(|u| clip(&u, 1000))]
+        .into_iter().flatten().filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() { None } else { Some(parts.join("\n")) }
+}
+
+fn rewrite_inner(payload: &Val, ctx: &mut Ctx) -> Result<Option<Val>, ()> {
     let p = opt!(payload.as_dict());
     if p.get("hook_event_name").and_then(Val::as_str).unwrap_or("PostToolUse") != "PostToolUse" {
         return Ok(None);
@@ -460,6 +550,106 @@ pub fn run(raw: &str, store: &Store, settings: &Settings, more_cmd: &str) -> (Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fetched(doc: &str, transcript: Option<&Path>) -> String {
+        let mut p = IndexMap::new();
+        p.insert("hook_event_name".to_string(), s("PostToolUse"));
+        p.insert("tool_name".to_string(), s("WebFetch"));
+        let mut a = IndexMap::new();
+        a.insert("url".to_string(), s("https://docs.example.com/guide"));
+        p.insert("tool_input".to_string(), Val::Dict(a));
+        let mut r = IndexMap::new();
+        r.insert("result".to_string(), s(doc));
+        p.insert("tool_response".to_string(), Val::Dict(r));
+        if let Some(t) = transcript {
+            p.insert("transcript_path".to_string(), s(&t.to_string_lossy()));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::new(dir.path()).unwrap();
+        let settings = crate::pipeline::Settings::default();
+        let mut ctx = Ctx { store: &store, settings: &settings, notes: Vec::new() };
+        let out = rewrite(&Val::Dict(p), &mut ctx).unwrap().unwrap();
+        out.as_dict().unwrap().get("result").and_then(Val::as_str).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_long_fetched_document_keeps_what_the_agent_asked_about() {
+        let topics = ["installation", "logging", "caching", "plugins", "testing", "deployment", "metrics", "backups"];
+        let mut doc = String::from("# Service guide\n\n");
+        for (k, t) in topics.iter().cycle().take(64).enumerate() {
+            doc.push_str(&format!("## Part {k}: {t}\n\nThis part explains {t} in detail. It covers the usual {t} settings, \
+                the defaults chosen for {t}, and common mistakes people make with {t} when they start. Read the notes on {t} \
+                before changing anything, and keep a copy of the old {t} configuration. {}\n\n",
+                "More background follows in the appendix and in the reference tables. ".repeat(6)));
+            if k == 41 {
+                doc.push_str("To route requests through a corporate proxy, set HTTPS_PROXY to the proxy address before \
+                    starting the service; the client reads it once at start-up.\n\n");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().join("session.jsonl");
+        std::fs::write(&t, concat!(
+            r#"{"type":"user","message":{"role":"user","content":"Our service cannot reach the internet from the office network"}}"#, "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Let me check the guide for how to configure a proxy."}]}}"#, "\n",
+        )).unwrap();
+        let with = fetched(&doc, Some(&t));
+        assert!(with.contains("HTTPS_PROXY to the proxy address"), "{}", &with[..with.len().min(600)]);
+        assert!(with.contains("most relevant to the focus"), "{}", &with[..300]);
+        let without = fetched(&doc, None);
+        assert!(without.starts_with("[pithio: NOTE level 3, focused") || without.starts_with("[pithio: NOTE level 3, outline"));
+        assert_eq!(with, fetched(&doc, Some(&t)), "same input, same bytes");
+    }
+
+    #[test]
+    fn a_fetched_document_far_over_the_agents_limit_is_shortened_to_fit() {
+        let mut doc = String::from("# Field notes\n\n");
+        let words = ["river", "morning", "survey", "heron", "willow", "gravel", "lantern", "harbour", "meadow", "copper",
+                     "orchard", "thunder", "quiet", "northern", "season", "ledger", "window", "valley", "signal", "garden"];
+        let mut seed = 7u64;
+        for k in 0..1400 {
+            if k % 40 == 0 {
+                doc.push_str(&format!("## Day {}\n\n", k / 40));
+            }
+            let n = 18 + (k % 23);
+            let mut para = String::new();
+            for j in 0..n {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                para.push_str(words[(seed >> 33) as usize % words.len()]);
+                para.push_str(if j % 9 == 8 { ".\n" } else { " " });
+            }
+            doc.push_str(&format!("The team wrote that {para}near the {} camp.\n\n", words[k % words.len()]));
+        }
+        doc.push_str("The proxy for the field laptops is set with HTTPS_PROXY before the sync starts.\n\n");
+        assert!(doc.len() > 250_000);
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::new(dir.path()).unwrap();
+        let settings = crate::pipeline::Settings { question: Some("how is the proxy set for the laptops".into()),
+                                                   ..crate::pipeline::Settings::default() };
+        let mut ctx = Ctx { store: &store, settings: &settings, notes: Vec::new() };
+        let out = trim_from(&doc, "Bash", Some("curl -s https://example.com/notes"), &mut ctx).unwrap().expect("shortened");
+        assert!(out.chars().count() <= 25_000, "{}", out.chars().count());
+        assert!(out.contains("HTTPS_PROXY"), "{}", &out[..300]);
+    }
+
+    #[test]
+    fn a_shortened_document_points_the_agent_to_about_first() {
+        let n = |method: &str| Note { tool: "Bash".into(), tokens_in: 9000, tokens_out: 4000, method: method.into(),
+                                      handle: Some("0123456789abcdef".into()), whole_file: false, records: false, query: None };
+        let doc = context_note(&[n("prose-selected(bm25+static)")], "pithio more");
+        assert!(doc.contains("pithio more 0123456789abcdef --about \"WHAT YOU NEED\""), "{doc}");
+        let log = context_note(&[n("log-lines")], "pithio more");
+        assert!(!log.contains("--about"), "{log}");
+    }
+
+    #[test]
+    fn a_question_does_not_change_json_output() {
+        let rows: Vec<String> = (0..400).map(|i| format!(r#"{{"id":{i},"name":"user {i}","proxy":"{}"}}"#, if i == 377 { "yes" } else { "no" })).collect();
+        let json = format!("[{}]", rows.join(","));
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().join("session.jsonl");
+        std::fs::write(&t, r#"{"type":"user","message":{"role":"user","content":"which user has the proxy enabled"}}"#).unwrap();
+        assert_eq!(fetched(&json, Some(&t)), fetched(&json, None));
+    }
 
     #[test]
     fn file_reads_are_told_apart_from_fetched_pages() {

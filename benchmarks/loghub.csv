@@ -1,0 +1,55 @@
+question,group,original_score,pithio_score,original_input_tokens,pithio_input_tokens,original_cost,pithio_cost,pithio_fetched
+loghub/Android.log/1,count,1.0,1.0,48780,49567,170900,100958,0
+loghub/Android.log/2,line number,0.0,0.0,48780,49567,170900,100958,0
+loghub/Android.log/3,occurs,1.0,1.0,48780,49567,170900,100958,0
+loghub/Apache.log/1,first error,0.0,0.0,92763,9383,186629,16424,0
+loghub/BGL.log/1,count,1.0,1.0,48612,8988,99060,12674,1
+loghub/BGL.log/2,line number,0.0,1.0,48612,8988,99060,12674,1
+loghub/BGL.log/3,occurs,1.0,1.0,48612,8988,99060,12674,1
+loghub/BGL.log/4,first error,0.0,1.0,48612,8988,99060,12674,1
+loghub/HDFS.log/1,count,1.0,1.0,47407,10065,130152,9833,1
+loghub/HDFS.log/2,line number,0.0,1.0,47407,10065,130152,9833,1
+loghub/HDFS.log/3,occurs,1.0,1.0,47407,10065,130152,9833,1
+loghub/HPC.log/1,count,0.0,1.0,16320,9634,43806,9137,1
+loghub/HPC.log/2,line number,1.0,1.0,16320,9634,43806,9137,1
+loghub/HPC.log/3,occurs,1.0,1.0,16320,9634,43806,9137,1
+loghub/HPC.log/4,first error,0.0,0.0,16320,9634,43806,9137,1
+loghub/Hadoop.log/1,count,1.0,0.0,52622,25266,125100,16611,1
+loghub/Hadoop.log/2,line number,0.0,1.0,52622,25266,125100,16611,1
+loghub/Hadoop.log/3,occurs,1.0,1.0,52622,25266,125100,16611,1
+loghub/Hadoop.log/4,first error,0.0,0.0,52622,25266,125100,16611,1
+loghub/HealthApp.log/1,count,1.0,1.0,24448,7334,56066,6269,1
+loghub/HealthApp.log/2,line number,1.0,1.0,24448,7334,56066,6269,1
+loghub/HealthApp.log/3,occurs,1.0,1.0,24448,7334,56066,6269,1
+loghub/HealthApp.log/4,first error,0.0,0.0,24448,7334,56066,6269,1
+loghub/Linux.log/1,count,1.0,1.0,30048,7312,88410,9302,1
+loghub/Linux.log/2,line number,0.0,1.0,30048,7312,88410,9302,1
+loghub/Linux.log/3,occurs,1.0,1.0,30048,7312,88410,9302,1
+loghub/Linux.log/4,first error,0.0,0.0,30048,7312,88410,9302,1
+loghub/Mac.log/1,count,1.0,1.0,42680,43270,103403,88216,0
+loghub/Mac.log/2,line number,1.0,0.0,42680,43270,103403,88216,0
+loghub/Mac.log/3,occurs,1.0,1.0,42680,43270,103403,88216,0
+loghub/Mac.log/4,first error,0.0,0.0,42680,43270,103403,88216,0
+loghub/OpenSSH.log/1,count,1.0,1.0,31034,6491,80208,7599,1
+loghub/OpenSSH.log/2,line number,1.0,1.0,31034,6491,80208,7599,1
+loghub/OpenSSH.log/3,occurs,1.0,1.0,31034,6491,80208,7599,1
+loghub/OpenSSH.log/4,first error,0.0,0.0,31034,6491,80208,7599,1
+loghub/Proxifier.log/1,count,1.0,1.0,35537,14284,73087,12846,1
+loghub/Proxifier.log/2,line number,0.0,1.0,35537,14284,73087,12846,1
+loghub/Proxifier.log/3,occurs,1.0,1.0,35537,14284,73087,12846,1
+loghub/Proxifier.log/4,first error,0.0,0.0,35537,14284,73087,12846,1
+loghub/Spark.log/1,count,1.0,1.0,33721,12046,121040,9177,1
+loghub/Spark.log/2,line number,0.0,1.0,33721,12046,121040,9177,1
+loghub/Spark.log/3,occurs,1.0,1.0,33721,12046,121040,9177,1
+loghub/Thunderbird.log/1,count,1.0,1.0,46949,12057,96384,11001,1
+loghub/Thunderbird.log/2,line number,0.0,1.0,46949,12057,96384,11001,1
+loghub/Thunderbird.log/3,occurs,1.0,1.0,46949,12057,96384,11001,1
+loghub/Thunderbird.log/4,first error,0.0,0.0,46949,12057,96384,11001,1
+loghub/Windows.log/1,count,1.0,1.0,32475,6566,70946,8932,1
+loghub/Windows.log/2,line number,0.0,1.0,32475,6566,70946,8932,1
+loghub/Windows.log/3,occurs,1.0,1.0,32475,6566,70946,8932,1
+loghub/Windows.log/4,first error,0.0,0.0,32475,6566,70946,8932,1
+loghub/Zookeeper.log/1,count,1.0,1.0,36553,9638,77890,8793,1
+loghub/Zookeeper.log/2,line number,0.0,1.0,36553,9638,77890,8793,1
+loghub/Zookeeper.log/3,occurs,1.0,1.0,36553,9638,77890,8793,1
+loghub/Zookeeper.log/4,first error,0.0,0.0,36553,9638,77890,8793,1

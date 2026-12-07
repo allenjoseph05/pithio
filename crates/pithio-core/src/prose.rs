@@ -88,29 +88,122 @@ pub fn units(text: &str, max_unit_tokens: usize) -> Vec<String> {
     out
 }
 
-/// `select(text, focus, keep)` → (trimmed text, n units, n kept).
+fn reference_page(text: &str) -> bool {
+    static MAN: OnceLock<Regex> = OnceLock::new();
+    let man = MAN.get_or_init(|| Regex::new(r"^\S+\(\d\w*\)\s{2,}.*\S+\(\d\w*\)$").unwrap());
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    man.is_match(first)
+        || text.lines().take(40).map(str::trim).any(|l| l == "SYNOPSIS" || l == "USAGE" || l.starts_with("Usage:") || l.starts_with("usage:"))
+}
+
+fn heading_text(u: &str) -> String {
+    let first = text::strip(u).lines().next().unwrap_or("");
+    first.trim_start_matches('#').trim().to_string()
+}
+
+fn standardised(x: &[f64]) -> Vec<f64> {
+    let n = x.len().max(1) as f64;
+    let mean = x.iter().sum::<f64>() / n;
+    let sd = (x.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+    x.iter().map(|v| (v - mean) / (sd + 1e-9)).collect()
+}
+
+pub fn relevance(us: &[String], is_head: &[bool], focus: &str) -> Vec<f64> {
+    let mut section = String::new();
+    let mut cand = Vec::new();
+    let mut labelled = Vec::new();
+    for (i, u) in us.iter().enumerate() {
+        if is_head[i] {
+            section = heading_text(u);
+            continue;
+        }
+        cand.push(i);
+        labelled.push((format!("{section} {u}"), format!("{section}\n{u}")));
+    }
+    let mut out = vec![f64::NEG_INFINITY; us.len()];
+    if cand.is_empty() {
+        return out;
+    }
+    let docs: Vec<Vec<String>> = labelled.iter().map(|(t, _)| { let w = words(t); if w.is_empty() { vec!["<e>".into()] } else { w } }).collect();
+    let bm = Bm25::new(&docs).scores(&words(focus));
+    let near: Vec<f64> = (0..cand.len()).map(|j| {
+        let before = if j > 0 { bm[j - 1] } else { 0.0 };
+        let after = if j + 1 < cand.len() { bm[j + 1] } else { 0.0 };
+        bm[j] + 0.3 * before.max(after)
+    }).collect();
+    let q = crate::embed::embed(focus);
+    let cos: Vec<f64> = labelled.iter().map(|(_, t)| crate::embed::cosine(&q, &crate::embed::embed(t)) as f64).collect();
+    let (zc, zb) = (standardised(&cos), standardised(&near));
+    let mixed: Vec<f64> = zc.iter().zip(&zb).map(|(c, b)| 0.7 * c + 0.3 * b).collect();
+    for (j, s) in standardised(&mixed).into_iter().enumerate() {
+        out[cand[j]] = s;
+    }
+    out
+}
+
+struct Scored {
+    key: (u64, String),
+    us: Vec<String>,
+    toks: Vec<usize>,
+    is_head: Vec<bool>,
+    sc: Vec<f64>,
+}
+
+fn scored(text: &str, focus: &str) -> std::rc::Rc<Scored> {
+    use std::hash::{Hash, Hasher};
+    thread_local!(static LAST: std::cell::RefCell<Option<std::rc::Rc<Scored>>> = const { std::cell::RefCell::new(None) });
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    let key = (h.finish(), focus.to_string());
+    if let Some(hit) = LAST.with(|l| l.borrow().as_ref().filter(|s| s.key == key).cloned()) {
+        return hit;
+    }
+    let us = units(text, 400);
+    let toks: Vec<usize> = us.iter().map(|u| ntok(u)).collect();
+    let is_head: Vec<bool> = us.iter().map(|u| heading().is_match(text::strip(u))).collect();
+    let sc = if us.len() < 4 { Vec::new() } else { relevance(&us, &is_head, focus) };
+    let s = std::rc::Rc::new(Scored { key, us, toks, is_head, sc });
+    LAST.with(|l| *l.borrow_mut() = Some(s.clone()));
+    s
+}
+
 pub fn select(text: &str, focus: &str, keep: f64) -> (String, usize, usize) {
-    let us = units(text, 200);
+    let cached = scored(text, focus);
+    let (us, toks, is_head, sc) = (&cached.us, &cached.toks, &cached.is_head, &cached.sc);
     if us.len() < 4 {
         return (text.to_string(), us.len(), us.len());
     }
-    let toks: Vec<usize> = us.iter().map(|u| ntok(u)).collect();
     let budget = keep * toks.iter().sum::<usize>() as f64;
-    let docs: Vec<Vec<String>> = us.iter().map(|u| { let w = words(u); if w.is_empty() { vec!["<e>".into()] } else { w } }).collect();
-    let sc = Bm25::new(&docs).scores(&words(focus));
-    let mut chosen: BTreeSet<usize> = us.iter().enumerate().filter(|(_, u)| heading().is_match(text::strip(u))).map(|(i, _)| i).collect();
+    let head_tokens: usize = (0..us.len()).filter(|&i| is_head[i]).map(|i| toks[i]).sum();
+    let all_heads = head_tokens as f64 <= 0.5 * budget;
+    let mut chosen: BTreeSet<usize> = (0..us.len()).filter(|&i| all_heads && is_head[i]).collect();
     let mut used: usize = chosen.iter().map(|i| toks[*i]).sum();
-    let mut order: Vec<usize> = (0..us.len()).collect();
+    if reference_page(text) {
+        for (i, &t) in toks.iter().enumerate() {
+            if chosen.contains(&i) {
+                continue;
+            }
+            if (used + t) as f64 > 0.3 * budget {
+                break;
+            }
+            chosen.insert(i);
+            used += t;
+        }
+    }
+    let mut order: Vec<usize> = (0..us.len()).filter(|&i| !is_head[i]).collect();
     order.sort_by(|&a, &b| (-sc[a]).partial_cmp(&-sc[b]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
     for i in order {
         if chosen.contains(&i) {
             continue;
         }
-        if (used + toks[i]) as f64 > budget && !chosen.is_empty() {
+        let head = if all_heads { None } else { (0..i).rev().find(|&h| is_head[h]).filter(|h| !chosen.contains(h)) };
+        let cost = toks[i] + head.map_or(0, |h| toks[h]);
+        if (used + cost) as f64 > budget && !chosen.is_empty() {
             continue;
         }
         chosen.insert(i);
-        used += toks[i];
+        chosen.extend(head);
+        used += cost;
     }
     let mut out = Vec::new();
     let mut gap = 0usize;
@@ -130,6 +223,45 @@ pub fn select(text: &str, focus: &str, keep: f64) -> (String, usize, usize) {
         out.push(gap_line(gap));
     }
     (out.join("\n\n"), us.len(), chosen.len())
+}
+
+pub fn matching(text: &str, focus: &str, shown: &str, budget: usize) -> String {
+    let text = text.replace("\r\n", "\n");
+    let us = units(&text, 400);
+    let is_head: Vec<bool> = us.iter().map(|u| heading().is_match(text::strip(u))).collect();
+    let mut cursor = 0usize;
+    let line_of: Vec<Option<usize>> = us.iter().map(|u| {
+        let first = text::strip(u).lines().next().unwrap_or("").trim();
+        let key: String = first.chars().take(60).collect();
+        let at = text[cursor..].find(&key).map(|p| p + cursor)?;
+        cursor = at + key.len();
+        Some(text[..at].matches('\n').count() + 1)
+    }).collect();
+    let seen = |u: &str| !shown.is_empty() && shown.contains(text::strip(u));
+    let sc = relevance(&us, &is_head, focus);
+    let mut order: Vec<usize> = (0..us.len()).filter(|&i| !is_head[i] && !seen(&us[i])).collect();
+    let left_out = order.len();
+    order.sort_by(|&a, &b| (-sc[a]).partial_cmp(&-sc[b]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+    let mut chosen = BTreeSet::new();
+    let mut used = 0usize;
+    for i in order {
+        let t = ntok(&us[i]);
+        if used + t > budget && !chosen.is_empty() {
+            continue;
+        }
+        chosen.insert(i);
+        used += t;
+    }
+    if chosen.is_empty() {
+        return format!("[every paragraph of the original is already in the view; nothing left out matches \"{focus}\"]");
+    }
+    let parts: Vec<String> = chosen.iter().map(|&i| match line_of[i] {
+        Some(l) => format!("[line {l}]\n{}", us[i]),
+        None => us[i].clone(),
+    }).collect();
+    let scope = if shown.is_empty() { "paragraphs" } else { "paragraphs left out of the view" };
+    format!("{}\n\n[pithio: the {} of {left_out} {scope} that best match \"{focus}\", in document order; other words with \
+--about find others, --start LINE reads around a line]", parts.join("\n\n"), chosen.len())
 }
 
 
@@ -313,6 +445,51 @@ fn add_passages(outline: String, blocks: &[Block], budget: usize) -> String {
 
 #[cfg(test)]
 #[test]
+fn a_document_of_many_headings_keeps_only_the_headings_of_kept_paragraphs() {
+    let mut doc = String::new();
+    for k in 0..300 {
+        doc += &format!("## Part {k}
+
+The crew logged ordinary weather and routine checks on day {k} of the voyage.
+
+");
+    }
+    doc += "## Part 300
+
+The engine valve was replaced after it leaked oil near the stern.
+
+";
+    let (out, _, _) = select(&doc, "engine valve oil leak", 0.02);
+    assert!(out.contains("## Part 300") && out.contains("valve was replaced"), "{out}");
+    assert!(out.matches("## Part").count() < 30, "{}", out.matches("## Part").count());
+}
+
+#[cfg(test)]
+#[test]
+fn matching_returns_left_out_paragraphs_about_the_request_with_their_lines() {
+    let mut doc = String::from("# Report
+
+");
+    for i in 0..30 {
+        doc += &format!("Paragraph {i} talks about weather and rainfall in the northern valley this season.
+
+");
+    }
+    doc += "The bridge was closed because the steel cables had corroded badly.
+
+";
+    doc += "Engineers replaced the corroded steel cables of the bridge in March.
+";
+    let shown = "The bridge was closed because the steel cables had corroded badly.";
+    let r = matching(&doc, "why were the bridge cables replaced", shown, 60);
+    assert!(r.contains("Engineers replaced the corroded steel cables"), "{r}");
+    assert!(!r.contains("The bridge was closed because"), "{r}");
+    assert!(r.contains("[line 65]"), "{r}");
+    assert!(r.contains("left out of the view"), "{r}");
+}
+
+#[cfg(test)]
+#[test]
 fn complete_passages_keep_source_order_and_the_outline() {
     let source = (0..32).map(|i| format!("Passage {i} contains extra details for its section."))
         .collect::<Vec<_>>().join("\n\n");
@@ -347,4 +524,19 @@ pub fn fold_repeated_paragraphs(text: &str) -> Option<(String, usize)> {
         out.push(t);
     }
     if folded == 0 { None } else { Some((out.join("\n\n"), folded)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reference_page;
+
+    #[test]
+    fn manual_pages_and_usage_texts_are_reference_pages() {
+        assert!(reference_page("JEST.JS(1)                        User Commands                       JEST.JS(1)\n\njest.js - tests"));
+        assert!(reference_page("LS(1)    User Commands    LS(1)\n\nNAME\n       ls - list directory contents"));
+        assert!(reference_page("tool 1.2\n\nUsage: tool [OPTIONS] FILE\n\nOptions:\n  -v  verbose"));
+        assert!(reference_page("NAME\n    curl\nSYNOPSIS\n    curl [options] URL"));
+        assert!(!reference_page("# Service guide\n\nThis guide explains how to install the service (see section 2)."));
+        assert!(!reference_page("Results (2) were better than results (1) in every case (3) we tried."));
+    }
 }

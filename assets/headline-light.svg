@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="pithio on public benchmarks"><title>pithio on public benchmarks</title>
+<rect x="0.5" y="0.5" width="1199" height="319" rx="14" fill="#f7faff" stroke="#c9d7e8"/>
+<text x="40.0" y="52.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="24" font-weight="700" fill="#0f2238" text-anchor="start">pithio on public benchmarks</text>
+<text x="40.0" y="80.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#4a6079" text-anchor="start">Compared with the full original in the same run · Claude Haiku · 95% ranges</text>
+<rect x="40.0" y="104.0" width="270.0" height="180.0" rx="10" fill="#cfe0fb"/>
+<text x="60.0" y="138.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0f2238" text-anchor="start">Long documents</text>
+<text x="60.0" y="190.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="44" font-weight="700" fill="#1f5fcc" text-anchor="start">64%</text>
+<text x="60.0" y="214.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#4a6079" text-anchor="start">lower cost</text>
+<text x="60.0" y="240.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">accuracy 58.1% → 59.5%</text>
+<text x="60.0" y="266.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">44% fewer tokens</text>
+<rect x="320.0" y="104.0" width="270.0" height="180.0" rx="10" fill="#cfe0fb"/>
+<text x="340.0" y="138.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0f2238" text-anchor="start">Stories and research papers</text>
+<text x="340.0" y="190.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="44" font-weight="700" fill="#1f5fcc" text-anchor="start">13%</text>
+<text x="340.0" y="214.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#4a6079" text-anchor="start">lower cost</text>
+<text x="340.0" y="240.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">accuracy 77.6% → 78.5%</text>
+<text x="340.0" y="266.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">13% lower cost per question</text>
+<rect x="600.0" y="104.0" width="270.0" height="180.0" rx="10" fill="#cfe0fb"/>
+<text x="620.0" y="138.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0f2238" text-anchor="start">System logs</text>
+<text x="620.0" y="190.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="44" font-weight="700" fill="#1f5fcc" text-anchor="start">+16.7</text>
+<text x="620.0" y="214.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#4a6079" text-anchor="start">points more correct</text>
+<text x="620.0" y="240.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">accuracy 57.4% → 74.1%</text>
+<text x="620.0" y="266.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">60% fewer tokens</text>
+<rect x="880.0" y="104.0" width="270.0" height="180.0" rx="10" fill="#cfe0fb"/>
+<text x="900.0" y="138.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0f2238" text-anchor="start">Developer tool output</text>
+<text x="900.0" y="190.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="44" font-weight="700" fill="#1f5fcc" text-anchor="start">70%</text>
+<text x="900.0" y="214.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#4a6079" text-anchor="start">lower cost</text>
+<text x="900.0" y="240.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">accuracy 86.5% → 91.8%</text>
+<text x="900.0" y="266.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#0f2238" text-anchor="start">29% fewer tokens</text>
+<text x="40.0" y="306.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#4a6079" text-anchor="start">Data: QuALITY, Qasper, LongBench v2, Loghub, public GitHub outputs · per-question results in benchmarks/</text>
+</svg>

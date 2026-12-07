@@ -71,6 +71,12 @@ fn grep(py: Python<'_>, handle: &str, text: &str, store_dir: Option<String>) -> 
     py.detach(|| s.search(handle, text)).map_err(PyValueError::new_err)
 }
 
+#[pyfunction(signature = (handle, text, store_dir=None))]
+fn about(py: Python<'_>, handle: &str, text: &str, store_dir: Option<String>) -> PyResult<String> {
+    let s = store(store_dir)?;
+    py.detach(|| s.about(handle, text)).map_err(PyValueError::new_err)
+}
+
 #[pyfunction(signature = (handle, sql, store_dir=None))]
 fn query(py: Python<'_>, handle: &str, sql: &str, store_dir: Option<String>) -> PyResult<String> {
     let s = store(store_dir)?;
@@ -110,6 +116,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compress_many, module)?)?;
     module.add_function(wrap_pyfunction!(more, module)?)?;
     module.add_function(wrap_pyfunction!(grep, module)?)?;
+    module.add_function(wrap_pyfunction!(about, module)?)?;
     module.add_function(wrap_pyfunction!(query, module)?)?;
     module.add_function(wrap_pyfunction!(item, module)?)?;
     module.add_function(wrap_pyfunction!(original, module)?)?;

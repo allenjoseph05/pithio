@@ -224,7 +224,7 @@ fn q_main(args: &[&str]) -> i32 {
 fn grep_main(args: &[&str]) -> i32 {
     let is_handle = |a: &str| a.len() == 16 && a.chars().all(|c| c.is_ascii_hexdigit());
     let handle = args.iter().find(|a| is_handle(a)).map(|a| a.to_string());
-    let text: Vec<&str> = args.iter().copied().filter(|a| !is_handle(a)).collect();
+    let text: Vec<&str> = args.iter().copied().filter(|a| !is_handle(a) && *a != "--grep").collect();
     if text.is_empty() {
         eprintln!("usage: pithio grep [HANDLE] TEXT   (the lines of a stored output that contain TEXT)");
         return 2;
@@ -238,7 +238,15 @@ fn grep_main(args: &[&str]) -> i32 {
             h
         }
     };
-    let query = format!("grep {}", text.join(" "));
+    let joined = text.join(" ");
+    if joined.split('|').filter(|p| !p.trim().is_empty()).count() > 1 {
+        let Ok(store) = Store::new(&home()) else { return 1 };
+        return match store.search(&handle, &joined) {
+            Ok(found) => { println!("{found}"); 0 }
+            Err(message) => { println!("{message}"); 1 }
+        };
+    }
+    let query = format!("grep {joined}");
     q_main(&[handle.as_str(), query.as_str()])
 }
 
@@ -285,7 +293,7 @@ fn q_batch(file: &str) -> i32 {
 }
 
 fn more_main(args: &[&str]) -> i32 {
-    const USAGE: &str = "usage: pithio more HANDLE [--start N --lines M | --record KEY VALUE [--field NAME]... | --item K [--field NAME]... | --grep TEXT]
+    const USAGE: &str = "usage: pithio more HANDLE [--start N --lines M | --record KEY VALUE [--field NAME]... | --item K [--field NAME]... | --grep TEXT | --about TEXT]
        (--record and --item take --path '$.a[0].b' for a list inside the data)";
     let Some((handle, mut rest)) = args.split_first() else { eprintln!("{USAGE}"); return 2 };
     let mut start = 1usize;
@@ -294,6 +302,7 @@ fn more_main(args: &[&str]) -> i32 {
     let mut field = Vec::new();
     let mut paged = false;
     let mut grep = None;
+    let mut about = None;
     let mut item = None;
     let mut path = None;
     while !rest.is_empty() {
@@ -303,6 +312,7 @@ fn more_main(args: &[&str]) -> i32 {
             ["--record", key, value, tail @ ..] if record.is_none() => { record = Some((*key, *value)); tail }
             ["--field", name, tail @ ..] => { field.push(*name); tail }
             ["--grep", q, tail @ ..] if grep.is_none() => { grep = Some(*q); tail }
+            ["--about", q, tail @ ..] if about.is_none() => { about = Some(*q); tail }
             ["--path", p, tail @ ..] if path.is_none() => { path = Some(*p); tail }
             ["--item", k, tail @ ..] if item.is_none() => match k.parse::<usize>() {
                 Ok(k) => { item = Some(k); tail }
@@ -311,13 +321,22 @@ fn more_main(args: &[&str]) -> i32 {
             _ => { eprintln!("{USAGE}"); return 2; }
         };
     }
-    let modes = [record.is_some(), item.is_some(), grep.is_some(), paged].iter().filter(|&&m| m).count();
+    let modes = [record.is_some(), item.is_some(), grep.is_some(), about.is_some(), paged && about.is_none()].iter().filter(|&&m| m).count();
     if modes > 1 || (record.is_none() && item.is_none() && (!field.is_empty() || path.is_some())) {
         eprintln!("{USAGE}");
         return 2;
     }
     let h = home();
     let Ok(store) = Store::new(&h) else { return 1 };
+    if let Some(q) = about {
+        return match store.about(handle, q) {
+            Ok(text) => {
+                Meter::new(&h).recovery(handle);
+                if std::io::stdout().write_all(text.as_bytes()).is_ok() { 0 } else { 1 }
+            }
+            Err(message) => { println!("{message}"); 1 }
+        };
+    }
     if let Some(q) = grep {
         return match store.search(handle, q) {
             Ok(text) => {

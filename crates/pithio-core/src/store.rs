@@ -280,7 +280,18 @@ add --field NAME (repeatable, list positions as numbers) for one value in full]"
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let lines: Vec<&str> = text.split('\n').collect();
         let q = query.to_lowercase();
-        let hits: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].to_lowercase().contains(&q)).collect();
+        let mut needles = vec![q.clone()];
+        let mut hits: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].to_lowercase().contains(&q)).collect();
+        if hits.is_empty() {
+            let parts: Vec<String> = q.split('|').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+            if parts.len() > 1 {
+                hits = (0..lines.len()).filter(|&i| {
+                    let l = lines[i].to_lowercase();
+                    parts.iter().any(|p| l.contains(p.as_str()))
+                }).collect();
+                needles = parts;
+            }
+        }
         if hits.is_empty() {
             if crate::detect::detect(&text) == "html" {
                 if let Some(md) = crate::html::main_content_markdown(&text, true) {
@@ -310,7 +321,9 @@ text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }
         }
         let (mut size, mut shown) = (0usize, 0usize);
         for &i in &hits {
-            let row = format!("{}: {}", i + 1, excerpt(lines[i], &q));
+            let low = lines[i].to_lowercase();
+            let needle = needles.iter().find(|n| low.contains(n.as_str())).unwrap_or(&q);
+            let row = format!("{}: {}", i + 1, excerpt(lines[i], needle));
             let n = row.chars().count();
             if shown >= LIMIT || (shown > 0 && size + n > MAX_CHARS) {
                 break;
@@ -341,6 +354,19 @@ text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }
             }
         }
         n
+    }
+
+    pub fn about(&self, handle: &str, focus: &str) -> Result<String, &'static str> {
+        let text = self.original(handle).ok_or("unknown or expired handle")?;
+        if crate::text::strip(focus).is_empty() {
+            return Err("the --about text is empty");
+        }
+        let text = if crate::detect::detect(&text) == "html" {
+            crate::html::main_content_markdown(&text, true).unwrap_or(text)
+        } else {
+            text
+        };
+        Ok(crate::prose::matching(&text, focus, &self.shown(handle).unwrap_or_default(), ABOUT_TOKENS))
     }
 
     /// Lines `start_line..start_line+max_lines`, at most `PAGE_CHARS` characters, with a trailer
@@ -400,6 +426,7 @@ fn is_original(p: &Path) -> bool {
 pub const RECOVERY_CHARS: usize = 8192;
 /// The most one page of a stored original returns (characters): under the agents' own tool-output limits.
 pub const PAGE_CHARS: usize = 20_000;
+pub const ABOUT_TOKENS: usize = 1200;
 const SHORTEN_DEPTH: usize = 12;
 
 fn compact(v: &Val, s_max: usize, l_max: usize, depth: usize) -> Val {
@@ -686,6 +713,34 @@ mod tests {
         assert!(store.lookup(&h, "name", "t3", &[]).is_err(), "a nested list is only searched with a path");
         assert!(store.item_in(&h, Some("$.result.missing"), 1, &[]).is_err());
         assert!(store.item_in(&h, Some("$.result.results[5]"), 1, &[]).is_err());
+    }
+
+    #[test]
+    fn search_with_alternatives_matches_any_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let h = store.put("the beach was empty\nnothing here\nthe shore was rocky\na | b column\n").unwrap();
+        let r = store.search(&h, "beach|shore").unwrap();
+        assert!(r.contains("1: the beach") && r.contains("3: the shore") && r.contains("2 of"), "{r}");
+        assert!(store.search(&h, "a | b").unwrap().contains("4: a | b column"));
+    }
+
+    #[test]
+    fn about_skips_what_the_view_showed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let doc: String = (0..20).map(|i| format!("Note {i}: the pump {i} was serviced on schedule.
+
+")).collect::<String>()
+            + "The valve leaked oil after the pressure test.
+
+The valve gasket was replaced with a new oil seal.
+";
+        let h = store.put(&doc).unwrap();
+        store.put_shown(&h, "The valve leaked oil after the pressure test.");
+        let r = store.about(&h, "valve oil").unwrap();
+        assert!(r.contains("gasket") && !r.contains("leaked"), "{r}");
+        assert!(store.about(&h, "  ").is_err());
     }
 
     #[test]

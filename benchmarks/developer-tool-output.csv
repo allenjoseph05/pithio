@@ -1,0 +1,172 @@
+question,group,original_score,pithio_score,original_input_tokens,pithio_input_tokens,original_cost,pithio_cost,pithio_fetched
+stage1/docs/00.txt/number in text/1,READMEs,1.0,1.0,8603,12556,17462,10401,1
+stage1/docs/00.txt/number in text/2,READMEs,1.0,1.0,8603,12556,17462,10401,1
+stage1/docs/00.txt/number in text/3,READMEs,1.0,1.0,8603,12556,17462,10401,1
+stage1/docs/02.txt/number in text/1,READMEs,1.0,1.0,16179,8898,32393,9051,1
+stage1/docs/02.txt/number in text/2,READMEs,1.0,1.0,16179,8898,32393,9051,1
+stage1/docs/02.txt/number in text/3,READMEs,1.0,1.0,16179,8898,32393,9051,1
+stage1/docs/04.txt/number in text/1,READMEs,0.0,1.0,2589,3254,5216,5441,0
+stage1/docs/04.txt/number in text/2,READMEs,0.0,1.0,2589,3254,5216,5441,0
+stage1/docs/04.txt/number in text/3,READMEs,0.0,1.0,2589,3254,5216,5441,0
+stage1/docs/09.txt/number in text/1,READMEs,1.0,1.0,8847,24701,18089,15594,1
+stage1/docs/09.txt/number in text/2,READMEs,1.0,1.0,8847,24701,18089,15594,1
+stage1/docs/09.txt/number in text/3,READMEs,1.0,1.0,8847,24701,18089,15594,1
+stage1/json/00.txt/count/1,JSON API pages,0.0,1.0,21166,10320,50358,6939,1
+"stage1/json/00.txt/count, two conditions/1",JSON API pages,0.0,1.0,21166,10320,50358,6939,1
+stage1/json/00.txt/sum/1,JSON API pages,0.0,1.0,21166,10320,50358,6939,1
+stage1/json/00.txt/extreme/1,JSON API pages,1.0,1.0,21166,10320,50358,6939,1
+stage1/json/03.txt/count/1,JSON API pages,1.0,1.0,20862,8891,44504,7475,1
+"stage1/json/03.txt/count, two conditions/1",JSON API pages,1.0,1.0,20862,8891,44504,7475,1
+stage1/json/03.txt/sum/1,JSON API pages,1.0,1.0,20862,8891,44504,7475,1
+stage1/json/03.txt/extreme/1,JSON API pages,1.0,1.0,20862,8891,44504,7475,1
+stage1/json/04.txt/count/1,JSON API pages,1.0,1.0,21057,8080,43350,8081,1
+"stage1/json/04.txt/count, two conditions/1",JSON API pages,1.0,1.0,21057,8080,43350,8081,1
+stage1/json/04.txt/sum/1,JSON API pages,1.0,1.0,21057,8080,43350,8081,1
+stage1/json/04.txt/extreme/1,JSON API pages,1.0,1.0,21057,8080,43350,8081,1
+stage1/json/06.txt/count/1,JSON API pages,1.0,1.0,21436,8462,43717,7375,1
+"stage1/json/06.txt/count, two conditions/1",JSON API pages,1.0,1.0,21436,8462,43717,7375,1
+stage1/json/06.txt/sum/1,JSON API pages,1.0,1.0,21436,8462,43717,7375,1
+stage1/json/06.txt/extreme/1,JSON API pages,1.0,1.0,21436,8462,43717,7375,1
+stage1/json/07.txt/count/1,JSON API pages,1.0,1.0,20914,9115,44501,7559,1
+"stage1/json/07.txt/count, two conditions/1",JSON API pages,0.0,1.0,20914,9115,44501,7559,1
+stage1/json/07.txt/sum/1,JSON API pages,1.0,1.0,20914,9115,44501,7559,1
+stage1/json/07.txt/extreme/1,JSON API pages,1.0,1.0,20914,9115,44501,7559,1
+stage1/logs/00.txt/count/1,CI logs,0.0,0.0,16834,7011,49457,6406,1
+stage1/logs/00.txt/line number/1,CI logs,1.0,1.0,16834,7011,49457,6406,1
+stage1/logs/00.txt/occurs/1,CI logs,1.0,1.0,16834,7011,49457,6406,1
+stage1/logs/01.txt/count/1,CI logs,1.0,0.0,5336,8829,14071,8648,1
+stage1/logs/01.txt/line number/1,CI logs,1.0,0.0,5336,8829,14071,8648,1
+stage1/logs/01.txt/occurs/1,CI logs,1.0,0.0,5336,8829,14071,8648,1
+stage1/logs/02.txt/count/1,CI logs,1.0,1.0,13689,19563,41558,10843,1
+stage1/logs/02.txt/line number/1,CI logs,1.0,1.0,13689,19563,41558,10843,1
+stage1/logs/02.txt/occurs/1,CI logs,1.0,1.0,13689,19563,41558,10843,1
+stage1/logs/03.txt/count/1,CI logs,0.0,0.0,5584,7928,14670,7628,1
+stage1/logs/03.txt/line number/1,CI logs,0.0,0.0,5584,7928,14670,7628,1
+stage1/logs/03.txt/occurs/1,CI logs,0.0,0.0,5584,7928,14670,7628,1
+stage1/logs/04.txt/count/1,CI logs,1.0,1.0,13797,7864,42901,8670,1
+stage1/logs/04.txt/line number/1,CI logs,1.0,1.0,13797,7864,42901,8670,1
+stage1/logs/04.txt/occurs/1,CI logs,1.0,1.0,13797,7864,42901,8670,1
+stage1/search/00.txt/count/1,code search results,1.0,1.0,4237,8841,9071,9371,1
+stage1/search/00.txt/lookup/1,code search results,1.0,1.0,4237,8841,9071,9371,1
+stage1/search/00.txt/occurs/1,code search results,1.0,1.0,4237,8841,9071,9371,1
+stage1/search/01.txt/count/1,code search results,1.0,1.0,7927,7164,16233,5159,1
+stage1/search/01.txt/lookup/1,code search results,1.0,1.0,7927,7164,16233,5159,1
+stage1/search/01.txt/occurs/1,code search results,1.0,1.0,7927,7164,16233,5159,1
+stage1/search/02.txt/count/1,code search results,1.0,1.0,5548,4602,12078,4298,1
+stage1/search/02.txt/lookup/1,code search results,1.0,1.0,5548,4602,12078,4298,1
+stage1/search/02.txt/occurs/1,code search results,1.0,1.0,5548,4602,12078,4298,1
+stage1/search/03.txt/count/1,code search results,1.0,1.0,29062,11270,59164,8448,1
+stage1/search/03.txt/lookup/1,code search results,1.0,1.0,29062,11270,59164,8448,1
+stage1/search/03.txt/occurs/1,code search results,1.0,1.0,29062,11270,59164,8448,1
+stage1/search/04.txt/count/1,code search results,1.0,1.0,4899,3324,10160,5803,0
+stage1/search/04.txt/lookup/1,code search results,1.0,1.0,4899,3324,10160,5803,0
+stage1/search/04.txt/occurs/1,code search results,1.0,1.0,4899,3324,10160,5803,0
+stage2/docs/03.txt/number in text/1,READMEs,1.0,1.0,18567,9146,37483,9050,1
+stage2/docs/03.txt/number in text/2,READMEs,1.0,1.0,18567,9146,37483,9050,1
+stage2/docs/03.txt/number in text/3,READMEs,1.0,1.0,18567,9146,37483,9050,1
+stage2/docs/04.txt/number in text/1,READMEs,1.0,1.0,2618,3403,5275,5845,0
+stage2/docs/04.txt/number in text/2,READMEs,1.0,1.0,2618,3403,5275,5845,0
+stage2/docs/04.txt/number in text/3,READMEs,0.0,1.0,2618,3403,5275,5845,0
+stage2/docs/05.txt/number in text/1,READMEs,1.0,1.0,3777,2981,7838,2365,1
+stage2/docs/05.txt/number in text/2,READMEs,1.0,1.0,3777,2981,7838,2365,1
+stage2/docs/05.txt/number in text/3,READMEs,1.0,1.0,3777,2981,7838,2365,1
+stage2/docs/06.txt/number in text/1,READMEs,1.0,1.0,2805,3590,5881,6195,0
+stage2/docs/06.txt/number in text/2,READMEs,1.0,1.0,2805,3590,5881,6195,0
+stage2/docs/06.txt/number in text/3,READMEs,1.0,1.0,2805,3590,5881,6195,0
+stage2/docs/07.txt/number in text/1,READMEs,1.0,1.0,10195,15956,20426,13649,1
+stage2/docs/07.txt/number in text/2,READMEs,1.0,1.0,10195,15956,20426,13649,1
+stage2/docs/07.txt/number in text/3,READMEs,1.0,1.0,10195,15956,20426,13649,1
+stage2/docs/08.txt/number in text/1,READMEs,0.0,1.0,2898,3682,5835,6137,0
+stage2/docs/08.txt/number in text/2,READMEs,0.0,1.0,2898,3682,5835,6137,0
+stage2/docs/08.txt/number in text/3,READMEs,1.0,1.0,2898,3682,5835,6137,0
+stage2/docs/09.txt/number in text/1,READMEs,1.0,1.0,2246,3030,4527,5083,0
+stage2/docs/09.txt/number in text/2,READMEs,1.0,1.0,2246,3030,4527,5083,0
+stage2/docs/09.txt/number in text/3,READMEs,1.0,1.0,2246,3030,4527,5083,0
+stage2/json/00.txt/count/1,JSON API pages,1.0,1.0,21179,6108,44234,6080,1
+"stage2/json/00.txt/count, two conditions/1",JSON API pages,1.0,1.0,21179,6108,44234,6080,1
+stage2/json/00.txt/sum/1,JSON API pages,1.0,1.0,21179,6108,44234,6080,1
+stage2/json/00.txt/extreme/1,JSON API pages,1.0,1.0,21179,6108,44234,6080,1
+stage2/json/02.txt/count/1,JSON API pages,1.0,1.0,21663,4956,45790,5263,1
+"stage2/json/02.txt/count, two conditions/1",JSON API pages,1.0,1.0,21663,4956,45790,5263,1
+stage2/json/02.txt/sum/1,JSON API pages,1.0,1.0,21663,4956,45790,5263,1
+stage2/json/02.txt/extreme/1,JSON API pages,1.0,1.0,21663,4956,45790,5263,1
+stage2/json/03.txt/count/1,JSON API pages,1.0,1.0,21019,5499,43989,5584,1
+"stage2/json/03.txt/count, two conditions/1",JSON API pages,1.0,1.0,21019,5499,43989,5584,1
+stage2/json/03.txt/sum/1,JSON API pages,1.0,1.0,21019,5499,43989,5584,1
+stage2/json/03.txt/extreme/1,JSON API pages,1.0,1.0,21019,5499,43989,5584,1
+stage2/json/04.txt/count/1,JSON API pages,1.0,1.0,20620,10072,44024,8669,1
+"stage2/json/04.txt/count, two conditions/1",JSON API pages,1.0,1.0,20620,10072,44024,8669,1
+stage2/json/04.txt/sum/1,JSON API pages,1.0,1.0,20620,10072,44024,8669,1
+stage2/json/04.txt/extreme/1,JSON API pages,1.0,1.0,20620,10072,44024,8669,1
+stage2/json/05.txt/count/1,JSON API pages,1.0,1.0,20966,7509,45629,6409,1
+"stage2/json/05.txt/count, two conditions/1",JSON API pages,0.0,1.0,20966,7509,45629,6409,1
+stage2/json/05.txt/sum/1,JSON API pages,1.0,1.0,20966,7509,45629,6409,1
+stage2/json/05.txt/extreme/1,JSON API pages,1.0,1.0,20966,7509,45629,6409,1
+stage2/json/06.txt/count/1,JSON API pages,1.0,1.0,12124,5750,25302,6604,1
+"stage2/json/06.txt/count, two conditions/1",JSON API pages,1.0,1.0,12124,5750,25302,6604,1
+stage2/json/06.txt/sum/1,JSON API pages,1.0,1.0,12124,5750,25302,6604,1
+stage2/json/06.txt/extreme/1,JSON API pages,1.0,1.0,12124,5750,25302,6604,1
+stage2/json/07.txt/count/1,JSON API pages,1.0,1.0,20820,13905,44401,9372,1
+"stage2/json/07.txt/count, two conditions/1",JSON API pages,1.0,1.0,20820,13905,44401,9372,1
+stage2/json/07.txt/sum/1,JSON API pages,1.0,1.0,20820,13905,44401,9372,1
+stage2/json/07.txt/extreme/1,JSON API pages,1.0,1.0,20820,13905,44401,9372,1
+stage2/json/08.txt/count/1,JSON API pages,1.0,1.0,21212,10758,44513,9639,1
+"stage2/json/08.txt/count, two conditions/1",JSON API pages,1.0,1.0,21212,10758,44513,9639,1
+stage2/json/08.txt/sum/1,JSON API pages,1.0,1.0,21212,10758,44513,9639,1
+stage2/json/08.txt/extreme/1,JSON API pages,1.0,1.0,21212,10758,44513,9639,1
+stage2/logs/00.txt/count/1,CI logs,1.0,1.0,3810,4190,16620,6078,1
+stage2/logs/00.txt/line number/1,CI logs,0.0,1.0,3810,4190,16620,6078,1
+stage2/logs/00.txt/occurs/1,CI logs,1.0,1.0,3810,4190,16620,6078,1
+stage2/logs/00.txt/first error/1,CI logs,1.0,1.0,3810,4190,16620,6078,1
+stage2/logs/01.txt/count/1,CI logs,1.0,1.0,7516,6334,21217,8199,1
+stage2/logs/01.txt/line number/1,CI logs,1.0,1.0,7516,6334,21217,8199,1
+stage2/logs/01.txt/occurs/1,CI logs,1.0,1.0,7516,6334,21217,8199,1
+stage2/logs/01.txt/first error/1,CI logs,0.0,1.0,7516,6334,21217,8199,1
+stage2/logs/02.txt/count/1,CI logs,1.0,1.0,8681,10687,26943,9253,1
+stage2/logs/02.txt/line number/1,CI logs,1.0,1.0,8681,10687,26943,9253,1
+stage2/logs/02.txt/occurs/1,CI logs,1.0,1.0,8681,10687,26943,9253,1
+stage2/logs/02.txt/first error/1,CI logs,1.0,1.0,8681,10687,26943,9253,1
+stage2/logs/03.txt/count/1,CI logs,0.0,0.0,7168,10442,21689,9854,1
+stage2/logs/03.txt/line number/1,CI logs,1.0,1.0,7168,10442,21689,9854,1
+stage2/logs/03.txt/occurs/1,CI logs,1.0,1.0,7168,10442,21689,9854,1
+stage2/logs/03.txt/first error/1,CI logs,1.0,1.0,7168,10442,21689,9854,1
+stage2/logs/04.txt/count/1,CI logs,1.0,1.0,10466,11404,31529,12560,1
+stage2/logs/04.txt/line number/1,CI logs,1.0,0.0,10466,11404,31529,12560,1
+stage2/logs/04.txt/occurs/1,CI logs,1.0,1.0,10466,11404,31529,12560,1
+stage2/logs/04.txt/first error/1,CI logs,0.0,0.0,10466,11404,31529,12560,1
+stage2/logs/05.txt/count/1,CI logs,1.0,1.0,7981,10226,18075,9374,1
+stage2/logs/05.txt/line number/1,CI logs,1.0,0.0,7981,10226,18075,9374,1
+stage2/logs/05.txt/occurs/1,CI logs,1.0,1.0,7981,10226,18075,9374,1
+stage2/logs/05.txt/first error/1,CI logs,0.0,0.0,7981,10226,18075,9374,1
+stage2/logs/06.txt/count/1,CI logs,1.0,1.0,3999,7307,15004,6847,1
+stage2/logs/06.txt/line number/1,CI logs,1.0,1.0,3999,7307,15004,6847,1
+stage2/logs/06.txt/occurs/1,CI logs,1.0,1.0,3999,7307,15004,6847,1
+stage2/logs/06.txt/first error/1,CI logs,0.0,1.0,3999,7307,15004,6847,1
+stage2/logs/07.txt/count/1,CI logs,0.0,1.0,7360,7102,22771,8703,1
+stage2/logs/07.txt/line number/1,CI logs,1.0,1.0,7360,7102,22771,8703,1
+stage2/logs/07.txt/occurs/1,CI logs,1.0,1.0,7360,7102,22771,8703,1
+stage2/logs/07.txt/first error/1,CI logs,0.0,0.0,7360,7102,22771,8703,1
+stage2/search/00.txt/count/1,code search results,1.0,1.0,3874,7566,9155,9730,1
+stage2/search/00.txt/lookup/1,code search results,1.0,1.0,3874,7566,9155,9730,1
+stage2/search/00.txt/occurs/1,code search results,1.0,1.0,3874,7566,9155,9730,1
+stage2/search/01.txt/count/1,code search results,1.0,1.0,6412,7506,13127,7833,1
+stage2/search/01.txt/lookup/1,code search results,1.0,1.0,6412,7506,13127,7833,1
+stage2/search/01.txt/occurs/1,code search results,1.0,1.0,6412,7506,13127,7833,1
+stage2/search/02.txt/count/1,code search results,1.0,1.0,3420,6815,7195,7017,1
+stage2/search/02.txt/lookup/1,code search results,1.0,1.0,3420,6815,7195,7017,1
+stage2/search/02.txt/occurs/1,code search results,1.0,1.0,3420,6815,7195,7017,1
+stage2/search/03.txt/count/1,code search results,1.0,1.0,5495,7247,11651,7130,1
+stage2/search/03.txt/lookup/1,code search results,1.0,1.0,5495,7247,11651,7130,1
+stage2/search/03.txt/occurs/1,code search results,1.0,1.0,5495,7247,11651,7130,1
+stage2/search/04.txt/count/1,code search results,1.0,1.0,5057,7845,11517,9421,1
+stage2/search/04.txt/lookup/1,code search results,1.0,1.0,5057,7845,11517,9421,1
+stage2/search/04.txt/occurs/1,code search results,1.0,1.0,5057,7845,11517,9421,1
+stage2/search/05.txt/count/1,code search results,1.0,1.0,7290,5389,14928,5696,1
+stage2/search/05.txt/lookup/1,code search results,1.0,1.0,7290,5389,14928,5696,1
+stage2/search/05.txt/occurs/1,code search results,1.0,1.0,7290,5389,14928,5696,1
+stage2/search/06.txt/count/1,code search results,1.0,1.0,6285,5791,12839,6116,1
+stage2/search/06.txt/lookup/1,code search results,1.0,1.0,6285,5791,12839,6116,1
+stage2/search/06.txt/occurs/1,code search results,1.0,1.0,6285,5791,12839,6116,1
+stage2/search/07.txt/count/1,code search results,1.0,1.0,9482,10267,19446,20383,0
+stage2/search/07.txt/lookup/1,code search results,1.0,1.0,9482,10267,19446,20383,0
+stage2/search/07.txt/occurs/1,code search results,1.0,0.0,9482,10267,19446,20383,0

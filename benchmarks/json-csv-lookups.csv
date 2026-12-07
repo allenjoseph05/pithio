@@ -1,0 +1,37 @@
+question,group,original_score,pithio_score,original_input_tokens,pithio_input_tokens,original_cost,pithio_cost,pithio_fetched
+set1/json/00_commits.json/count/1,JSON API pages,1.0,1.0,21072,9920,43788,8782,1
+"set1/json/00_commits.json/count, two conditions/1",JSON API pages,1.0,1.0,21072,9920,43788,8782,1
+set1/json/00_commits.json/sum/1,JSON API pages,1.0,1.0,21072,9920,43788,8782,1
+set1/json/00_commits.json/extreme/1,JSON API pages,1.0,1.0,21072,9920,43788,8782,1
+set1/json/03_issues.json/count/1,JSON API pages,1.0,1.0,21290,5964,44836,6298,1
+"set1/json/03_issues.json/count, two conditions/1",JSON API pages,1.0,1.0,21290,5964,44836,6298,1
+set1/json/03_issues.json/sum/1,JSON API pages,1.0,1.0,21290,5964,44836,6298,1
+set1/json/03_issues.json/extreme/1,JSON API pages,1.0,1.0,21290,5964,44836,6298,1
+set1/json/06_releases.json/count/1,JSON API pages,1.0,1.0,21188,9164,43618,7209,1
+"set1/json/06_releases.json/count, two conditions/1",JSON API pages,1.0,1.0,21188,9164,43618,7209,1
+set1/json/06_releases.json/sum/1,JSON API pages,1.0,1.0,21188,9164,43618,7209,1
+set1/json/06_releases.json/extreme/1,JSON API pages,1.0,1.0,21188,9164,43618,7209,1
+set1/json/07_issues.json/count/1,JSON API pages,1.0,1.0,21445,5822,44581,6086,1
+"set1/json/07_issues.json/count, two conditions/1",JSON API pages,1.0,1.0,21445,5822,44581,6086,1
+set1/json/07_issues.json/sum/1,JSON API pages,1.0,1.0,21445,5822,44581,6086,1
+set1/json/07_issues.json/extreme/1,JSON API pages,1.0,1.0,21445,5822,44581,6086,1
+set1/json/08_issues.json/count/1,JSON API pages,1.0,1.0,21414,5197,45853,5529,1
+"set1/json/08_issues.json/count, two conditions/1",JSON API pages,1.0,1.0,21414,5197,45853,5529,1
+set1/json/08_issues.json/sum/1,JSON API pages,1.0,1.0,21414,5197,45853,5529,1
+set1/json/08_issues.json/extreme/1,JSON API pages,1.0,1.0,21414,5197,45853,5529,1
+set1/json/10_contributors.json/count/1,JSON API pages,1.0,1.0,5986,1344,14206,3054,0
+"set1/json/10_contributors.json/count, two conditions/1",JSON API pages,1.0,1.0,5986,1344,14206,3054,0
+set1/json/10_contributors.json/sum/1,JSON API pages,1.0,1.0,5986,1344,14206,3054,0
+set1/json/10_contributors.json/extreme/1,JSON API pages,1.0,1.0,5986,1344,14206,3054,0
+set1/json/11_contributors.json/count/1,JSON API pages,1.0,1.0,10361,5173,23900,3957,1
+"set1/json/11_contributors.json/count, two conditions/1",JSON API pages,1.0,1.0,10361,5173,23900,3957,1
+set1/json/11_contributors.json/sum/1,JSON API pages,1.0,1.0,10361,5173,23900,3957,1
+set1/json/11_contributors.json/extreme/1,JSON API pages,1.0,1.0,10361,5173,23900,3957,1
+set1/tables/03.csv/count/1,CSV tables,0.0,1.0,15511,4902,34275,5085,1
+"set1/tables/03.csv/count, two conditions/1",CSV tables,0.0,1.0,15511,4902,34275,5085,1
+set1/tables/03.csv/sum/1,CSV tables,0.0,1.0,15511,4902,34275,5085,1
+set1/tables/03.csv/extreme/1,CSV tables,1.0,1.0,15511,4902,34275,5085,1
+set1/tables/05.csv/count/1,CSV tables,1.0,1.0,15670,7665,41185,5822,1
+"set1/tables/05.csv/count, two conditions/1",CSV tables,1.0,1.0,15670,7665,41185,5822,1
+set1/tables/05.csv/sum/1,CSV tables,1.0,1.0,15670,7665,41185,5822,1
+set1/tables/05.csv/extreme/1,CSV tables,1.0,1.0,15670,7665,41185,5822,1

@@ -82,6 +82,11 @@ pub fn grep(handle: String, text: String, store_dir: Option<String>) -> Result<S
     store(store_dir)?.search(&handle, &text).map_err(|e| Error::new(Status::InvalidArg, e))
 }
 
+#[napi]
+pub fn about(handle: String, text: String, store_dir: Option<String>) -> Result<String> {
+    store(store_dir)?.about(&handle, &text).map_err(|e| Error::new(Status::InvalidArg, e))
+}
+
 /// An answer computed over a stored original's tables: SQL or count / find / grep; empty `sql` gives the map.
 #[napi]
 pub fn query(handle: String, sql: String, store_dir: Option<String>) -> Result<String> {

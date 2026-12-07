@@ -265,6 +265,14 @@ pub fn tests(text: &str) -> Option<(String, String)> {
     if passed == 0 && repeats == 0 && similar == 0 {
         return None;
     }
+    let mut squeezed = 0usize;
+    let out: Vec<String> = out.into_iter().map(|l| match squeeze_rule(&l) {
+        Some(s) => {
+            squeezed += 1;
+            s
+        }
+        None => l,
+    }).collect();
     let what = match which {
         Some("go") => "'--- PASS' lines, and the '=== RUN/PAUSE/CONT' lines of tests that did not fail",
         Some("jest") => "'PASS <file>' and '✓' lines",
@@ -289,7 +297,28 @@ pub fn tests(text: &str) -> Option<(String, String)> {
         note.push_str(&format!("; {similar} lines of a failing test that repeat the line before them with other numbers removed \
 (the first {SHAPE_KEEP_HEAD} and last {SHAPE_KEEP_TAIL} of each run kept; search the original to read them)"));
     }
+    if squeezed > 0 {
+        note.push_str(&format!("; {squeezed} separator lines (runs of one character such as '=====') shortened to 10 characters"));
+    }
     Some((out.join("\n"), note))
+}
+
+fn squeeze_rule(line: &str) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| Regex::new(r"^(=+|-+|_+|\*+|~+|#+)( .* (=+|-+|_+|\*+|~+|#+))?$").unwrap());
+    let c = r.captures(line.trim_end())?;
+    let lead = c.get(1)?.as_str();
+    let trail = c.get(3).map(|m| m.as_str());
+    if lead.len() < 20 && trail.is_none_or(|t| t.len() < 20) {
+        return None;
+    }
+    let cut = |run: &str| run.chars().take(10).collect::<String>();
+    let body = c.get(2).map_or(String::new(), |m| {
+        let inner = m.as_str();
+        let t = trail.unwrap_or("");
+        format!("{}{}", &inner[..inner.len() - t.len()], cut(t))
+    });
+    Some(format!("{}{body}", cut(lead)))
 }
 
 const SHAPE_RUN: usize = 12;
@@ -1163,7 +1192,25 @@ pub fn diff(text: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{diagnostics, tests};
+    use super::{diagnostics, squeeze_rule, tests};
+
+    #[test]
+    fn separator_runs_are_cut_and_other_lines_are_left_alone() {
+        let wide = format!("{} test session starts {}", "=".repeat(200), "=".repeat(200));
+        assert_eq!(squeeze_rule(&wide).as_deref(), Some("========== test session starts =========="));
+        assert_eq!(squeeze_rule(&"-".repeat(80)).as_deref(), Some("----------"));
+        assert_eq!(squeeze_rule("===== short ====="), None);
+        assert_eq!(squeeze_rule(&format!("E   assert '{}' == 'x'", "-".repeat(40))), None);
+        assert_eq!(squeeze_rule(&format!("-{}", "x".repeat(40))), None);
+        let mut t = format!("{} test session starts {}\n", "=".repeat(150), "=".repeat(150));
+        for i in 0..30 {
+            t.push_str(&format!("tests/test_a.py::test_{i} PASSED\n"));
+        }
+        t.push_str(&format!("{} 30 passed in 0.1s {}\n", "=".repeat(150), "=".repeat(150)));
+        let (out, note) = tests(&t).unwrap();
+        assert!(out.contains("========== 30 passed in 0.1s ==========") && !out.contains(&"=".repeat(11)), "{out}");
+        assert!(note.contains("2 separator lines"), "{note}");
+    }
 
     fn warn(item: &str, line: usize) -> String {
         format!("warning: this function could have a `#[must_use]` attribute\n  --> src/lib.rs:{line}:5\n   |\n{line} | pub fn {item}() -> u8 {{ 1 }}\n   |     ^^^^\n   = help: add the attribute\n\n")

@@ -44,6 +44,9 @@ jobs:
         run: cargo clippy --release -p pithio-core -p pithio -- -D warnings
       - name: No new comments (ratchet; tools/comments/README.md)
         run: python tools/comments/comments.py check
+      - name: Benchmark charts and tables match benchmarks/benchmarks.json
+        if: hashFiles('benchmarks/build.py') != ''
+        run: python benchmarks/build.py --check
       - name: Test
         run: cargo test --release -p pithio-core -p pithio
       - name: Smoke test the binary

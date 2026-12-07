@@ -12,6 +12,7 @@ pub mod detect;
 pub mod fields;
 pub mod frame;
 pub mod doctree;
+pub mod embed;
 pub mod hook;
 pub mod html;
 pub mod meter;

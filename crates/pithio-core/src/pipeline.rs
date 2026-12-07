@@ -46,6 +46,7 @@ pub struct Settings {
     /// (every item, every field) is also used when it is at most `COMPLETE_SHARE_PCT` % of the original and at most
     /// this many tokens. 0 = off.
     pub complete_max_tokens: usize,
+    pub question: Option<String>,
 }
 
 /// See `Settings::complete_max_tokens`.
@@ -54,8 +55,9 @@ pub const COMPLETE_SHARE_PCT: usize = 40;
 impl Default for Settings {
     fn default() -> Self {
         Settings { min_tokens: 300, max_items: 30, preview_chars: 800, max_rows: 50, shape: true, html_links: false,
-                   prose: false, prose_keep: 0.5, prose_method: "bm25".into(), prose_min_tokens: 1500, in_ci_log: false,
-                   source_file: false, nested: false, full_view_tokens: 6000, complete_max_tokens: 0 }
+                   prose: false, prose_keep: 0.5, prose_method: "bm25+static".into(), prose_min_tokens: 1500, in_ci_log: false,
+                   source_file: false, nested: false, full_view_tokens: 6000, complete_max_tokens: 0,
+                   question: None }
     }
 }
 
@@ -1009,7 +1011,7 @@ fn table(text: &str, t_in: usize, store: &Store, settings: &Settings, focus: Opt
 fn prose_sel(text: &str, t_in: usize, store: &Store, settings: &Settings, focus: Option<&str>,
              original: Option<(&str, usize)>, what: &str) -> Res<Option<Outcome>> {
     let (src, t_src) = original.unwrap_or((text, t_in));
-    let focus = focus.filter(|f| !f.is_empty());
+    let focus = focus.filter(|f| !f.is_empty()).or(settings.question.as_deref().filter(|q| !q.trim().is_empty()));
     let none = |why: &str| -> Option<Outcome> { if original.is_none() { Some(same(text, t_in, why)) } else { None } };
     if settings.source_file {
         return Ok(none("passthrough(local file)"));
@@ -1026,7 +1028,7 @@ fn prose_sel(text: &str, t_in: usize, store: &Store, settings: &Settings, focus:
         if k < n {
             let handle = put(store, src)?;
             return Ok(finish(format!("[pithio: NOTE level 3, focused: {what}: kept {k} of {n} paragraphs most relevant to the focus; \
-                                      the other paragraphs are NOT shown here, do not guess them]\n{body}\n[pithio: original {t_src} tokens: {}]", more(&handle)),
+                                      the other paragraphs are NOT shown here, do not guess them: fetch the left-out ones on a topic with about TEXT]\n{body}\n[pithio: original {t_src} tokens: {}]", more(&handle)),
                              format!("prose-selected({})", settings.prose_method)));
         }
     }

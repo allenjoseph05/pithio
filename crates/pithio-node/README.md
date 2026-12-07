@@ -17,7 +17,13 @@ const client = pithio.wrap(new Anthropic());
 ```
 
 Tool results in every request are shortened before they reach the model, and the model gets a `pithio_more` tool to
-fetch anything left out. In your tool loop, answer it first:
+fetch anything left out. The wrapper answers those calls itself and asks the model again (at most 4 rounds), so your
+code only sees the final reply, with usage added up over those calls. If the model calls your own tools in the same
+reply, its `pithio_more` calls are taken out and your loop runs as usual. Such requests return a plain Promise
+(without the SDK's `withResponse()`).
+
+Streamed requests get `pithio_more` only if they carry tools; answer it first in your tool loop
+(`wrap(client, { answerRecovery: false })` does the same for every request):
 
 ```js
 const answer = pithio.handleToolCall(block.name, block.input);

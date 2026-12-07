@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.5 (2026-12-07)
+
+- `pithio.wrap` (Python and Node) answers the model's `pithio_more` calls itself and asks the model again, at most
+  4 rounds, so the app only sees the final reply and needs no code of its own for recovery. Requests that have a
+  shortened tool result get `pithio_more` even when they carry no tools. When the model calls the app's tools in the
+  same reply, the `pithio_more` calls are taken out of it. Streamed requests keep the previous behaviour, and
+  `answer_recovery=False` (Node: `answerRecovery: false`) turns it off.
+- Documents (prose, Markdown, web pages) are shortened by what is being asked: each paragraph is scored against the
+  question with BM25 and a small built-in embedding model (potion-base-8M, MIT licence, 15 MB, runs locally, no
+  download), and the best ones are kept in their original order. Manual pages and usage texts also keep their opening.
+  The coding-agent hook takes the question from the session (the user's last request, the agent's last sentence and
+  the tool call). JSON, tables, logs and code are unchanged.
+- The SDKs (`wrap`, `compress_messages` / `compressMessages`, the Responses API input, the AI SDK middleware) shorten
+  each document by the same question as the hook: what the model wrote in the turn that made the call, the call
+  itself and the user's last request. Before, only the call's name and arguments were used.
+- Fetched pages bigger than the agent's own size limit are shortened to fit instead of passed through unchanged, and
+  their paragraphs are scored once instead of on every retry (a 2 MB page: about 3 s, before passed through after
+  3.4 s).
+- `pithio more HANDLE --about "WHAT YOU NEED"` (and `about` in the `pithio_more` tool of the gateway and the SDKs)
+  returns only the left-out paragraphs of a shortened document that best match the words, about 1,200 tokens, instead
+  of paging through the whole original. The hook's note points the agent to it first.
+- Fetching from a stored original wastes fewer turns: a search such as `pithio more HANDLE --grep "beach|shore"`
+  matches either word when the literal text matches nothing, `pithio grep HANDLE --grep TEXT` searches for TEXT, and
+  `--about` together with `--start` no longer fails.
+- Benchmarks: [BENCHMARKS.md](BENCHMARKS.md) and the README report five public benchmarks (LongBench v2, QuALITY,
+  Qasper, Loghub, public GitHub outputs) against the full original, with 95% ranges, priced cost and every question
+  in `benchmarks/`; the charts and tables are generated from `benchmarks/benchmarks.json` and checked in CI.
+- Question-aware selection of documents keeps paragraphs whole up to 400 tokens (was 200), so the paragraph that
+  holds an answer is less often cut in half.
+- Test runs: separator lines such as `===== test session starts =====` that run across the terminal are shortened to
+  10 characters per run (about 2 % of what the hook writes for test output), and the note says so.
+
 ## 0.1.4 (2026-12-05)
 
 - Two copies of pithio (for example one from cargo or pip and one from the installer): the installers, `pithio setup`

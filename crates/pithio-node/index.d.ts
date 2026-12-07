@@ -55,8 +55,14 @@ export interface WrapOptions extends MessagesOptions {
   shorten?: boolean;
   /** Record each call's bill in ~/.pithio/calls.jsonl, counts only (default true). */
   record?: boolean;
-  /** Add the pithio_more tool to requests that carry tools (default true). */
+  /** Add the pithio_more tool to requests that carry tools or have a shortened tool result (default true). */
   addRecoveryTool?: boolean;
+  /**
+   * Answer the model's pithio_more calls inside the wrapper and ask it again, at most 4 rounds, so the app only sees
+   * the final reply, with usage summed over those calls (default true). Not for streamed requests. Such a request
+   * returns a plain Promise, without the SDK's `withResponse()`.
+   */
+  answerRecovery?: boolean;
   logPath?: string | null;
 }
 /** Add pithio to an @anthropic-ai/sdk or openai client (Chat Completions and Responses); returns the same client. */

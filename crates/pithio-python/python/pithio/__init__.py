@@ -102,6 +102,20 @@ def _text_of(content: Any) -> Optional[str]:
     return None
 
 
+def _texts(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(b.get("text", "")) for b in content
+                         if isinstance(b, dict) and b.get("type") in ("text", "input_text", "output_text"))
+    return ""
+
+
+def _question(agent: Optional[str], call: Optional[str], user: Optional[str]) -> Optional[str]:
+    parts = [(agent or "").strip()[:800], (call or "").strip()[:1000], (user or "").strip()[:1000]]
+    return "\n".join(p for p in parts if p) or None
+
+
 def _last_user_text(messages: Sequence[dict], before: int) -> Optional[str]:
     for m in reversed(messages[:before]):
         if m.get("role") == "user":
@@ -114,26 +128,28 @@ def _last_user_text(messages: Sequence[dict], before: int) -> Optional[str]:
 def compress_messages(messages: Sequence[dict], *, keep: float = 0.5, min_tokens: int = 300, store: bool = True,
                       store_dir: Optional[str] = None) -> tuple[list[dict], list[Compressed]]:
     """Shorten the tool results in a chat request (OpenAI `role: tool` messages and Anthropic `tool_result` blocks);
-    everything else is returned untouched. The query for each result is the tool call that produced it (its name and
-    arguments), else the last user message. Returns the new message list and what was done per result."""
+    everything else is returned untouched. The query for each result is what the model wrote in the turn that made
+    the call, the call itself (its name and arguments) and the user's last request before it. Returns the new message
+    list and what was done per result."""
     out = [dict(m) for m in messages]
-    calls: dict[str, str] = {}
+    calls: dict[str, tuple[str, str]] = {}
     done: list[Compressed] = []
     for i, m in enumerate(out):
         role = m.get("role")
         if role == "assistant":
+            said = _texts(m.get("content"))
             for c in m.get("tool_calls") or []:                 # OpenAI
                 fn = c.get("function") or {}
-                calls[c.get("id", "")] = f"{fn.get('name', '')} {fn.get('arguments', '')}".strip()
+                calls[c.get("id", "")] = (said, f"{fn.get('name', '')} {fn.get('arguments', '')}".strip())
             if isinstance(m.get("content"), list):              # Anthropic
                 for b in m["content"]:
                     if isinstance(b, dict) and b.get("type") == "tool_use":
-                        calls[b.get("id", "")] = f"{b.get('name', '')} {json.dumps(b.get('input', {}), ensure_ascii=False)}"
+                        calls[b.get("id", "")] = (said, f"{b.get('name', '')} {json.dumps(b.get('input', {}), ensure_ascii=False)}")
         elif role == "tool":
             text = _text_of(m.get("content"))
             if text is None:
                 continue
-            q = calls.get(m.get("tool_call_id", "")) or _last_user_text(out, i)
+            q = _question(*calls.get(m.get("tool_call_id", ""), ("", "")), _last_user_text(out, i))
             r = _compress_cached(text, q, keep, min_tokens, store, store_dir)
             if r.changed:
                 m["content"] = r.text
@@ -144,7 +160,7 @@ def compress_messages(messages: Sequence[dict], *, keep: float = 0.5, min_tokens
                 if isinstance(b, dict) and b.get("type") == "tool_result":
                     text = _text_of(b.get("content"))
                     if text is not None:
-                        q = calls.get(b.get("tool_use_id", "")) or _last_user_text(out, i)
+                        q = _question(*calls.get(b.get("tool_use_id", ""), ("", "")), _last_user_text(out, i))
                         r = _compress_cached(text, q, keep, min_tokens, store, store_dir)
                         if r.changed:
                             b = {**b, "content": r.text}

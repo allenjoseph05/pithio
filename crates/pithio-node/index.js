@@ -82,6 +82,19 @@ function textOf(content) {
   return null;
 }
 
+function textsOf(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.filter((b) => b && ['text', 'input_text', 'output_text'].includes(b.type)).map((b) => String(b.text ?? '')).join('\n');
+  }
+  return '';
+}
+
+function question(agent, call, user) {
+  const parts = [(agent ?? '').trim().slice(0, 800), (call ?? '').trim().slice(0, 1000), (user ?? '').trim().slice(0, 1000)];
+  return parts.filter((p) => p).join('\n') || null;
+}
+
 function lastUserText(messages, before) {
   for (let i = before - 1; i >= 0; i--) {
     const m = messages[i];
@@ -113,21 +126,22 @@ exports.compressMessages = function compressMessages(messages, options = {}) {
   out.forEach((m, i) => {
     if (!m || typeof m !== 'object') return;
     if (m.role === 'assistant') {
-      for (const c of m.tool_calls ?? []) calls.set(c.id ?? '', `${c.function?.name ?? ''} ${c.function?.arguments ?? ''}`.trim());
+      const said = textsOf(m.content);
+      for (const c of m.tool_calls ?? []) calls.set(c.id ?? '', [said, `${c.function?.name ?? ''} ${c.function?.arguments ?? ''}`.trim()]);
       if (Array.isArray(m.content)) {
-        for (const b of m.content) if (b && b.type === 'tool_use') calls.set(b.id ?? '', `${b.name ?? ''} ${JSON.stringify(b.input ?? {})}`);
+        for (const b of m.content) if (b && b.type === 'tool_use') calls.set(b.id ?? '', [said, `${b.name ?? ''} ${JSON.stringify(b.input ?? {})}`]);
       }
     } else if (m.role === 'tool') {
       const text = textOf(m.content);
       if (text == null) return;
-      const r = compressCached(text, calls.get(m.tool_call_id ?? '') || lastUserText(out, i), o);
+      const r = compressCached(text, question(...(calls.get(m.tool_call_id ?? '') ?? ['', '']), lastUserText(out, i)), o);
       if (r.tokensOut < r.tokensIn) { m.content = r.text; done.push(r); }
     } else if (m.role === 'user' && Array.isArray(m.content)) {
       m.content = m.content.map((b) => {
         if (!b || b.type !== 'tool_result') return b;
         const text = textOf(b.content);
         if (text == null) return b;
-        const r = compressCached(text, calls.get(b.tool_use_id ?? '') || lastUserText(out, i), o);
+        const r = compressCached(text, question(...(calls.get(b.tool_use_id ?? '') ?? ['', '']), lastUserText(out, i)), o);
         if (r.tokensOut < r.tokensIn) { done.push(r); return { ...b, content: r.text }; }
         return b;
       });
@@ -138,12 +152,13 @@ exports.compressMessages = function compressMessages(messages, options = {}) {
 
 const DESCRIPTION = "Return text that pithio removed from a shortened tool result. Use the handle from a "
   + "'[pithio: ... pithio_more(handle=...)]' note. Page through it by lines (start_line, max_lines), get the lines "
-  + "containing a text (query), or take item number N of a JSON list (item, 1 = the first; path such as '$.items' "
+  + "containing a text (query), get the left-out paragraphs of a shortened document that best match a few words "
+  + "(about; try it before paging a document), or take item number N of a JSON list (item, 1 = the first; path such as '$.items' "
   + 'for a nested list). For exact counts, sums, filters or lookups over a JSON, JSON Lines or table result, give sql '
   + 'instead: a SQL query (SELECT ..., FROM optional) or count <condition>, find <column> = <value>, grep <text>, '
   + 'computed over all its rows; an empty sql lists the columns.';
 const SCHEMA = { type: 'object', properties: {
-  handle: { type: 'string' }, query: { type: 'string' }, sql: { type: 'string' }, item: { type: 'integer', minimum: 1 }, path: { type: 'string' },
+  handle: { type: 'string' }, query: { type: 'string' }, about: { type: 'string' }, sql: { type: 'string' }, item: { type: 'integer', minimum: 1 }, path: { type: 'string' },
   start_line: { type: 'integer', minimum: 1 }, max_lines: { type: 'integer', minimum: 1 } }, required: ['handle'] };
 
 exports.recoveryTool = function recoveryTool(format = 'anthropic') {
@@ -162,6 +177,7 @@ exports.handleToolCall = function handleToolCall(name, args, storeDir = null) {
     const a = typeof args === 'string' ? JSON.parse(args) : { ...(args ?? {}) };
     const handle = String(a.handle ?? '');
     if (a.sql != null) return native.query(handle, String(a.sql), storeDir);
+    if (a.about) return native.about(handle, String(a.about), storeDir);
     if (a.query) return native.grep(handle, String(a.query), storeDir);
     if (a.item) return native.item(handle, Number(a.item), null, a.path ?? null, storeDir);
     const out = native.more(handle, Number(a.start_line ?? 1), Number(a.max_lines ?? 200), storeDir);
@@ -175,8 +191,12 @@ exports.compressInput = function compressInput(items, options = {}) {
   if (!Array.isArray(items)) return items;
   const o = { keep: options.keep ?? 0.5, minTokens: options.minTokens ?? 300, store: options.store ?? true, storeDir: options.storeDir ?? null };
   const calls = new Map();
+  let said = '';
+  let user = '';
   return items.map((x) => {
-    if (x?.type === 'function_call') calls.set(x.call_id ?? '', `${x.name ?? ''} ${x.arguments ?? ''}`.trim());
+    if (x?.role === 'user' && textsOf(x.content).trim()) { user = textsOf(x.content); said = ''; }
+    if (x?.role === 'assistant') said = textsOf(x.content);
+    if (x?.type === 'function_call') calls.set(x.call_id ?? '', question(said, `${x.name ?? ''} ${x.arguments ?? ''}`.trim(), user));
     if (x?.type === 'function_call_output' && typeof x.output === 'string') {
       const r = compressCached(x.output, calls.get(x.call_id ?? '') ?? null, o);
       if (r.tokensOut < r.tokensIn) return { ...x, output: r.text };
@@ -201,21 +221,97 @@ function resourcesOf(client) {
   throw new TypeError('pithio.wrap takes a client of @anthropic-ai/sdk or openai');
 }
 
+const ROUNDS = 4;
+const clean = (o) => JSON.parse(JSON.stringify(o, (k, v) => (v === null ? undefined : v)));
+
+function callsOf(kind, out) {
+  if (kind === 'anthropic') {
+    if (out?.stop_reason !== 'tool_use') return [];
+    return (out.content ?? []).filter((b) => b?.type === 'tool_use').map((b) => [b.id, b.name, b.input]);
+  }
+  if (kind === 'openai') {
+    if (!Array.isArray(out?.choices) || out.choices.length !== 1) return [];
+    return (out.choices[0].message?.tool_calls ?? []).filter((c) => c?.function).map((c) => [c.id, c.function.name, c.function.arguments]);
+  }
+  return (out?.output ?? []).filter((x) => x?.type === 'function_call').map((x) => [x.call_id, x.name, x.arguments]);
+}
+
+function strip(kind, out) {
+  const notMore = (x) => !((x?.type === 'tool_use' || x?.type === 'function_call') && x.name === 'pithio_more');
+  if (kind === 'anthropic') out.content = out.content.filter(notMore);
+  else if (kind === 'openai') {
+    const m = out.choices[0].message;
+    const left = (m.tool_calls ?? []).filter((c) => c.function?.name !== 'pithio_more');
+    if (left.length) m.tool_calls = left; else delete m.tool_calls;
+  } else out.output = out.output.filter(notMore);
+}
+
+function followUp(kind, body, out, answers, last) {
+  const b = { ...body };
+  if (kind === 'anthropic') {
+    b.messages = [...b.messages, { role: 'assistant', content: clean(out.content) },
+      { role: 'user', content: answers.map(([id, a]) => ({ type: 'tool_result', tool_use_id: id, content: a })) }];
+  } else if (kind === 'openai') {
+    const m = out.choices[0].message;
+    b.messages = [...b.messages, { role: 'assistant', content: m.content ?? null, tool_calls: clean(m.tool_calls) },
+      ...answers.map(([id, a]) => ({ role: 'tool', tool_call_id: id, content: a }))];
+  } else {
+    const outputs = answers.map(([id, a]) => ({ type: 'function_call_output', call_id: id, output: a }));
+    if (b.conversation) b.input = outputs;
+    else if (b.store !== false) Object.assign(b, { previous_response_id: out.id, input: outputs });
+    else {
+      const prior = typeof b.input === 'string' ? [{ role: 'user', content: b.input }] : [...(b.input ?? [])];
+      b.input = [...prior, ...clean(out.output), ...outputs];
+    }
+  }
+  if (last) b.tool_choice = kind === 'anthropic' ? { type: 'none' } : 'none';
+  return b;
+}
+
+function addUsage(out, earlier) {
+  if (!out?.usage) return;
+  for (const e of earlier) {
+    for (const [k, v] of Object.entries(e?.usage ?? {})) if (Number.isInteger(v)) out.usage[k] = (out.usage[k] ?? 0) + v;
+  }
+}
+
 function wrapOne(kind, res, o) {
   const orig = res.create;
   if (orig._pithio) return;
   const prepare = (body) => {
     try {
       const b = { ...body };
-      if (o.shorten && Array.isArray(b.messages)) b.messages = exports.compressMessages(b.messages, o).messages;
-      if (o.shorten && kind === 'openai-responses' && Array.isArray(b.input)) b.input = exports.compressInput(b.input, o);
-      if (o.addRecoveryTool && o.store && Array.isArray(b.tools) && b.tools.length
-          && !b.tools.some((t) => (t?.name ?? t?.function?.name) === 'pithio_more')) {
-        b.tools = [...b.tools, exports.recoveryTool(kind)];
+      let shortened = false;
+      if (o.shorten && Array.isArray(b.messages)) {
+        const r = exports.compressMessages(b.messages, o);
+        b.messages = r.messages;
+        shortened = r.done.length > 0;
       }
-      return b;
+      if (o.shorten && kind === 'openai-responses' && Array.isArray(b.input)) {
+        const before = b.input;
+        b.input = exports.compressInput(before, o);
+        shortened = shortened || b.input.some((x, i) => x !== before[i]);
+      }
+      const tools = Array.isArray(b.tools) ? b.tools : [];
+      const answering = o.answerRecovery && shortened && !b.stream;
+      const ours = o.addRecoveryTool && o.store && (tools.length > 0 || answering)
+        && !tools.some((t) => (t?.name ?? t?.function?.name) === 'pithio_more');
+      if (ours) b.tools = [...tools, exports.recoveryTool(kind)];
+      return [b, ours && o.answerRecovery && !b.stream];
     } catch {
-      return body;
+      return [body, false];
+    }
+  };
+  const step = (body, out, last) => {
+    try {
+      const calls = callsOf(kind, out);
+      const mine = calls.filter((c) => c[1] === 'pithio_more');
+      if (!mine.length) return null;
+      if (mine.length < calls.length) { strip(kind, out); return null; }
+      const answers = mine.map(([id, name, args]) => [id, exports.handleToolCall(name, args, o.storeDir)]);
+      return followUp(kind, body, out, answers, last);
+    } catch {
+      return null;
     }
   };
   const log = (body, reply, started, stream) => { if (o.record) record(body, reply, started, stream, 'pithio-node', o.logPath); };
@@ -247,22 +343,41 @@ function wrapOne(kind, res, o) {
     };
     return stream;
   };
+  const answer = async (body, out, requestOptions) => {
+    const earlier = [];
+    for (let n = 0; n < ROUNDS; n++) {
+      const next = step(body, out, n === ROUNDS - 1);
+      if (!next) break;
+      earlier.push(out);
+      body = next;
+      const started = Date.now();
+      out = await orig.call(res, body, requestOptions);
+      if (out && typeof out === 'object') log(body, out, started, false);
+    }
+    try {
+      if (callsOf(kind, out).some((c) => c[1] === 'pithio_more')) strip(kind, out);
+      addUsage(out, earlier);
+    } catch {
+      return out;
+    }
+    return out;
+  };
   const create = function (body, requestOptions) {
-    const b = prepare(body);
+    const [b, answering] = prepare(body);
     const started = Date.now();
     const p = orig.call(res, b, requestOptions);
     p.then((out) => {
       if (b.stream && out && typeof out[Symbol.asyncIterator] === 'function') tap(out, b, started);
       else if (out && typeof out === 'object') log(b, out, started, false);
     }, () => {});
-    return p;
+    return answering ? p.then((out) => answer(b, out, requestOptions)) : p;
   };
   create._pithio = true;
   res.create = create;
 }
 
 exports.wrap = function wrap(client, options = {}) {
-  const o = { shorten: true, record: true, addRecoveryTool: true, keep: 0.5, minTokens: 300, store: true, storeDir: null, logPath: null, ...options };
+  const o = { shorten: true, record: true, addRecoveryTool: true, answerRecovery: true, keep: 0.5, minTokens: 300, store: true, storeDir: null, logPath: null, ...options };
   for (const [kind, res] of resourcesOf(client)) wrapOne(kind, res, o);
   return client;
 };
@@ -304,9 +419,16 @@ exports.aiSdkMiddleware = function aiSdkMiddleware(options = {}) {
     if (!o.shorten || !Array.isArray(params?.prompt)) return params;
     try {
       const calls = new Map();
+      let user = '';
       const prompt = params.prompt.map((m) => {
+        if (m.role === 'user') {
+          const t = typeof m.content === 'string' ? m.content : (m.content ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+          if (t.trim()) user = t;
+          return m;
+        }
         if (m.role === 'assistant') {
-          for (const p of m.content ?? []) if (p.type === 'tool-call') calls.set(p.toolCallId, `${p.toolName} ${JSON.stringify(p.input ?? {})}`);
+          const said = (m.content ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+          for (const p of m.content ?? []) if (p.type === 'tool-call') calls.set(p.toolCallId, question(said, `${p.toolName} ${JSON.stringify(p.input ?? {})}`, user));
           return m;
         }
         if (m.role !== 'tool') return m;

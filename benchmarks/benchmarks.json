@@ -1,0 +1,1112 @@
+{
+ "model": "Claude Haiku, through Claude Code (claude -p)",
+ "tokenizer": "o200k",
+ "interval": "paired bootstrap, 2000 resamples, 95 %, over questions or over whole outputs where one call answered several questions",
+ "cost_model": {
+  "unit": "input-token equivalents at Anthropic's list-price ratios",
+  "input": 1,
+  "cache_write_5m": 1.25,
+  "cache_write_1h": 2,
+  "cache_read": 0.1,
+  "output": 5
+ },
+ "benchmarks": [
+  {
+   "id": "longbench-v2",
+   "title": "Long documents",
+   "kind": "documents",
+   "source": {
+    "label": "LongBench v2",
+    "links": [
+     {
+      "name": "LongBench v2",
+      "url": "https://huggingface.co/datasets/zai-org/LongBench-v2"
+     }
+    ],
+    "licence": "Apache-2.0",
+    "file_sha256": "15d61c22d92c96900b3c4948b6aeea218d3214b676a65df48e7b8555604c7fe2"
+   },
+   "sample": "All 74 single-document questions of the short band (documents of 8,000-32,000 words); multiple choice A-D.",
+   "metric": "accuracy (chance is 25%)",
+   "frozen": "2026-12-07",
+   "version": "0.1.5, Claude Code hook",
+   "questions": 74,
+   "original": {
+    "score": 0.581081081081081,
+    "input_tokens": 36095.68918918919,
+    "cost": 74057.8918918919
+   },
+   "pithio": {
+    "score": 0.5945945945945946,
+    "input_tokens": 20164.054054054053,
+    "cost": 26927.92972972973
+   },
+   "difference": {
+    "score": [
+     0.013513513513513514,
+     -0.0945945945945946,
+     0.12162162162162163
+    ],
+    "input_tokens_saved": [
+     0.44137223843080764,
+     0.22869832260186274,
+     0.595132402338097
+    ],
+    "cost_saved": [
+     0.6363935153725611,
+     0.5766250065653862,
+     0.6853762591377321
+    ]
+   },
+   "verdict": "level",
+   "fetched": 11,
+   "wins": 9,
+   "losses": 8,
+   "groups": {},
+   "per_question": "benchmarks/longbench-v2.csv"
+  },
+  {
+   "id": "quality-qasper-fresh",
+   "title": "Stories and research papers",
+   "kind": "documents",
+   "source": {
+    "label": "QuALITY + Qasper",
+    "links": [
+     {
+      "name": "QuALITY (dev)",
+      "url": "https://github.com/nyu-mll/quality"
+     },
+     {
+      "name": "Qasper (test)",
+      "url": "https://huggingface.co/datasets/allenai/qasper"
+     }
+    ],
+    "licence": "QuALITY: each article's own licence; Qasper: CC BY 4.0"
+   },
+   "sample": "120 questions never used before (60 per set), drawn by a fixed seed from a set frozen on 2026-11-30.",
+   "metric": "QuALITY accuracy; Qasper yes/no accuracy and span F1 (the datasets' own measures)",
+   "frozen": "2026-12-07",
+   "version": "0.1.5, Claude Code hook",
+   "questions": 120,
+   "original": {
+    "score": 0.7762583031875485,
+    "input_tokens": 8719.133333333333,
+    "cost": 18303.016666666666
+   },
+   "pithio": {
+    "score": 0.7845599332778019,
+    "input_tokens": 10112.341666666667,
+    "cost": 16011.738333333333
+   },
+   "difference": {
+    "score": [
+     0.008301630090253401,
+     -0.04353598266532294,
+     0.06335083769491463
+    ],
+    "input_tokens_saved": [
+     -0.15978747887787015,
+     -0.25050572057609943,
+     -0.07918204530187412
+    ],
+    "cost_saved": [
+     0.12518583002255546,
+     0.0861643086612991,
+     0.16170937431305632
+    ]
+   },
+   "verdict": "level",
+   "fetched": 10,
+   "wins": 15,
+   "losses": 17,
+   "groups": {
+    "Qasper (research papers)": {
+     "questions": 60,
+     "original": {
+      "score": 0.7191832730417637,
+      "input_tokens": 8346.833333333334,
+      "cost": 17429.25
+     },
+     "pithio": {
+      "score": 0.6857865332222705,
+      "input_tokens": 9905.683333333332,
+      "cost": 15803.525
+     },
+     "difference": {
+      "score": [
+       -0.0333967398194932,
+       -0.09063248228296646,
+       0.01844698524900612
+      ],
+      "input_tokens_saved": [
+       -0.1867594496914997,
+       -0.2863766725993415,
+       -0.09438126256963364
+      ],
+      "cost_saved": [
+       0.09327567164393191,
+       0.03330266650730629,
+       0.14664359898554424
+      ]
+     },
+     "verdict": "level",
+     "fetched": 5,
+     "wins": 10,
+     "losses": 15
+    },
+    "QuALITY (stories)": {
+     "questions": 60,
+     "original": {
+      "score": 0.8333333333333334,
+      "input_tokens": 9091.433333333332,
+      "cost": 19176.783333333333
+     },
+     "pithio": {
+      "score": 0.8833333333333333,
+      "input_tokens": 10319,
+      "cost": 16219.951666666668
+     },
+     "difference": {
+      "score": [
+       0.05,
+       -0.03333333333333333,
+       0.13333333333333333
+      ],
+      "input_tokens_saved": [
+       -0.13502454691779442,
+       -0.28559282845605716,
+       -0.008070282616090552
+      ],
+      "cost_saved": [
+       0.1541880937626835,
+       0.1017309753286697,
+       0.20107332080835782
+      ]
+     },
+     "verdict": "level",
+     "fetched": 5,
+     "wins": 5,
+     "losses": 2
+    }
+   },
+   "per_question": "benchmarks/quality-qasper-fresh.csv"
+  },
+  {
+   "id": "developer-tool-output",
+   "title": "Developer tool output",
+   "kind": "tool output",
+   "source": {
+    "label": "GitHub (public)",
+    "links": [
+     {
+      "name": "GitHub REST API",
+      "url": "https://docs.github.com/en/rest"
+     }
+    ],
+    "licence": "public repositories, each under its own licence"
+   },
+   "sample": "50 public outputs (REST API commit pages, failed Actions logs, code search results, READMEs) in two stages, sampled by fixed seeds; 171 questions generated by code from the originals (lookups, counts, sums, extremes, line numbers, 'does X occur', the first error line).",
+   "metric": "exact-match accuracy",
+   "frozen": "2026-12-02",
+   "version": "0.1.2, Claude Code hook",
+   "questions": 171,
+   "original": {
+    "score": 0.8654970760233918,
+    "input_tokens": 11629.964912280702,
+    "cost": 26558.93567251462
+   },
+   "pithio": {
+    "score": 0.9181286549707602,
+    "input_tokens": 8283.684210526315,
+    "cost": 8046.202339181286
+   },
+   "difference": {
+    "score": [
+     0.05263157894736842,
+     -0.017045454545454544,
+     0.12727272727272726
+    ],
+    "input_tokens_saved": [
+     0.2877292173272913,
+     0.12271780649282515,
+     0.40736536541300084
+    ],
+    "cost_saved": [
+     0.6970434945739123,
+     0.631336027355988,
+     0.7466608158348123
+    ]
+   },
+   "verdict": "level",
+   "fetched": 150,
+   "wins": 15,
+   "losses": 6,
+   "groups": {
+    "READMEs": {
+     "questions": 33,
+     "original": {
+      "score": 0.8181818181818182,
+      "input_tokens": 7211.212121212121,
+      "cost": 14584.18181818182
+     },
+     "pithio": {
+      "score": 1.0,
+      "input_tokens": 8290.666666666666,
+      "cost": 8073.857575757576
+     },
+     "difference": {
+      "score": [
+       0.18181818181818182,
+       0.0,
+       0.36363636363636365
+      ],
+      "input_tokens_saved": [
+       -0.14969113753834518,
+       -0.8321809059041858,
+       0.2774240063729272
+      ],
+      "cost_saved": [
+       0.44639626162010315,
+       0.1472052505886423,
+       0.6092464717318348
+      ]
+     },
+     "verdict": "level",
+     "fetched": 18,
+     "wins": 6,
+     "losses": 0
+    },
+    "JSON API pages": {
+     "questions": 52,
+     "original": {
+      "score": 0.9038461538461539,
+      "input_tokens": 20387.44230769231,
+      "cost": 43408.519230769234
+     },
+     "pithio": {
+      "score": 1.0,
+      "input_tokens": 8417.134615384615,
+      "cost": 7311.4788461538465
+     },
+     "difference": {
+      "score": [
+       0.09615384615384616,
+       0.0,
+       0.23076923076923078
+      ],
+      "input_tokens_saved": [
+       0.5871412172085569,
+       0.5213742932610427,
+       0.6496821505184045
+      ],
+      "cost_saved": [
+       0.8315658083777422,
+       0.8109546514605233,
+       0.8493627697154655
+      ]
+     },
+     "verdict": "level",
+     "fetched": 52,
+     "wins": 5,
+     "losses": 0
+    },
+    "CI logs": {
+     "questions": 47,
+     "original": {
+      "score": 0.7446808510638298,
+      "input_tokens": 8375.382978723404,
+      "cost": 25177.872340425532
+     },
+     "pithio": {
+      "score": 0.723404255319149,
+      "input_tokens": 9028.617021276596,
+      "cost": 8724.482978723405
+     },
+     "difference": {
+      "score": [
+       -0.02127659574468085,
+       -0.2,
+       0.11764705882352941
+      ],
+      "input_tokens_saved": [
+       -0.07799452803682527,
+       -0.3167457599852921,
+       0.14577930951034856
+      ],
+      "cost_saved": [
+       0.6534860904542996,
+       0.5769898757958459,
+       0.7244194242034281
+      ]
+     },
+     "verdict": "level",
+     "fetched": 47,
+     "wins": 4,
+     "losses": 5
+    },
+    "code search results": {
+     "questions": 39,
+     "original": {
+      "score": 1.0,
+      "input_tokens": 7614.461538461539,
+      "cost": 15889.666666666666
+     },
+     "pithio": {
+      "score": 0.9743589743589743,
+      "input_tokens": 7202.102564102564,
+      "cost": 8185.017948717949
+     },
+     "difference": {
+      "score": [
+       -0.02564102564102564,
+       -0.07692307692307693,
+       0.0
+      ],
+      "input_tokens_saved": [
+       0.05415471235570646,
+       -0.3500634827619884,
+       0.33385594453705913
+      ],
+      "cost_saved": [
+       0.4848842256780329,
+       0.21727111615748418,
+       0.6791009947833229
+      ]
+     },
+     "verdict": "level",
+     "fetched": 33,
+     "wins": 0,
+     "losses": 1
+    }
+   },
+   "per_question": "benchmarks/developer-tool-output.csv"
+  },
+  {
+   "id": "loghub",
+   "title": "System logs",
+   "kind": "logs",
+   "source": {
+    "label": "Loghub",
+    "links": [
+     {
+      "name": "Loghub (2,000-line samples)",
+      "url": "https://github.com/logpai/loghub"
+     }
+    ],
+    "licence": "freely available for research"
+   },
+   "sample": "15 systems (HDFS, Hadoop, Spark, Linux, OpenSSH, Windows, Zookeeper, ...); 54 questions generated by code (counts, line numbers, 'does X occur', first error line). OpenStack does not fit the model whole and is left out of the comparison.",
+   "metric": "exact-match accuracy",
+   "frozen": "2026-12-02",
+   "version": "0.1.2, Claude Code hook",
+   "questions": 54,
+   "original": {
+    "score": 0.5740740740740741,
+    "input_tokens": 38362.77777777778,
+    "cost": 94636.01851851853
+   },
+   "pithio": {
+    "score": 0.7407407407407407,
+    "input_tokens": 15329.222222222223,
+    "cost": 21145.32037037037
+   },
+   "difference": {
+    "score": [
+     0.16666666666666666,
+     0.058823529411764705,
+     0.26
+    ],
+    "input_tokens_saved": [
+     0.6004141746194951,
+     0.43481817753100704,
+     0.7371433420098379
+    ],
+    "cost_saved": [
+     0.7765616020053441,
+     0.6278625904363742,
+     0.8887109148206122
+    ]
+   },
+   "verdict": "more correct",
+   "fetched": 46,
+   "wins": 11,
+   "losses": 2,
+   "groups": {
+    "count": {
+     "questions": 14,
+     "original": {
+      "score": 0.9285714285714286,
+      "input_tokens": 37655.982142857145,
+      "cost": 95460.86309523809
+     },
+     "pithio": {
+      "score": 0.9285714285714286,
+      "input_tokens": 15894.166666666666,
+      "cost": 22239.141666666666
+     },
+     "difference": {
+      "score": [
+       0.0,
+       -0.21428571428571427,
+       0.21428571428571427
+      ],
+      "input_tokens_saved": [
+       0.5779112437867568,
+       0.3987924644075158,
+       0.7245674794286626
+      ],
+      "cost_saved": [
+       0.7670339346871459,
+       0.620519175633176,
+       0.8891933613089528
+      ]
+     },
+     "verdict": "level",
+     "fetched": 12,
+     "wins": 1,
+     "losses": 1
+    },
+    "first error": {
+     "questions": 12,
+     "original": {
+      "score": 0.0,
+      "input_tokens": 40836.5625,
+      "cost": 91749.0625
+     },
+     "pithio": {
+      "score": 0.08333333333333333,
+      "input_tokens": 13351.916666666666,
+      "cost": 17316.945833333335
+     },
+     "difference": {
+      "score": [
+       0.08333333333333333,
+       0.0,
+       0.25
+      ],
+      "input_tokens_saved": [
+       0.6730401422336498,
+       0.48418775601753206,
+       0.7941365145989969
+      ],
+      "cost_saved": [
+       0.8112575173906182,
+       0.6548770444059095,
+       0.8912567156719032
+      ]
+     },
+     "verdict": "level",
+     "fetched": 10,
+     "wins": 1,
+     "losses": 0
+    },
+    "line number": {
+     "questions": 14,
+     "original": {
+      "score": 0.2857142857142857,
+      "input_tokens": 37655.982142857145,
+      "cost": 95460.86309523809
+     },
+     "pithio": {
+      "score": 0.8571428571428571,
+      "input_tokens": 15894.166666666666,
+      "cost": 22239.141666666666
+     },
+     "difference": {
+      "score": [
+       0.5714285714285714,
+       0.21428571428571427,
+       0.8571428571428571
+      ],
+      "input_tokens_saved": [
+       0.5779112437867568,
+       0.3987924644075158,
+       0.7245674794286626
+      ],
+      "cost_saved": [
+       0.7670339346871459,
+       0.620519175633176,
+       0.8891933613089528
+      ]
+     },
+     "verdict": "more correct",
+     "fetched": 12,
+     "wins": 9,
+     "losses": 1
+    },
+    "occurs": {
+     "questions": 14,
+     "original": {
+      "score": 1.0,
+      "input_tokens": 37655.982142857145,
+      "cost": 95460.86309523809
+     },
+     "pithio": {
+      "score": 1.0,
+      "input_tokens": 15894.166666666666,
+      "cost": 22239.141666666666
+     },
+     "difference": {
+      "score": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "input_tokens_saved": [
+       0.5779112437867568,
+       0.3987924644075158,
+       0.7245674794286626
+      ],
+      "cost_saved": [
+       0.7670339346871459,
+       0.620519175633176,
+       0.8891933613089528
+      ]
+     },
+     "verdict": "level",
+     "fetched": 12,
+     "wins": 0,
+     "losses": 0
+    }
+   },
+   "per_question": "benchmarks/loghub.csv"
+  },
+  {
+   "id": "json-csv-lookups",
+   "title": "JSON and CSV lookups",
+   "kind": "tables",
+   "source": {
+    "label": "GitHub (public)",
+    "links": [
+     {
+      "name": "GitHub REST API",
+      "url": "https://docs.github.com/en/rest"
+     }
+    ],
+    "licence": "public repositories, each under its own licence"
+   },
+   "sample": "9 public outputs from repositories drawn at random (7 JSON API pages: commits, issues, releases, contributors; 2 CSV files of 50 KB-2 MB); 4 questions per output by a fixed rule (counts, filters, lookups, extremes), answers computed by Python's own JSON and CSV readers.",
+   "metric": "exact-match accuracy",
+   "frozen": "2026-12-01",
+   "version": "0.1.2, Claude Code hook (pithio q allowed)",
+   "questions": 36,
+   "original": {
+    "score": 0.9166666666666666,
+    "input_tokens": 17104.083333333332,
+    "cost": 37360.02777777778
+   },
+   "pithio": {
+    "score": 1.0,
+    "input_tokens": 6127.916666666667,
+    "cost": 5758.030555555556
+   },
+   "difference": {
+    "score": [
+     0.08333333333333333,
+     0.0,
+     0.25
+    ],
+    "input_tokens_saved": [
+     0.6417278525108527,
+     0.5722278267033836,
+     0.7068450413262735
+    ],
+    "cost_saved": [
+     0.8458772410501122,
+     0.826042291768832,
+     0.8608173020206324
+    ]
+   },
+   "verdict": "level",
+   "fetched": 32,
+   "wins": 3,
+   "losses": 0,
+   "groups": {
+    "JSON API pages": {
+     "questions": 28,
+     "original": {
+      "score": 1.0,
+      "input_tokens": 17536.64285714286,
+      "cost": 37254.392857142855
+     },
+     "pithio": {
+      "score": 1.0,
+      "input_tokens": 6083.535714285715,
+      "cost": 5845.010714285714
+     },
+     "difference": {
+      "score": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "input_tokens_saved": [
+       0.6530957627498339,
+       0.5710956400936155,
+       0.7310873790387952
+      ],
+      "cost_saved": [
+       0.8431054631141294,
+       0.8183060625710605,
+       0.8634557150846769
+      ]
+     },
+     "verdict": "level",
+     "fetched": 24,
+     "wins": 0,
+     "losses": 0
+    },
+    "CSV tables": {
+     "questions": 8,
+     "original": {
+      "score": 0.625,
+      "input_tokens": 15590.125,
+      "cost": 37729.75
+     },
+     "pithio": {
+      "score": 1.0,
+      "input_tokens": 6283.25,
+      "cost": 5453.6
+     },
+     "difference": {
+      "score": [
+       0.375,
+       0.0,
+       0.75
+      ],
+      "input_tokens_saved": [
+       0.5969724424916414,
+       0.5108331471967835,
+       0.6839933594442564
+      ],
+      "cost_saved": [
+       0.8554562381144852,
+       0.8516261971276231,
+       0.858643672718664
+      ]
+     },
+     "verdict": "level",
+     "fetched": 8,
+     "wins": 3,
+     "losses": 0
+    }
+   },
+   "per_question": "benchmarks/json-csv-lookups.csv"
+  }
+ ],
+ "history": [
+  {
+   "round": 1,
+   "date": "2026-12-02",
+   "version": "0.1.3 (generic document outline)",
+   "questions": "240 (frozen 2026-11-30)",
+   "note": "QuALITY re-scored from the saved answers after the run: its answer key counts options from 1, the first scorer counted from 0; the same correction for every condition, no new model calls.",
+   "sets": {
+    "quality": {
+     "questions": 120,
+     "original": {
+      "score": 0.85,
+      "input_tokens": 9695.05,
+      "cost": 20117.266666666666
+     },
+     "pithio": {
+      "score": 0.7916666666666666,
+      "input_tokens": 14342.816666666668,
+      "cost": 20451.650833333333
+     },
+     "difference": {
+      "score": [
+       -0.058333333333333334,
+       -0.14166666666666666,
+       0.025
+      ],
+      "input_tokens_saved": [
+       -0.4793958428957732,
+       -0.6848412807691169,
+       -0.304669614799437
+      ],
+      "cost_saved": [
+       -0.016621749475574932,
+       -0.05961409605065682,
+       0.02122143383262809
+      ]
+     },
+     "verdict": "level",
+     "fetched": 17,
+     "wins": 9,
+     "losses": 16
+    },
+    "qasper": {
+     "questions": 120,
+     "original": {
+      "score": 0.5722647607070728,
+      "input_tokens": 8293.383333333333,
+      "cost": 17113.433333333334
+     },
+     "pithio": {
+      "score": 0.616516185434611,
+      "input_tokens": 10544.025,
+      "cost": 17164.566666666666
+     },
+     "difference": {
+      "score": [
+       0.04425142472753821,
+       -0.011377941673518783,
+       0.10165744615036748
+      ],
+      "input_tokens_saved": [
+       -0.2713779860651966,
+       -0.3815436459075887,
+       -0.1756815458432408
+      ],
+      "cost_saved": [
+       -0.002987906186757705,
+       -0.04363602640391484,
+       0.04375097469439582
+      ]
+     },
+     "verdict": "level",
+     "fetched": 5,
+     "wins": 41,
+     "losses": 41
+    }
+   }
+  },
+  {
+   "round": 2,
+   "date": "2026-12-07",
+   "version": "0.1.5 (question-aware documents)",
+   "questions": "the same 240",
+   "sets": {
+    "quality": {
+     "questions": 120,
+     "original": {
+      "score": 0.8583333333333333,
+      "input_tokens": 9664.45,
+      "cost": 20114.025
+     },
+     "pithio": {
+      "score": 0.85,
+      "input_tokens": 11775.725,
+      "cost": 16749.794166666667
+     },
+     "difference": {
+      "score": [
+       -0.008333333333333333,
+       -0.06666666666666667,
+       0.05
+      ],
+      "input_tokens_saved": [
+       -0.21845785326635236,
+       -0.43668181899850866,
+       -0.03724210511810888
+      ],
+      "cost_saved": [
+       0.16725796220961908,
+       0.11642348051273887,
+       0.20935068389900024
+      ]
+     },
+     "verdict": "level",
+     "fetched": 9,
+     "wins": 7,
+     "losses": 8
+    },
+    "qasper": {
+     "questions": 120,
+     "original": {
+      "score": 0.6382428832487756,
+      "input_tokens": 8257.383333333333,
+      "cost": 17305.016666666666
+     },
+     "pithio": {
+      "score": 0.6404874233039324,
+      "input_tokens": 11007.4,
+      "cost": 16252.685
+     },
+     "difference": {
+      "score": [
+       0.002244540055156802,
+       -0.03557768249038906,
+       0.044657359773457334
+      ],
+      "input_tokens_saved": [
+       -0.333037301970156,
+       -0.5002365435674632,
+       -0.18348077169574828
+      ],
+      "cost_saved": [
+       0.06081078608226331,
+       0.006436039609337252,
+       0.11704171409716324
+      ]
+     },
+     "verdict": "level",
+     "fetched": 12,
+     "wins": 25,
+     "losses": 36
+    }
+   }
+  },
+  {
+   "round": 3,
+   "date": "2026-12-07",
+   "version": "0.1.5 (question-aware documents, pithio more --about)",
+   "questions": "120 never used before",
+   "sets": {
+    "quality": {
+     "questions": 60,
+     "original": {
+      "score": 0.8333333333333334,
+      "input_tokens": 9091.433333333332,
+      "cost": 19176.783333333333
+     },
+     "pithio": {
+      "score": 0.8833333333333333,
+      "input_tokens": 10319,
+      "cost": 16219.951666666668
+     },
+     "difference": {
+      "score": [
+       0.05,
+       -0.03333333333333333,
+       0.13333333333333333
+      ],
+      "input_tokens_saved": [
+       -0.13502454691779442,
+       -0.28559282845605716,
+       -0.008070282616090552
+      ],
+      "cost_saved": [
+       0.1541880937626835,
+       0.1017309753286697,
+       0.20107332080835782
+      ]
+     },
+     "verdict": "level",
+     "fetched": 5,
+     "wins": 5,
+     "losses": 2
+    },
+    "qasper": {
+     "questions": 60,
+     "original": {
+      "score": 0.7191832730417637,
+      "input_tokens": 8346.833333333334,
+      "cost": 17429.25
+     },
+     "pithio": {
+      "score": 0.6857865332222705,
+      "input_tokens": 9905.683333333332,
+      "cost": 15803.525
+     },
+     "difference": {
+      "score": [
+       -0.0333967398194932,
+       -0.09063248228296646,
+       0.01844698524900612
+      ],
+      "input_tokens_saved": [
+       -0.1867594496914997,
+       -0.2863766725993415,
+       -0.09438126256963364
+      ],
+      "cost_saved": [
+       0.09327567164393191,
+       0.03330266650730629,
+       0.14664359898554424
+      ]
+     },
+     "verdict": "level",
+     "fetched": 5,
+     "wins": 10,
+     "losses": 15
+    }
+   }
+  }
+ ],
+ "entry_points": [
+  {
+   "id": "hook",
+   "name": "Coding agents (hook)",
+   "for": "Claude Code, Codex, Cursor, Copilot, Gemini CLI and more",
+   "question": "the user's request, the agent's reason for the call and the call",
+   "model_measured": true,
+   "short": {
+    "documents": "QuALITY and Qasper, 240 documents",
+    "original_tokens": 5201.3625,
+    "sent_tokens": 3629.9708333333333,
+    "removed": 0.30211154609329127
+   },
+   "long": {
+    "documents": "LongBench v2, 74 documents",
+    "original_tokens": 22798.256756756757,
+    "sent_tokens": 5758.972972972973,
+    "removed": 0.7473941523504346
+   }
+  },
+  {
+   "id": "sdk",
+   "name": "SDK: pithio.wrap and compress_messages (Python, Node)",
+   "for": "your own AI apps",
+   "question": "the user's request, the model's text in that turn and the call",
+   "model_measured": false,
+   "short": {
+    "documents": "QuALITY and Qasper, 240 documents",
+    "original_tokens": 5201.3625,
+    "sent_tokens": 2810.5666666666666,
+    "removed": 0.4596479928736621
+   },
+   "long": {
+    "documents": "LongBench v2, 74 documents",
+    "original_tokens": 22798.256756756757,
+    "sent_tokens": 6470.2972972972975,
+    "removed": 0.7161933315195389
+   }
+  },
+  {
+   "id": "gateway",
+   "name": "MCP gateway (pithio serve), agent passes focus",
+   "for": "MCP clients",
+   "question": "the focus the agent passes",
+   "model_measured": false,
+   "short": {
+    "documents": "QuALITY and Qasper, 240 documents",
+    "original_tokens": 5201.3625,
+    "sent_tokens": 3843.4708333333333,
+    "removed": 0.2610646088725149
+   },
+   "long": {
+    "documents": "LongBench v2, 74 documents",
+    "original_tokens": 22798.256756756757,
+    "sent_tokens": 6470.2972972972975,
+    "removed": 0.7161933315195389
+   }
+  },
+  {
+   "id": "gateway-plain",
+   "name": "MCP gateway without focus, or pithio run",
+   "for": "MCP clients, terminals",
+   "question": "none (a generic outline)",
+   "model_measured": false,
+   "short": {
+    "documents": "QuALITY and Qasper, 240 documents",
+    "original_tokens": 5201.3625,
+    "sent_tokens": 4518.1,
+    "removed": 0.13136221518880875
+   },
+   "long": {
+    "documents": "LongBench v2, 74 documents",
+    "original_tokens": 22798.256756756757,
+    "sent_tokens": 6124.810810810811,
+    "removed": 0.7313474062443134
+   }
+  }
+ ],
+ "checks": [
+  {
+   "check": "output longer than its input",
+   "result": "0",
+   "scope": "805 development inputs, each twice with a fresh store"
+  },
+  {
+   "check": "empty output for a non-empty input",
+   "result": "0",
+   "scope": "the same 805 inputs"
+  },
+  {
+   "check": "different output for the same input",
+   "result": "0",
+   "scope": "the same 805 inputs"
+  },
+  {
+   "check": "query engine disagreements with SQLite and a reference engine",
+   "result": "0 of 219,090 queries",
+   "scope": "fuzzed tables"
+  },
+  {
+   "check": "time per output under 8,000 tokens, 95th percentile",
+   "result": "161 ms",
+   "scope": "49 inputs frozen for the release check"
+  }
+ ],
+ "views": [
+  {
+   "workload": "10 GitHub API commit pages (100 commits each)",
+   "saved": 0.922,
+   "visible": "27 / 27"
+  },
+  {
+   "workload": "36 fresh tool outputs (JSON, CI logs, search results, READMEs)",
+   "saved": 0.836,
+   "visible": "56 / 71"
+  },
+  {
+   "workload": "42 YAML and TOML config files",
+   "saved": 0.318,
+   "visible": "110 / 126"
+  }
+ ],
+ "latency": [
+  {
+   "page": "HTML",
+   "size_mb": 0.1,
+   "ms": 231,
+   "result": "shortened"
+  },
+  {
+   "page": "HTML",
+   "size_mb": 0.5,
+   "ms": 840,
+   "result": "shortened"
+  },
+  {
+   "page": "HTML",
+   "size_mb": 1.0,
+   "ms": 1408,
+   "result": "shortened"
+  },
+  {
+   "page": "HTML",
+   "size_mb": 2.0,
+   "ms": 2722,
+   "result": "shortened"
+  },
+  {
+   "page": "HTML",
+   "size_mb": 4.0,
+   "ms": 5419,
+   "result": "shortened"
+  },
+  {
+   "page": "plain text",
+   "size_mb": 0.1,
+   "ms": 302,
+   "result": "shortened"
+  },
+  {
+   "page": "plain text",
+   "size_mb": 0.5,
+   "ms": 1163,
+   "result": "shortened"
+  },
+  {
+   "page": "plain text",
+   "size_mb": 1.0,
+   "ms": 1999,
+   "result": "shortened"
+  },
+  {
+   "page": "plain text",
+   "size_mb": 2.0,
+   "ms": 3653,
+   "result": "shortened"
+  },
+  {
+   "page": "plain text",
+   "size_mb": 4.0,
+   "ms": 5131,
+   "result": "shortened"
+  }
+ ]
+}

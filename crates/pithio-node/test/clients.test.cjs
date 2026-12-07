@@ -156,3 +156,122 @@ test('vercel ai sdk: middleware shortens tool results and records the bill (gene
   const rec2 = lines(log)[1];
   assert.equal(rec2.stream, true); assert.equal(rec2.id, 'r1'); assert.equal(rec2.usage.read, 900);
 });
+
+const handleIn = (text) => text.split("pithio_more(handle='")[1].split("'")[0];
+const toolReply = (...blocks) => ({ ...ANTHROPIC_REPLY, id: 'msg_t', content: blocks, stop_reason: 'tool_use' });
+const moreCall = (s, id = 'm1', args = {}) => ({ type: 'tool_use', id, name: 'pithio_more',
+  input: { handle: handleIn(s[0].messages[2].content[0].content), ...args } });
+function scripted(seen, replies) {
+  return async (url, init) => {
+    seen.push(JSON.parse(init.body));
+    const r = replies[seen.length - 1];
+    return new Response(JSON.stringify(typeof r === 'function' ? r(seen) : r), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+}
+const anthropicClient = (seen, replies, options = {}) => {
+  const dir = tmp(); const log = path.join(dir, 'calls.jsonl');
+  return [pithio.wrap(new Anthropic({ apiKey: 'k', fetch: scripted(seen, replies) }), { storeDir: dir, logPath: log, ...options }), log];
+};
+
+test('anthropic: pithio_more is answered by the wrapper and the app sees only the final reply', async () => {
+  const seen = [];
+  const [client, log] = anthropicClient(seen, [(s) => toolReply({ type: 'text', text: 'checking', citations: null }, moreCall(s, 'm1', { item: 251 })), ANTHROPIC_REPLY]);
+  const out = await client.messages.create({ model: 'claude-opus-5-5', max_tokens: 100, tools: TOOLS, messages: messages() });
+  assert.equal(out.id, 'msg_1'); assert.equal(out.content[0].text, 'done');
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[1].messages.slice(0, 3), seen[0].messages);
+  assert.deepEqual(seen[1].messages[3].content.map((b) => b.type), ['text', 'tool_use']);
+  assert.ok(!('citations' in seen[1].messages[3].content[0]));
+  const result = seen[1].messages[4].content[0];
+  assert.equal(result.tool_use_id, 'm1'); assert.ok(result.content.includes('"issue 250"'));
+  assert.equal(out.usage.input_tokens, 20); assert.equal(out.usage.cache_read_input_tokens, 1800);
+  for (let i = 0; i < 100 && (!fs.existsSync(log) || lines(log).length < 2); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(lines(log).length, 2);
+});
+
+test('anthropic: no tools, mixed calls, the round limit, and switched off', async () => {
+  let seen = [];
+  let [client] = anthropicClient(seen, [(s) => toolReply(moreCall(s, 'm1', { item: 2 })), ANTHROPIC_REPLY]);
+  let out = await client.messages.create({ model: 'claude-opus-5-5', max_tokens: 100, messages: messages() });
+  assert.equal(out.content[0].text, 'done'); assert.deepEqual(seen[0].tools.map((t) => t.name), ['pithio_more']);
+  seen = [];
+  [client] = anthropicClient(seen, [(s) => toolReply(moreCall(s), { type: 'tool_use', id: 't2', name: 'list_issues', input: {} })]);
+  out = await client.messages.create({ model: 'claude-opus-5-5', max_tokens: 100, tools: TOOLS, messages: messages() });
+  assert.equal(seen.length, 1); assert.deepEqual(out.content.map((b) => b.name), ['list_issues']);
+  seen = [];
+  [client] = anthropicClient(seen, Array.from({ length: 5 }, (_, n) => (s) => toolReply(moreCall(s, `m${n}`, { item: n + 1 }))));
+  out = await client.messages.create({ model: 'claude-opus-5-5', max_tokens: 100, tools: TOOLS, messages: messages() });
+  assert.equal(seen.length, 5); assert.deepEqual(seen[4].tool_choice, { type: 'none' }); assert.ok(!('tool_choice' in seen[3]));
+  assert.deepEqual(out.content, []);
+  seen = [];
+  [client] = anthropicClient(seen, [(s) => toolReply(moreCall(s))], { answerRecovery: false });
+  out = await client.messages.create({ model: 'claude-opus-5-5', max_tokens: 100, tools: TOOLS, messages: messages() });
+  assert.equal(seen.length, 1); assert.equal(out.content[0].name, 'pithio_more');
+});
+
+test('openai: chat completions and responses answer pithio_more', async () => {
+  const dir = tmp(); let seen = [];
+  const chatDone = { id: 'chatcmpl-1', object: 'chat.completion', created: 1, model: 'gpt-test',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 1000, completion_tokens: 7, total_tokens: 1007 } };
+  const chatCall = (s) => ({ ...chatDone, id: 'chatcmpl-0', choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null,
+    tool_calls: [{ id: 'c9', type: 'function', function: { name: 'pithio_more', arguments: JSON.stringify({ handle: handleIn(s[0].messages[2].content), item: 251 }) } }] } }] });
+  let client = pithio.wrap(new OpenAI({ apiKey: 'k', fetch: scripted(seen, [chatCall, chatDone]) }), { storeDir: dir, logPath: path.join(dir, 'a.jsonl') });
+  let out = await client.chat.completions.create({ model: 'gpt-test', messages: [
+    { role: 'user', content: 'which open issues mention payments?' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_issues', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: records }] });
+  assert.equal(out.choices[0].message.content, 'done'); assert.equal(out.usage.prompt_tokens, 2000);
+  assert.equal(seen[1].messages[3].tool_calls[0].id, 'c9');
+  assert.ok(seen[1].messages[4].content.includes('"issue 250"'));
+
+  seen = [];
+  const respDone = { id: 'resp_2', object: 'response', created_at: 1, model: 'gpt-test', status: 'completed',
+    output: [{ type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'done', annotations: [] }] }],
+    usage: { input_tokens: 1000, output_tokens: 9, total_tokens: 1009 } };
+  const respCall = (s) => ({ ...respDone, id: 'resp_1', output: [{ type: 'function_call', id: 'fc1', call_id: 'k1', name: 'pithio_more',
+    arguments: JSON.stringify({ handle: handleIn(s[0].input[2].output), item: 251 }), status: 'completed' }] });
+  client = pithio.wrap(new OpenAI({ apiKey: 'k', fetch: scripted(seen, [respCall, respDone]) }), { storeDir: dir, logPath: path.join(dir, 'b.jsonl') });
+  out = await client.responses.create({ model: 'gpt-test', input: [
+    { role: 'user', content: 'which open issues mention payments?' },
+    { type: 'function_call', call_id: 'c1', name: 'list_issues', arguments: '{}' },
+    { type: 'function_call_output', call_id: 'c1', output: records }] });
+  assert.equal(out.id, 'resp_2'); assert.equal(out.usage.input_tokens, 2000);
+  assert.equal(seen[1].previous_response_id, 'resp_1');
+  assert.equal(seen[1].input[0].call_id, 'k1'); assert.ok(seen[1].input[0].output.includes('"issue 250"'));
+});
+
+test('about returns the left-out paragraphs on a topic', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pithio-about-'));
+  let doc = '';
+  for (let i = 0; i < 20; i++) doc += `Note ${i}: the pump ${i} was serviced on schedule.\n\n`;
+  doc += 'The valve gasket was replaced with a new oil seal.\n';
+  const c = pithio.compress(doc, { query: 'pump schedule', mode: 'text', keep: 0.3, minTokens: 0, storeDir: dir });
+  const handle = c.text.split("pithio_more(handle='")[1].split("'")[0];
+  const out = pithio.handleToolCall('pithio_more', { handle, about: 'valve oil seal' }, dir);
+  assert.ok(out.includes('gasket') && out.includes('best match'), out);
+});
+
+test('compressMessages uses the user request, not only the tool call', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pithio-q-'));
+  const words = ["river", "morning", "survey", "heron", "willow", "gravel", "lantern", "harbour", "meadow", "copper", "orchard", "thunder", "quiet", "northern", "season", "ledger", "window", "valley", "signal", "garden"];
+  const paras = [];
+  for (let i = 0; i < 120; i++) {
+    const w = [];
+    for (let j = 0; j < 15 + (i % 11); j++) w.push(words[(i * 7 + j * 3) % 20]);
+    const a = words[(2 * i) % 20] + words[Math.floor(2 * i / 20) % 20];
+    const b = words[(2 * i + 1) % 20] + words[Math.floor((2 * i + 1) / 20) % 20];
+    const t = a + ' ' + w.slice(0, 8).join(' ') + '.\n' + b + ' ' + w.slice(8).join(' ');
+    paras.push(t[0].toUpperCase() + t.slice(1) + '.');
+  }
+  paras.splice(60, 0, 'The engine valve was replaced because it leaked oil near the stern.');
+  const doc = paras.join('\n\n');
+  const messages = [
+    { role: 'user', content: 'Why was the engine valve replaced?' },
+    { role: 'assistant', content: [{ type: 'text', text: "I will read the ship's log." }, { type: 'tool_use', id: 't1', name: 'read_file', input: { path: 'log.md' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: doc }] },
+  ];
+  const { messages: out, done } = pithio.compressMessages(messages, { keep: 0.1, storeDir: dir });
+  const sent = out[2].content[0].content;
+  assert.ok(done.length && sent.length < doc.length / 3 && sent.includes('valve was replaced'), sent.slice(0, 300));
+});

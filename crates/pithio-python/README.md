@@ -22,19 +22,21 @@ pithio.more(r.handle)                       # the original, page by page
 import anthropic, pithio
 
 client = pithio.wrap(anthropic.Anthropic())      # also openai.OpenAI() and the async clients
-
-# in your tool loop, before your own tools:
-result = pithio.handle_tool_call(block.name, block.input)
-if result is not None:
-    ...                                           # send it back as that tool call's result
 ```
 
 Every `messages.create`, `chat.completions.create` and `responses.create` request has its tool results shortened (the tool call that
 produced each is its query); nothing else in the request changes, and the same input always gives the same bytes, so
-the provider's prompt cache keeps working. Requests with tools get a `pithio_more` tool through which the model fetches
-anything that was removed. Each call's usage and the request's make-up (token counts, never text) go to
-`~/.pithio/calls.jsonl`: `pithio diagnose --source api` and the dashboard's Bill tab show where the money goes.
-Replies, streamed or not, are returned unchanged. Not covered yet: the SDKs' `messages.stream()` / `responses.stream()` helpers.
+the provider's prompt cache keeps working. When a result was shortened, the model gets a `pithio_more` tool through
+which it fetches anything that was removed. The wrapper answers those calls itself and asks the model again (at most
+4 rounds), so your code only sees the final reply, with usage added up over those calls. If the model calls your own
+tools in the same reply, its `pithio_more` calls are taken out and your loop runs as usual. Each call's usage and the
+request's make-up (token counts, never text) go to `~/.pithio/calls.jsonl`: `pithio diagnose --source api` and the
+dashboard's Bill tab show where the money goes.
+
+Streamed requests (`stream=True`) are shortened too; there the model gets `pithio_more` only if the request has
+tools, and your loop answers it first with `pithio.handle_tool_call(block.name, block.input)`, which returns None for
+any other tool. `wrap(client, answer_recovery=False)` gives that behaviour for every request. Not covered yet: the
+SDKs' `messages.stream()` / `responses.stream()` helpers.
 
 Integrations: `pithio.integrations.langchain.PithioCompressor` (a document compressor for retrievers),
 `pithio.integrations.llamaindex.PithioNodePostprocessor`, `pithio.integrations.litellm.PithioGuardrail` (a LiteLLM

@@ -849,7 +849,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pithio"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "getrandom 0.2.17",
  "indexmap",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "pithio-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "dom_query",
  "fancy-regex",
@@ -876,11 +876,12 @@ dependencies = [
  "stacker",
  "tempfile",
  "unicode-general-category",
+ "unicode-normalization",
 ]
 
 [[package]]
 name = "pithio-node"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "napi",
  "napi-build",
@@ -891,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "pithio-python"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "pithio-core",
  "pyo3",
@@ -1437,6 +1438,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1453,6 +1460,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"
