@@ -27,6 +27,19 @@ pithio shortens what your agents read from terminals, APIs, web pages and connec
 It keeps the parts that matter to the question being asked, says what it left out, and stores the full original on
 your machine: when the agent needs a detail, it fetches exactly that part.
 
+## Shortened by the question being asked
+
+pithio looks at what the agent is working on (your request, the agent's reason for the call and the tool's arguments)
+and keeps the parts of a document that answer it. A small embedding model built into pithio scores every paragraph,
+locally, with nothing to download. Code, logs, tables and test runs keep their own exact rules.
+
+| Same document (this README), shortened to about a third | Kept for this question |
+|---|---|
+| "How do I install it on Windows?" | `irm https://raw.githubusercontent.com/allenjoseph05/pithio/main/install.ps1 \| iex` |
+| "Does pithio send my data anywhere?" | "Everything runs on your machine; pithio sends nothing anywhere." |
+
+Nothing is lost: `pithio more HANDLE --about "proxy"` brings back only the left-out paragraphs that match.
+
 ## Install and set up (two commands)
 
 ```sh
