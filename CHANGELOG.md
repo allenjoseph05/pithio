@@ -37,6 +37,9 @@
   in the usage log, and an output is no longer counted as shortened when another part of it failed.
 - The engine's code is organised into modules (formats, detection, selection, pipeline, queries, hook, store), and
   CI also checks formatting and known security advisories in dependencies.
+- Security updates of dependencies: PyO3 0.29 for the Python package (RUSTSEC-2026-0176, RUSTSEC-2026-0177),
+  serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and serde 1.0.230 (1.0.229 was
+  withdrawn by its authors).
 
 ## 0.1.5 (2026-12-07)
 

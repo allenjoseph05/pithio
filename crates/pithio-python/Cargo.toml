@@ -11,5 +11,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pithio-core = { path = "../pithio-core" }
-pyo3 = { version = "0.28", features = ["abi3-py310"] }
+pyo3 = { version = "0.29", features = ["abi3-py310"] }
 serde_json = "1"
