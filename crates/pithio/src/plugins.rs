@@ -99,14 +99,21 @@ def register(ctx):
     ctx.register_hook("transform_tool_result", _shorten)
 "##;
 
-const HERMES_MANIFEST: &str = "name: pithio\nversion: \"1.0\"\ndescription: Shortens long tool results; the full output stays on this machine.\n\
+const HERMES_MANIFEST: &str =
+    "name: pithio\nversion: \"1.0\"\ndescription: Shortens long tool results; the full output stays on this machine.\n\
 provides_hooks: [transform_tool_result]\n";
 
 /// Agents that read a rules file: (name, project-relative path).
 pub const RULES_FILES: &[(&str, &str)] = &[
-    ("windsurf", ".windsurfrules"), ("cline", ".clinerules/pithio.md"), ("roo", ".roo/rules/pithio.md"),
-    ("kilocode", ".kilocode/rules/pithio.md"), ("antigravity", ".agents/rules/pithio.md"), ("kimi", "AGENTS.md"),
-    ("continue", ".continue/rules/pithio.md"), ("aider", "CONVENTIONS.md"), ("goose", ".goosehints"),
+    ("windsurf", ".windsurfrules"),
+    ("cline", ".clinerules/pithio.md"),
+    ("roo", ".roo/rules/pithio.md"),
+    ("kilocode", ".kilocode/rules/pithio.md"),
+    ("antigravity", ".agents/rules/pithio.md"),
+    ("kimi", "AGENTS.md"),
+    ("continue", ".continue/rules/pithio.md"),
+    ("aider", "CONVENTIONS.md"),
+    ("goose", ".goosehints"),
     ("agents-md", "AGENTS.md"),
 ];
 
@@ -124,11 +131,13 @@ fn target(agent: &str, project: Option<&Path>) -> Option<(PathBuf, bool)> {
         ("omp", None) => Some((home_dir().join(".omp").join("agent").join("extensions").join("pithio.ts"), true)),
         ("omp", Some(p)) => Some((p.join(".omp").join("extensions").join("pithio.ts"), true)),
         ("hermes", _) => Some((home_dir().join(".hermes").join("plugins").join("pithio").join("__init__.py"), true)),
-        ("opencode", None) => Some((home_dir().join(".config").join("opencode").join("plugins").join("pithio.js"), true)),
+        ("opencode", None) => {
+            Some((home_dir().join(".config").join("opencode").join("plugins").join("pithio.js"), true))
+        }
         ("opencode", Some(p)) => Some((p.join(".opencode").join("plugins").join("pithio.js"), true)),
-        (a, p) => RULES_FILES.iter().find(|(n, _)| *n == a)
-            .map(|(_, rel)| (p.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")).join(rel),
-                             rel.ends_with("/pithio.md"))),
+        (a, p) => RULES_FILES.iter().find(|(n, _)| *n == a).map(|(_, rel)| {
+            (p.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")).join(rel), rel.ends_with("/pithio.md"))
+        }),
     }
 }
 
@@ -149,7 +158,8 @@ fn content(agent: &str) -> String {
         return OPENCODE_PLUGIN.replace("__PITHIO__", &serde_json::to_string(&exe).unwrap());
     }
     if agent == "pi" || agent == "omp" {
-        return PI_EXTENSION.replace("__PITHIO__", &serde_json::to_string(&exe).unwrap())
+        return PI_EXTENSION
+            .replace("__PITHIO__", &serde_json::to_string(&exe).unwrap())
             .replace("__AGENT__", &serde_json::to_string("pi").unwrap());
     }
     let terse = if cli::terse_on() { format!("- {}\n", cli::TERSE) } else { String::new() };
@@ -221,41 +231,78 @@ pub fn remove_at(agent: &str, project: Option<&Path>) -> Result<Option<PathBuf>,
         std::fs::remove_file(&path)
     } else {
         let kept = replace_block(&old, "");
-        if kept.trim().is_empty() { std::fs::remove_file(&path) } else { std::fs::write(&path, kept) }
+        if kept.trim().is_empty() {
+            std::fs::remove_file(&path)
+        } else {
+            std::fs::write(&path, kept)
+        }
     };
     result.map(|_| Some(path)).map_err(|e| e.to_string())
 }
 
 /// Rules files must be project files; plugins default to the user's (all projects).
 pub fn init(args: &[&str]) -> i32 {
-    let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
+    let (agent, project, write) = match parse(args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            return 2;
+        }
+    };
     if !write {
         let project = scope(&agent, project.as_deref());
-        let Some((path, whole)) = target(&agent, project.as_deref()) else { eprintln!("pithio: unknown agent {agent}"); return 2 };
-        println!("Would write {} ({}). Rerun with --write:\n\n{}", path.display(),
-                 if whole { "a file of its own" } else { "a marked block; the rest of the file is kept" }, content(&agent));
+        let Some((path, whole)) = target(&agent, project.as_deref()) else {
+            eprintln!("pithio: unknown agent {agent}");
+            return 2;
+        };
+        println!(
+            "Would write {} ({}). Rerun with --write:\n\n{}",
+            path.display(),
+            if whole { "a file of its own" } else { "a marked block; the rest of the file is kept" },
+            content(&agent)
+        );
         return 0;
     }
-    let path = match install_at(&agent, project.as_deref()) { Ok(p) => p, Err(e) => { eprintln!("pithio: {e}"); return 1 } };
+    let path = match install_at(&agent, project.as_deref()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            return 1;
+        }
+    };
     if agent == "hermes" {
-        println!("wrote pithio to {}. Enable it with `hermes plugins enable pithio`, then restart Hermes.",
-                 path.parent().unwrap_or(&path).display());
+        println!(
+            "wrote pithio to {}. Enable it with `hermes plugins enable pithio`, then restart Hermes.",
+            path.parent().unwrap_or(&path).display()
+        );
         return 0;
     }
-    let next = if is_plugin(&agent) { format!("Restart {agent} (or run /reload) to load it.") } else { format!("{agent} reads it in new sessions.") };
+    let next = if is_plugin(&agent) {
+        format!("Restart {agent} (or run /reload) to load it.")
+    } else {
+        format!("{agent} reads it in new sessions.")
+    };
     println!("wrote pithio to {}. {next}", path.display());
     0
 }
 
 fn replace_block(old: &str, block: &str) -> String {
     match (old.find(BEGIN), old.find(END)) {
-        (Some(a), Some(b)) if b > a => format!("{}{block}{}", &old[..a], old[b + END.len()..].trim_start_matches(['\r', '\n'])),
+        (Some(a), Some(b)) if b > a => {
+            format!("{}{block}{}", &old[..a], old[b + END.len()..].trim_start_matches(['\r', '\n']))
+        }
         _ => format!("{}{}\n{block}", old, if old.ends_with('\n') || old.is_empty() { "" } else { "\n" }),
     }
 }
 
 pub fn uninstall(args: &[&str]) -> i32 {
-    let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
+    let (agent, project, write) = match parse(args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            return 2;
+        }
+    };
     if !known(&agent) {
         eprintln!("pithio: unknown agent {agent}");
         return 2;
@@ -268,9 +315,18 @@ pub fn uninstall(args: &[&str]) -> i32 {
         return 0;
     }
     match remove_at(&agent, project.as_deref()) {
-        Ok(Some(path)) => { println!("removed pithio from {}.", path.display()); 0 }
-        Ok(None) => { println!("no pithio file for {agent}"); 0 }
-        Err(e) => { eprintln!("pithio: {e}"); 1 }
+        Ok(Some(path)) => {
+            println!("removed pithio from {}.", path.display());
+            0
+        }
+        Ok(None) => {
+            println!("no pithio file for {agent}");
+            0
+        }
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            1
+        }
     }
 }
 

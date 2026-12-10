@@ -8,7 +8,7 @@
 //! Nothing from the sessions is printed or stored: only counts and costs.
 
 use pithio_core::api::{self, Mode, Options};
-use pithio_core::tokens::ntok;
+use pithio_core::formats::tokens::ntok;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -19,12 +19,19 @@ macro_rules! outln {
     ($($arg:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($arg)*); }};
 }
 
-const USAGE: &str = "usage: pithio diagnose [--days N (default 30; 0 = all)] [--project DIR] [--source sessions|api] [--json]";
+const USAGE: &str =
+    "usage: pithio diagnose [--days N (default 30; 0 = all)] [--project DIR] [--source sessions|api] [--json]";
 const OLD_AFTER: usize = 10;
 const LARGE: f64 = 500.0;
 
 #[derive(Clone, Copy)]
-struct Price { input: f64, output: f64, read: f64, w5: f64, w1: f64 }
+struct Price {
+    input: f64,
+    output: f64,
+    read: f64,
+    w5: f64,
+    w1: f64,
+}
 
 pub(crate) fn fresh_input_price(model: &str) -> Option<f64> {
     let (price, known) = price(model, 0.0);
@@ -42,17 +49,26 @@ fn price(model: &str, prompt_tokens: f64) -> (Price, bool) {
     match model {
         m if m.starts_with("claude-opus-5-5") => (p(4.0, 20.0, 0.20), true),
         m if m.starts_with("claude-sonnet-5-5") => (p(2.0, 10.0, 0.10), true),
-        m if m.starts_with("claude-fable-5-2") || m.starts_with("claude-mythos-5-2") =>
-            (Price { input: 8.0, output: 40.0, read: 0.20, w5: 10.0, w1: 16.0 }, true),
+        m if m.starts_with("claude-fable-5-2") || m.starts_with("claude-mythos-5-2") => {
+            (Price { input: 8.0, output: 40.0, read: 0.20, w5: 10.0, w1: 16.0 }, true)
+        }
         m if m.starts_with("claude-haiku-5-5") => {
-            if prompt_tokens > 100_000.0 { (p(0.50, 2.50, 0.05), true) } else { (p(0.10, 0.50, 0.01), true) }
+            if prompt_tokens > 100_000.0 {
+                (p(0.50, 2.50, 0.05), true)
+            } else {
+                (p(0.10, 0.50, 0.01), true)
+            }
         }
         _ => (Price { input: 0.0, output: 0.0, read: 0.0, w5: 0.0, w1: 0.0 }, false),
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Part { User, Own, Tool(usize) }
+enum Part {
+    User,
+    Own,
+    Tool(usize),
+}
 
 struct Item {
     part: Part,
@@ -67,11 +83,45 @@ struct Item {
     safe: bool,
 }
 
+impl Item {
+    fn new(part: Part, tokens: f64, arrived: usize) -> Item {
+        Item {
+            part,
+            tokens,
+            arrived,
+            key: None,
+            repeat: false,
+            saving: 0.0,
+            cost: 0.0,
+            cost_old: 0.0,
+            cost_safe: 0.0,
+            safe: false,
+        }
+    }
+}
+
+fn pithio_saving(body: &str) -> f64 {
+    if body.contains("[pithio:") {
+        return 0.0;
+    }
+    let r = api::compress(body, &Options { mode: Mode::Auto, store: false, ..Options::default() });
+    if r.tokens_in > 0 {
+        1.0 - r.tokens_out as f64 / r.tokens_in as f64
+    } else {
+        0.0
+    }
+}
+
 struct Call {
     model: String,
     ts: Option<f64>,
-    input: f64, w5: f64, w1: f64, read: f64, output: f64,
-    start: usize, end: usize,
+    input: f64,
+    w5: f64,
+    w1: f64,
+    read: f64,
+    output: f64,
+    start: usize,
+    end: usize,
     after_compact: bool,
     billed: bool,
     in_window: bool,
@@ -80,12 +130,20 @@ struct Call {
 
 #[derive(Default)]
 struct Totals {
-    calls: usize, sessions: usize, subagent_cost: f64,
-    cost_input: f64, cost_output: f64, cost_fixed: f64,
+    calls: usize,
+    sessions: usize,
+    subagent_cost: f64,
+    cost_input: f64,
+    cost_output: f64,
+    cost_fixed: f64,
     by_part: HashMap<Part, f64>,
     rebuild: HashMap<&'static str, (usize, f64)>,
-    repeats: (usize, f64), old: (usize, f64, f64), shorten: (usize, f64), loops: (usize, f64),
-    by_model: HashMap<String, (usize, f64)>, unknown_models: HashSet<String>,
+    repeats: (usize, f64),
+    old: (usize, f64, f64),
+    shorten: (usize, f64),
+    loops: (usize, f64),
+    by_model: HashMap<String, (usize, f64)>,
+    unknown_models: HashSet<String>,
     by_project: HashMap<String, f64>,
     tokens: (f64, f64, f64, f64, f64),
 }
@@ -98,11 +156,17 @@ fn hash(s: &str) -> u64 {
 
 pub(crate) fn parse_ts(s: &str) -> Option<f64> {
     let b = s.as_bytes();
-    if b.len() < 19 { return None }
+    if b.len() < 19 {
+        return None;
+    }
     let n = |a: usize, l: usize| s.get(a..a + l)?.parse::<i64>().ok();
     let (y, m, d, hh, mm, ss) = (n(0, 4)?, n(5, 2)?, n(8, 2)?, n(11, 2)?, n(14, 2)?, n(17, 2)?);
-    let frac = s.get(19..).and_then(|r| r.strip_prefix('.')).map(|r| r.trim_end_matches('Z'))
-        .and_then(|r| format!("0.{r}").parse::<f64>().ok()).unwrap_or(0.0);
+    let frac = s
+        .get(19..)
+        .and_then(|r| r.strip_prefix('.'))
+        .map(|r| r.trim_end_matches('Z'))
+        .and_then(|r| format!("0.{r}").parse::<f64>().ok())
+        .unwrap_or(0.0);
     let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;
@@ -115,12 +179,14 @@ pub(crate) fn parse_ts(s: &str) -> Option<f64> {
 fn text_of(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
-        Value::Array(a) => a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        Value::Array(a) => {
+            a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
+        }
         _ => String::new(),
     }
 }
 
-use pithio_core::bill::{tool_group, GROUPS};
+use pithio_core::usage::bill::{tool_group, GROUPS};
 
 fn project_folder(p: &Path) -> String {
     let full = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -130,7 +196,9 @@ fn project_folder(p: &Path) -> String {
 }
 
 pub(crate) fn projects_dir() -> PathBuf {
-    if let Ok(d) = std::env::var("CLAUDE_CONFIG_DIR") { return PathBuf::from(d).join("projects") }
+    if let Ok(d) = std::env::var("CLAUDE_CONFIG_DIR") {
+        return PathBuf::from(d).join("projects");
+    }
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join(".claude").join("projects")
 }
@@ -139,13 +207,36 @@ pub(crate) fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
-        if p.is_dir() { jsonl_files(&p, out) } else if p.extension().is_some_and(|x| x == "jsonl") { out.push(p) }
+        if p.is_dir() {
+            jsonl_files(&p, out)
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            out.push(p)
+        }
     }
 }
 
-fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>, tools: &mut Vec<String>, t: &mut Totals) {
+fn session(
+    path: &Path,
+    project: &str,
+    since: f64,
+    billed: &mut HashSet<String>,
+    tools: &mut Vec<String>,
+    t: &mut Totals,
+) {
     let Ok(text) = std::fs::read_to_string(path) else { return };
     let subagent = path.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "subagents"));
+    let (items, calls) = read_session(&text, since, billed, tools);
+    if !calls.is_empty() {
+        cost_session(items, calls, project, subagent, t);
+    }
+}
+
+fn read_session(
+    text: &str,
+    since: f64,
+    billed: &mut HashSet<String>,
+    tools: &mut Vec<String>,
+) -> (Vec<Item>, Vec<Call>) {
     let mut items: Vec<Item> = Vec::new();
     let mut calls: Vec<Call> = Vec::new();
     let mut seen_ids: HashMap<String, usize> = HashMap::new();
@@ -154,7 +245,13 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
     let mut compacted = false;
     let tool_index = |name: &str, tools: &mut Vec<String>| {
         let g = tool_group(name);
-        match tools.iter().position(|x| x == g) { Some(i) => i, None => { tools.push(g.to_string()); tools.len() - 1 } }
+        match tools.iter().position(|x| x == g) {
+            Some(i) => i,
+            None => {
+                tools.push(g.to_string());
+                tools.len() - 1
+            }
+        }
     };
     for line in text.lines() {
         let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
@@ -182,19 +279,21 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
                             let (name, input_hash) = tool_names.get(id).cloned().unwrap_or_else(|| ("other".into(), 0));
                             let key = hash(&body);
                             let repeat = body.len() > 200 && items[start..].iter().any(|it| it.key == Some(key));
-                            if let Some(c) = calls.last_mut() { c.tool_keys.push(input_hash ^ key.rotate_left(1)) }
+                            if let Some(c) = calls.last_mut() {
+                                c.tool_keys.push(input_hash ^ key.rotate_left(1))
+                            }
                             let tokens = ntok(&body) as f64;
-                            let saving = if tokens >= 300.0 && !body.contains("[pithio:") {
-                                let r = api::compress(&body, &Options { mode: Mode::Auto, store: false, ..Options::default() });
-                                if r.tokens_in > 0 { 1.0 - r.tokens_out as f64 / r.tokens_in as f64 } else { 0.0 }
-                            } else { 0.0 };
-                            items.push(Item { part: Part::Tool(tool_index(&name, tools)), tokens, arrived: n_calls,
-                                              key: Some(key), repeat, saving, cost: 0.0, cost_old: 0.0, cost_safe: 0.0, safe: false });
+                            let saving = if tokens >= 300.0 { pithio_saving(&body) } else { 0.0 };
+                            items.push(Item {
+                                key: Some(key),
+                                repeat,
+                                saving,
+                                ..Item::new(Part::Tool(tool_index(&name, tools)), tokens, n_calls)
+                            });
                         }
                         Some("text") => {
                             let s = b.get("text").and_then(Value::as_str).unwrap_or("");
-                            items.push(Item { part: Part::User, tokens: ntok(s) as f64, arrived: n_calls, key: None,
-                                              repeat: false, saving: 0.0, cost: 0.0, cost_old: 0.0, cost_safe: 0.0, safe: false });
+                            items.push(Item::new(Part::User, ntok(s) as f64, n_calls));
                         }
                         _ => {}
                     }
@@ -206,16 +305,26 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
                 if !seen_ids.contains_key(id) {
                     let u = m.get("usage").cloned().unwrap_or(Value::Null);
                     let f = |p: &str| u.pointer(p).and_then(Value::as_f64).unwrap_or(0.0);
-                    let (w_all, w1) = (f("/cache_creation_input_tokens"), f("/cache_creation/ephemeral_1h_input_tokens"));
+                    let (w_all, w1) =
+                        (f("/cache_creation_input_tokens"), f("/cache_creation/ephemeral_1h_input_tokens"));
                     let ts = e.get("timestamp").and_then(Value::as_str).and_then(parse_ts);
                     let model = m.get("model").and_then(Value::as_str).unwrap_or("").to_string();
                     let first_time = billed.insert(id.to_string());
                     seen_ids.insert(id.to_string(), calls.len());
                     calls.push(Call {
-                        ts, input: f("/input_tokens"), w5: (w_all - w1).max(0.0), w1,
-                        read: f("/cache_read_input_tokens"), output: f("/output_tokens"), start, end: items.len(),
-                        after_compact: std::mem::take(&mut compacted), billed: first_time && model != "<synthetic>",
-                        in_window: ts.is_none_or(|x| x >= since), tool_keys: Vec::new(), model,
+                        ts,
+                        input: f("/input_tokens"),
+                        w5: (w_all - w1).max(0.0),
+                        w1,
+                        read: f("/cache_read_input_tokens"),
+                        output: f("/output_tokens"),
+                        start,
+                        end: items.len(),
+                        after_compact: std::mem::take(&mut compacted),
+                        billed: first_time && model != "<synthetic>",
+                        in_window: ts.is_none_or(|x| x >= since),
+                        tool_keys: Vec::new(),
+                        model,
                     });
                 }
                 for b in m.get("content").and_then(Value::as_array).into_iter().flatten() {
@@ -232,22 +341,32 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
                         }
                         _ => continue,
                     };
-                    items.push(Item { part: Part::Own, tokens: ntok(&s) as f64, arrived: n_calls, key: None, repeat: false,
-                                      saving: 0.0, cost: 0.0, cost_old: 0.0, cost_safe: 0.0, safe: false });
+                    items.push(Item::new(Part::Own, ntok(&s) as f64, n_calls));
                 }
             }
             _ => {}
         }
     }
-    if calls.is_empty() { return }
+    (items, calls)
+}
 
-    let prefix: Vec<f64> = std::iter::once(0.0).chain(items.iter().scan(0.0, |a, it| { *a += it.tokens; Some(*a) })).collect();
+fn cost_session(mut items: Vec<Item>, calls: Vec<Call>, project: &str, subagent: bool, t: &mut Totals) {
+    let prefix: Vec<f64> = std::iter::once(0.0)
+        .chain(items.iter().scan(0.0, |a, it| {
+            *a += it.tokens;
+            Some(*a)
+        }))
+        .collect();
     let counted = |c: &Call| prefix[c.end] - prefix[c.start];
     let ctx = |c: &Call| c.input + c.w5 + c.w1 + c.read;
     let first = &calls[0];
     let fixed = (ctx(first) - counted(first)).max(0.0);
-    let mut ratios: Vec<f64> = calls.iter().filter(|c| counted(c) > 2000.0)
-        .map(|c| (ctx(c) - fixed) / counted(c)).filter(|r| r.is_finite()).collect();
+    let mut ratios: Vec<f64> = calls
+        .iter()
+        .filter(|c| counted(c) > 2000.0)
+        .map(|c| (ctx(c) - fixed) / counted(c))
+        .filter(|r| r.is_finite())
+        .collect();
     ratios.sort_by(|a, b| a.total_cmp(b));
     let scale = ratios.get(ratios.len() / 2).copied().unwrap_or(1.15).clamp(0.7, 2.0);
 
@@ -258,10 +377,16 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
         let total_ctx = ctx(c);
         let (pr, known) = price(&c.model, total_ctx);
         let cold = k > 0 && (c.w5 + c.w1) > 0.5 * total_ctx;
-        let rebuild_cause = if !cold { None } else if c.after_compact { Some("after compaction") } else {
+        let rebuild_cause = if !cold {
+            None
+        } else if c.after_compact {
+            Some("after compaction")
+        } else {
             match &prev {
                 Some((_, m)) if *m != c.model => Some("model switch"),
-                Some((t0, _)) if c.ts.is_some_and(|t1| t1 - t0 > if c.w1 > 0.0 { 3600.0 } else { 300.0 }) => Some("pause (cache expired)"),
+                Some((t0, _)) if c.ts.is_some_and(|t1| t1 - t0 > if c.w1 > 0.0 { 3600.0 } else { 300.0 }) => {
+                    Some("pause (cache expired)")
+                }
                 _ => Some("prompt changed near the top"),
             }
         };
@@ -275,21 +400,35 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
                 t.loops.0 += 1;
             }
         }
-        if !count { continue }
+        if !count {
+            continue;
+        }
         let cin = (c.input * pr.input + c.w5 * pr.w5 + c.w1 * pr.w1 + c.read * pr.read) / 1e6;
         let cout = c.output * pr.output / 1e6;
         t.calls += 1;
-        t.cost_input += cin; t.cost_output += cout;
-        t.tokens.0 += c.input; t.tokens.1 += c.w5; t.tokens.2 += c.w1; t.tokens.3 += c.read; t.tokens.4 += c.output;
-        let m = t.by_model.entry(c.model.clone()).or_default(); m.0 += 1; m.1 += cin + cout;
-        if !known { t.unknown_models.insert(c.model.clone()); }
+        t.cost_input += cin;
+        t.cost_output += cout;
+        t.tokens.0 += c.input;
+        t.tokens.1 += c.w5;
+        t.tokens.2 += c.w1;
+        t.tokens.3 += c.read;
+        t.tokens.4 += c.output;
+        let m = t.by_model.entry(c.model.clone()).or_default();
+        m.0 += 1;
+        m.1 += cin + cout;
+        if !known {
+            t.unknown_models.insert(c.model.clone());
+        }
         *t.by_project.entry(project.to_string()).or_default() += cin + cout;
-        if subagent { t.subagent_cost += cin + cout }
+        if subagent {
+            t.subagent_cost += cin + cout
+        }
         if let Some(cause) = rebuild_cause {
             let w = c.w5 + c.w1;
             let blended = (c.w5 * pr.w5 + c.w1 * pr.w1) / w.max(1.0);
             let r = t.rebuild.entry(cause).or_default();
-            r.0 += 1; r.1 += w * (blended - pr.read) / 1e6;
+            r.0 += 1;
+            r.1 += w * (blended - pr.read) / 1e6;
         }
         if c.tool_keys.iter().any(|key| recent.iter().filter(|(x, _)| x == key).count() >= 3) {
             t.loops.1 += cin + cout;
@@ -298,7 +437,11 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
         let raw = fixed + scale * (prefix[e] - prefix[s]);
         let fit = if raw > total_ctx && raw > 0.0 { total_ctx / raw } else { 1.0 };
         let extra = (total_ctx - raw).max(0.0);
-        let rates = [(c.read, pr.read), (c.w5 + c.w1, (c.w5 * pr.w5 + c.w1 * pr.w1) / (c.w5 + c.w1).max(1.0)), (c.input, pr.input)];
+        let rates = [
+            (c.read, pr.read),
+            (c.w5 + c.w1, (c.w5 * pr.w5 + c.w1 * pr.w1) / (c.w5 + c.w1).max(1.0)),
+            (c.input, pr.input),
+        ];
         let mut bucket = 0usize;
         let mut left = rates[0].0;
         let mut take = |mut n: f64| -> f64 {
@@ -306,8 +449,14 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
             while n > 0.0 && bucket < 3 {
                 let used = n.min(left);
                 cost += used * rates[bucket].1 / 1e6;
-                n -= used; left -= used;
-                if left <= 0.0 { bucket += 1; if bucket < 3 { left = rates[bucket].0 } }
+                n -= used;
+                left -= used;
+                if left <= 0.0 {
+                    bucket += 1;
+                    if bucket < 3 {
+                        left = rates[bucket].0
+                    }
+                }
             }
             cost
         };
@@ -317,25 +466,47 @@ fn session(path: &Path, project: &str, since: f64, billed: &mut HashSet<String>,
             it.cost += cost;
             if k - it.arrived.min(k) >= OLD_AFTER {
                 it.cost_old += cost;
-                if cold { it.safe = true }
-                if it.safe { it.cost_safe += cost }
+                if cold {
+                    it.safe = true
+                }
+                if it.safe {
+                    it.cost_safe += cost
+                }
             }
         }
     }
     t.cost_fixed += cost_fixed;
-    if calls.iter().any(|c| c.billed && c.in_window) && !subagent { t.sessions += 1 }
+    if calls.iter().any(|c| c.billed && c.in_window) && !subagent {
+        t.sessions += 1
+    }
     for it in &items {
         *t.by_part.entry(it.part).or_default() += it.cost;
         if let Part::Tool(_) = it.part {
-            if it.repeat && it.cost > 0.0 { t.repeats.0 += 1; t.repeats.1 += it.cost }
-            if it.tokens * scale >= LARGE && it.cost_old > 0.0 { t.old.0 += 1; t.old.1 += it.cost_old; t.old.2 += it.cost_safe }
-            if it.saving > 0.0 && it.cost > 0.0 { t.shorten.0 += 1; t.shorten.1 += it.cost * it.saving }
+            if it.repeat && it.cost > 0.0 {
+                t.repeats.0 += 1;
+                t.repeats.1 += it.cost
+            }
+            if it.tokens * scale >= LARGE && it.cost_old > 0.0 {
+                t.old.0 += 1;
+                t.old.1 += it.cost_old;
+                t.old.2 += it.cost_safe
+            }
+            if it.saving > 0.0 && it.cost > 0.0 {
+                t.shorten.0 += 1;
+                t.shorten.1 += it.cost * it.saving
+            }
         }
     }
 }
 
 fn money(x: f64) -> String {
-    if x >= 100.0 { format!("${:.0}", x) } else if x >= 1.0 { format!("${:.2}", x) } else { format!("${:.3}", x) }
+    if x >= 100.0 {
+        format!("${:.0}", x)
+    } else if x >= 1.0 {
+        format!("${:.2}", x)
+    } else {
+        format!("${:.3}", x)
+    }
 }
 
 /// The diagnosis as JSON (also what the dashboard shows).
@@ -346,26 +517,44 @@ pub fn run(days: u64, project: Option<&Path>) -> Value {
         Some(p) => jsonl_files(&dir.join(project_folder(p)), &mut files),
         None => jsonl_files(&dir, &mut files),
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let since = if days == 0 { 0.0 } else { now - days as f64 * 86_400.0 };
-    files.sort_by_key(|p| (p.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == "subagents")),
-                          std::fs::metadata(p).and_then(|m| m.modified()).ok()));
+    files.sort_by_key(|p| {
+        (
+            p.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == "subagents")),
+            std::fs::metadata(p).and_then(|m| m.modified()).ok(),
+        )
+    });
     let mut billed = HashSet::new();
     let mut tools: Vec<String> = Vec::new();
     let mut t = Totals::default();
     for f in &files {
-        if since > 0.0 && std::fs::metadata(f).and_then(|m| m.modified()).ok()
-            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|m| m.as_secs_f64() < since) {
+        if since > 0.0
+            && std::fs::metadata(f)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|m| m.as_secs_f64() < since)
+        {
             continue;
         }
-        let proj = f.strip_prefix(&dir).ok().and_then(|r| r.components().next())
-            .map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
+        let proj = f
+            .strip_prefix(&dir)
+            .ok()
+            .and_then(|r| r.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .unwrap_or_default();
         session(f, &proj, since, &mut billed, &mut tools, &mut t);
     }
     report(t, &tools, days, "sessions")
 }
 
-struct Biller { rates: [(f64, f64); 3], bucket: usize, left: f64 }
+struct Biller {
+    rates: [(f64, f64); 3],
+    bucket: usize,
+    left: f64,
+}
 
 impl Biller {
     fn new(read: (f64, f64), write: (f64, f64), fresh: (f64, f64)) -> Biller {
@@ -380,7 +569,9 @@ impl Biller {
             self.left -= used;
             if self.left <= 0.0 {
                 self.bucket += 1;
-                if self.bucket < 3 { self.left = self.rates[self.bucket].0 }
+                if self.bucket < 3 {
+                    self.left = self.rates[self.bucket].0
+                }
             }
         }
         cost
@@ -389,11 +580,15 @@ impl Biller {
 
 /// The diagnosis from the call records of the proxy and the libraries: the provider's usage per call and the request's exact make-up.
 pub fn run_api(days: u64) -> Value {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let since = if days == 0 { 0.0 } else { now - days as f64 * 86_400.0 };
-    let text = std::fs::read_to_string(pithio_core::bill::log_path()).unwrap_or_default();
-    let mut recs: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|r| r["ts"].as_f64().unwrap_or(0.0) >= since && r["status"].as_u64() == Some(200)).collect();
+    let text = std::fs::read_to_string(pithio_core::usage::bill::log_path()).unwrap_or_default();
+    let mut recs: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| r["ts"].as_f64().unwrap_or(0.0) >= since && r["status"].as_u64() == Some(200))
+        .collect();
     recs.sort_by(|a, b| a["ts"].as_f64().unwrap_or(0.0).total_cmp(&b["ts"].as_f64().unwrap_or(0.0)));
     let mut t = Totals::default();
     let mut tools: Vec<String> = Vec::new();
@@ -410,47 +605,86 @@ pub fn run_api(days: u64) -> Value {
         t.calls += 1;
         t.cost_input += cin;
         t.cost_output += cout;
-        t.tokens.0 += input; t.tokens.1 += w5; t.tokens.2 += w1; t.tokens.3 += read; t.tokens.4 += output;
-        let m = t.by_model.entry(model.clone()).or_default(); m.0 += 1; m.1 += cin + cout;
-        if !known { t.unknown_models.insert(model.clone()); }
+        t.tokens.0 += input;
+        t.tokens.1 += w5;
+        t.tokens.2 += w1;
+        t.tokens.3 += read;
+        t.tokens.4 += output;
+        let m = t.by_model.entry(model.clone()).or_default();
+        m.0 += 1;
+        m.1 += cin + cout;
+        if !known {
+            t.unknown_models.insert(model.clone());
+        }
         *t.by_project.entry(r["client"].as_str().unwrap_or("").to_string()).or_default() += cin + cout;
         let conv = r["conv"].as_str().unwrap_or("").to_string();
         let blended = (w5 * pr.w5 + w1 * pr.w1) / (w5 + w1).max(1.0);
         let cold = prev.contains_key(&conv) && (w5 + w1) > 0.5 * ctx;
         if cold {
             let (t0, m0) = &prev[&conv];
-            let cause = if *m0 != model { "model switch" }
-                else if ts - t0 > if w1 > 0.0 { 3600.0 } else { 300.0 } { "pause (cache expired)" }
-                else { "prompt changed near the top" };
+            let cause = if *m0 != model {
+                "model switch"
+            } else if ts - t0 > if w1 > 0.0 { 3600.0 } else { 300.0 } {
+                "pause (cache expired)"
+            } else {
+                "prompt changed near the top"
+            };
             let e = t.rebuild.entry(cause).or_default();
-            e.0 += 1; e.1 += (w5 + w1) * (blended - pr.read) / 1e6;
+            e.0 += 1;
+            e.1 += (w5 + w1) * (blended - pr.read) / 1e6;
         }
-        if !prev.contains_key(&conv) { t.sessions += 1 }
+        if !prev.contains_key(&conv) {
+            t.sessions += 1
+        }
         prev.insert(conv, (ts, model));
-        let parts: Vec<(String, f64)> = r["parts"].as_array().into_iter().flatten()
-            .filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_f64()?))).collect();
+        let parts: Vec<(String, f64)> = r["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_f64()?)))
+            .collect();
         let counted: f64 = parts.iter().map(|p| p.1).sum();
         let scale = if counted > 0.0 { ctx / counted } else { 0.0 };
         let mut bill = Biller::new((read, pr.read), (w5 + w1, blended), (input, pr.input));
-        if counted == 0.0 { t.cost_fixed += bill.take(ctx) }
+        if counted == 0.0 {
+            t.cost_fixed += bill.take(ctx)
+        }
         for (name, n) in &parts {
             let cost = bill.take(n * scale);
-            if name == "fixed" { t.cost_fixed += cost; continue }
+            if name == "fixed" {
+                t.cost_fixed += cost;
+                continue;
+            }
             let part = match name.as_str() {
                 "user" => Part::User,
                 "own" => Part::Own,
                 other => {
                     let g = other.strip_prefix("tool:").unwrap_or("other tools");
                     let g = GROUPS.iter().find(|x| **x == g).copied().unwrap_or("other tools");
-                    Part::Tool(match tools.iter().position(|x| x == g) { Some(i) => i, None => { tools.push(g.to_string()); tools.len() - 1 } })
+                    Part::Tool(match tools.iter().position(|x| x == g) {
+                        Some(i) => i,
+                        None => {
+                            tools.push(g.to_string());
+                            tools.len() - 1
+                        }
+                    })
                 }
             };
             *t.by_part.entry(part).or_default() += cost;
         }
         let avg = if ctx > 0.0 { cin / ctx } else { 0.0 };
         let (dup, old) = (r["dup"].as_f64().unwrap_or(0.0) * scale, r["old"].as_f64().unwrap_or(0.0) * scale);
-        if dup > 0.0 { t.repeats.0 += 1; t.repeats.1 += dup * avg }
-        if old > 0.0 { t.old.0 += 1; t.old.1 += old * avg; if cold { t.old.2 += old * avg } }
+        if dup > 0.0 {
+            t.repeats.0 += 1;
+            t.repeats.1 += dup * avg
+        }
+        if old > 0.0 {
+            t.old.0 += 1;
+            t.old.1 += old * avg;
+            if cold {
+                t.old.2 += old * avg
+            }
+        }
     }
     report(t, &tools, days, "api")
 }
@@ -469,12 +703,15 @@ fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
     for g in GROUPS {
         if let Some(i) = tools.iter().position(|x| x == g) {
             let c = t.by_part.get(&Part::Tool(i)).copied().unwrap_or(0.0);
-            if c > 0.0 { parts.push(json!({"part": format!("tool outputs: {g}"), "cost": c, "pct": pct(c)})) }
+            if c > 0.0 {
+                parts.push(json!({"part": format!("tool outputs: {g}"), "cost": c, "pct": pct(c)}))
+            }
         }
     }
     parts.sort_by(|a, b| b["cost"].as_f64().unwrap_or(0.0).total_cmp(&a["cost"].as_f64().unwrap_or(0.0)));
     let rebuild_total: f64 = t.rebuild.values().map(|r| r.1).sum();
-    let mut causes: Vec<Value> = t.rebuild.iter().map(|(k, (n, c))| json!({"cause": k, "calls": n, "cost": c, "pct": pct(*c)})).collect();
+    let mut causes: Vec<Value> =
+        t.rebuild.iter().map(|(k, (n, c))| json!({"cause": k, "calls": n, "cost": c, "pct": pct(*c)})).collect();
     causes.sort_by(|a, b| b["cost"].as_f64().unwrap_or(0.0).total_cmp(&a["cost"].as_f64().unwrap_or(0.0)));
     let findings: Vec<Value> = vec![
         json!({"id": "cache", "title": "Prompt cache rebuilt", "count": t.rebuild.values().map(|r| r.0).sum::<usize>(),
@@ -495,10 +732,13 @@ fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
                "what": "model calls that repeated the same tool call with the same result 3+ times within 10 calls",
                "fix": "check these sessions; an agent stuck repeating itself"}),
     ];
-    let findings: Vec<Value> = findings.into_iter().filter(|f| source != "api" || (f["id"] != "shorten" && f["id"] != "loops")).collect();
-    let mut models: Vec<Value> = t.by_model.iter().map(|(m, (n, c))| json!({"model": m, "calls": n, "cost": c, "pct": pct(*c)})).collect();
+    let findings: Vec<Value> =
+        findings.into_iter().filter(|f| source != "api" || (f["id"] != "shorten" && f["id"] != "loops")).collect();
+    let mut models: Vec<Value> =
+        t.by_model.iter().map(|(m, (n, c))| json!({"model": m, "calls": n, "cost": c, "pct": pct(*c)})).collect();
     models.sort_by(|a, b| b["cost"].as_f64().unwrap_or(0.0).total_cmp(&a["cost"].as_f64().unwrap_or(0.0)));
-    let mut projects: Vec<Value> = t.by_project.iter().map(|(p, c)| json!({"project": p, "cost": c, "pct": pct(*c)})).collect();
+    let mut projects: Vec<Value> =
+        t.by_project.iter().map(|(p, c)| json!({"project": p, "cost": c, "pct": pct(*c)})).collect();
     projects.sort_by(|a, b| b["cost"].as_f64().unwrap_or(0.0).total_cmp(&a["cost"].as_f64().unwrap_or(0.0)));
     projects.truncate(10);
     json!({
@@ -521,49 +761,120 @@ pub fn main(args: &[&str]) -> i32 {
     let mut i = 0;
     while i < args.len() {
         match args[i] {
-            "--days" => { let Some(n) = args.get(i + 1).and_then(|s| s.parse().ok()) else { eprintln!("{USAGE}"); return 2 }; days = n; i += 1 }
-            "--project" => { let Some(p) = args.get(i + 1) else { eprintln!("{USAGE}"); return 2 }; project = Some(PathBuf::from(p)); i += 1 }
+            "--days" => {
+                let Some(n) = args.get(i + 1).and_then(|s| s.parse().ok()) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                days = n;
+                i += 1
+            }
+            "--project" => {
+                let Some(p) = args.get(i + 1) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                project = Some(PathBuf::from(p));
+                i += 1
+            }
             "--json" => as_json = true,
-            "--source" => { let Some(s) = args.get(i + 1).filter(|s| matches!(**s, "sessions" | "api" | "proxy")) else { eprintln!("{USAGE}"); return 2 }; source = s.to_string(); i += 1 }
-            "-h" | "--help" => { outln!("{USAGE}"); return 0 }
-            _ => { eprintln!("{USAGE}"); return 2 }
+            "--source" => {
+                let Some(s) = args.get(i + 1).filter(|s| matches!(**s, "sessions" | "api" | "proxy")) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                source = s.to_string();
+                i += 1
+            }
+            "-h" | "--help" => {
+                outln!("{USAGE}");
+                return 0;
+            }
+            _ => {
+                eprintln!("{USAGE}");
+                return 2;
+            }
         }
         i += 1;
     }
     let r = if source == "sessions" { run(days, project.as_deref()) } else { run_api(days) };
-    if as_json { outln!("{}", r); return 0 }
+    if as_json {
+        outln!("{}", r);
+        return 0;
+    }
     let total = r["total"].as_f64().unwrap_or(0.0);
     if r["calls"].as_u64().unwrap_or(0) == 0 {
-        outln!("No Claude Code model calls found{}.", if days > 0 { format!(" in the last {days} days") } else { String::new() });
+        outln!(
+            "No Claude Code model calls found{}.",
+            if days > 0 { format!(" in the last {days} days") } else { String::new() }
+        );
         return 0;
     }
     let span = if days == 0 { "all time".to_string() } else { format!("last {days} days") };
-    outln!("Where your tokens go ({span}): {} sessions, {} model calls, {} at API list prices",
-           r["sessions"], r["calls"], money(total));
+    outln!(
+        "Where your tokens go ({span}): {} sessions, {} model calls, {} at API list prices",
+        r["sessions"],
+        r["calls"],
+        money(total)
+    );
     outln!("");
     for p in r["parts"].as_array().into_iter().flatten() {
-        outln!("  {:>5.1} %  {:>9}  {}", p["pct"].as_f64().unwrap_or(0.0), money(p["cost"].as_f64().unwrap_or(0.0)), p["part"].as_str().unwrap_or(""));
+        outln!(
+            "  {:>5.1} %  {:>9}  {}",
+            p["pct"].as_f64().unwrap_or(0.0),
+            money(p["cost"].as_f64().unwrap_or(0.0)),
+            p["part"].as_str().unwrap_or("")
+        );
     }
     outln!("");
     outln!("Waste found (estimates; they overlap):");
     for f in r["findings"].as_array().into_iter().flatten() {
         let (c, pc) = (f["cost"].as_f64().unwrap_or(0.0), f["pct"].as_f64().unwrap_or(0.0));
-        outln!("  {:>5.1} %  {:>9}  {} ({}): {}", pc, money(c), f["title"].as_str().unwrap_or(""), f["count"], f["fix"].as_str().unwrap_or(""));
+        outln!(
+            "  {:>5.1} %  {:>9}  {} ({}): {}",
+            pc,
+            money(c),
+            f["title"].as_str().unwrap_or(""),
+            f["count"],
+            f["fix"].as_str().unwrap_or("")
+        );
         if f["id"] == "old" {
-            outln!("            {:>9}  of it removable without a cache penalty ({:.1} %)", money(f["safe_cost"].as_f64().unwrap_or(0.0)), f["safe_pct"].as_f64().unwrap_or(0.0));
+            outln!(
+                "            {:>9}  of it removable without a cache penalty ({:.1} %)",
+                money(f["safe_cost"].as_f64().unwrap_or(0.0)),
+                f["safe_pct"].as_f64().unwrap_or(0.0)
+            );
         }
         for c in f["causes"].as_array().into_iter().flatten() {
-            outln!("            {:>9}  {} ({} calls)", money(c["cost"].as_f64().unwrap_or(0.0)), c["cause"].as_str().unwrap_or(""), c["calls"]);
+            outln!(
+                "            {:>9}  {} ({} calls)",
+                money(c["cost"].as_f64().unwrap_or(0.0)),
+                c["cause"].as_str().unwrap_or(""),
+                c["calls"]
+            );
         }
     }
     outln!("");
-    let models: Vec<String> = r["models"].as_array().into_iter().flatten()
-        .map(|m| format!("{} {:.0} %", m["model"].as_str().unwrap_or(""), m["pct"].as_f64().unwrap_or(0.0))).collect();
-    outln!("Models: {}. Subagents: {:.1} % of the bill.", models.join(", "), r["subagents"]["pct"].as_f64().unwrap_or(0.0));
+    let models: Vec<String> = r["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| format!("{} {:.0} %", m["model"].as_str().unwrap_or(""), m["pct"].as_f64().unwrap_or(0.0)))
+        .collect();
+    outln!(
+        "Models: {}. Subagents: {:.1} % of the bill.",
+        models.join(", "),
+        r["subagents"]["pct"].as_f64().unwrap_or(0.0)
+    );
     if let Some(u) = r["unknown_models"].as_array().filter(|u| !u.is_empty()) {
-        outln!("Not priced (no list price known to pithio; tokens counted): {}", u.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+        outln!(
+            "Not priced (no list price known to pithio; tokens counted): {}",
+            u.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        );
     }
-    for n in r["notes"].as_array().into_iter().flatten() { outln!("{}", n.as_str().unwrap_or("")) }
+    for n in r["notes"].as_array().into_iter().flatten() {
+        outln!("{}", n.as_str().unwrap_or(""))
+    }
     0
 }
 
@@ -581,7 +892,8 @@ mod tests {
     #[test]
     fn a_session_is_billed_exactly_and_waste_is_found() {
         let dir = tempfile::tempdir().unwrap();
-        let big = (0..400).map(|i| format!("line {i} of a long listing with some words")).collect::<Vec<_>>().join("\n");
+        let big =
+            (0..400).map(|i| format!("line {i} of a long listing with some words")).collect::<Vec<_>>().join("\n");
         let mut lines = vec![json!({"type": "user", "message": {"content": "fix the bug"}}).to_string()];
         for k in 0..14 {
             let id = format!("msg{k}");
@@ -601,7 +913,10 @@ mod tests {
         let r = run(0, None);
         std::env::remove_var("CLAUDE_CONFIG_DIR");
         assert_eq!(r["calls"], 14);
-        let warm: f64 = (0..14).filter(|k| *k != 12).map(|k| (10.0 * 4.0 + 500.0 * 8.0 + (20000.0 + k as f64 * 500.0) * 0.2 + 100.0 * 20.0) / 1e6).sum();
+        let warm: f64 = (0..14)
+            .filter(|k| *k != 12)
+            .map(|k| (10.0 * 4.0 + 500.0 * 8.0 + (20000.0 + k as f64 * 500.0) * 0.2 + 100.0 * 20.0) / 1e6)
+            .sum();
         let cold = (10.0 * 4.0 + 30000.0 * 8.0 + 100.0 * 20.0) / 1e6;
         assert!((r["total"].as_f64().unwrap() - (warm + cold)).abs() < 1e-9, "{}", r["total"]);
         let f = |id: &str| r["findings"].as_array().unwrap().iter().find(|x| x["id"] == id).unwrap().clone();

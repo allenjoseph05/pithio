@@ -11,7 +11,7 @@ results in every request and records each call's bill; see `pithio.clients`.
 
 Modes: "text" keeps the paragraphs of a document most relevant to the query, verbatim; "auto" detects the kind of
 text (JSON, CSV, logs, test runs, web pages, prose) and uses its method, as pithio's agent hooks do. Everything runs
-locally; originals are kept in ~/.pithio for one day unless store=False. Never longer than the input; on any failure
+locally; originals are kept in ~/.pithio for 7 days by default unless store=False. Never longer than the input; on any failure
 the input comes back unchanged.
 """
 from __future__ import annotations

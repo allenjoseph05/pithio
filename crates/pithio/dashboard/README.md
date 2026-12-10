@@ -2,7 +2,7 @@
 
 The navigation, Overview and Setup use React. The other screens use the existing dashboard HTML and JavaScript. Rust embeds both the generated bundle and the CSS in the served page. The dashboard loads entirely from localhost. Cargo and the shipped binary require no Node installation.
 
-Run `npm ci`, `npm run build` and `npm run check` from this directory after editing the React source. Commit the generated `../src/dashboard-overview.js` with its source. Opening `../src/dashboard.html` directly shows labeled sample data for layout review.
+Run `npm ci`, `npm run build` and `npm run check` from this directory after editing the React source. Commit the generated `../src/dashboard/dashboard-overview.js` with its source. Opening `../src/dashboard/dashboard.html` directly shows labeled sample data for layout review.
 
 The overview uses UTC meter history. A line chart shows original tool tokens and the tokens agents read, including unchanged outputs. Hover, tap or move through points with the arrow keys to see original, read and saved token counts. All-time history is grouped into at most 30 time intervals while preserving full totals. Estimated savings use the selected rate from the bundled price table.
 

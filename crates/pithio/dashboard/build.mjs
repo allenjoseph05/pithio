@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = new URL("./", import.meta.url);
-const target = new URL("../src/dashboard-overview.js", root);
+const target = new URL("../src/dashboard/dashboard-overview.js", root);
 const licenses = await Promise.all(["react", "react-dom", "scheduler"].map(name =>
   readFile(new URL(`./node_modules/${name}/LICENSE`, root), "utf8")));
 const output = await build({

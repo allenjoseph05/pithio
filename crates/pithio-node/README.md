@@ -48,4 +48,4 @@ pithio.query(r.handle, 'count status = 500'); // exact answers over the original
 ```
 
 Supported systems: Windows x64, macOS (Apple Silicon and Intel), Linux x64 and ARM64 (glibc). Originals are kept
-locally for one day; nothing is sent anywhere.
+locally for 7 days by default; nothing is sent anywhere.

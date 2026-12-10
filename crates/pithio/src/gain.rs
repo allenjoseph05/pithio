@@ -1,5 +1,5 @@
 use crate::{cli, diagnose};
-use pithio_core::meter::{Meter, Record};
+use pithio_core::usage::meter::{Meter, Record};
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,25 +25,21 @@ pub fn summary(records: &[Record], now: i64) -> Value {
 
 pub(crate) fn periods(totals: [u64; 3]) -> Value {
     let price = diagnose::fresh_input_price(MODEL).expect("reference model in price table");
-    let periods: Vec<_> = ["Today", "This week", "All time"].iter().zip(totals)
-        .map(|(label,tokens)| json!({"period":label,"tokens":tokens,"estimated_usd":tokens as f64 * price / 1e6})).collect();
+    let periods: Vec<_> = ["Today", "This week", "All time"]
+        .iter()
+        .zip(totals)
+        .map(|(label, tokens)| json!({"period":label,"tokens":tokens,"estimated_usd":tokens as f64 * price / 1e6}))
+        .collect();
     json!({"periods":periods, "model":MODEL, "usd_per_million":price})
 }
 
 pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
-        .round() as i64
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64().round() as i64
 }
 
 pub fn main() -> i32 {
     let data = summary(&Meter::new(&cli::home()).records(), now());
-    println!(
-        "{:<12} {:>15} {:>16}",
-        "Period (UTC)", "Tokens saved", "Est. USD saved"
-    );
+    println!("{:<12} {:>15} {:>16}", "Period (UTC)", "Tokens saved", "Est. USD saved");
     for row in data["periods"].as_array().unwrap() {
         println!(
             "{:<12} {:>15} {:>16.4}",

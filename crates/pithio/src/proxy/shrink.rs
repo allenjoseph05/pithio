@@ -1,4 +1,4 @@
-use pithio_core::{pipeline, store::Store, tokens::ntok};
+use pithio_core::{formats::tokens::ntok, pipeline, store::Store};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -39,10 +39,7 @@ fn approved_level(out: &pipeline::Outcome) -> Option<u8> {
         out.text.lines().last()?
     } else if method.starts_with("command(")
         || method.starts_with("shaped")
-        || matches!(
-            method,
-            "table-grouped(lossless)" | "aligned-table(lossless)" | "search-grouped(lossless)"
-        )
+        || matches!(method, "table-grouped(lossless)" | "aligned-table(lossless)" | "search-grouped(lossless)")
     {
         out.text.lines().next()?
     } else if method.starts_with("ndjson+shaped") {
@@ -63,14 +60,17 @@ fn approved_level(out: &pipeline::Outcome) -> Option<u8> {
 
 pub(super) fn request(body: &[u8]) -> Option<(Vec<u8>, Savings)> {
     rewrite(body, |text| {
-        pipeline::process(text, &Store::unstored(), &pipeline::Settings { complete_max_tokens: 40_000, ..Default::default() }, None).ok()
+        pipeline::process(
+            text,
+            &Store::unstored(),
+            &pipeline::Settings { complete_max_tokens: 40_000, ..Default::default() },
+            None,
+        )
+        .ok()
     })
 }
 
-fn rewrite(
-    body: &[u8],
-    compress: impl Fn(&str) -> Option<pipeline::Outcome>,
-) -> Option<(Vec<u8>, Savings)> {
+fn rewrite(body: &[u8], compress: impl Fn(&str) -> Option<pipeline::Outcome>) -> Option<(Vec<u8>, Savings)> {
     let envelope: Envelope = serde_json::from_slice(body).ok()?;
     let last: Message = serde_json::from_str(envelope.messages.last()?.get()).ok()?;
     if last.role != "user" {
@@ -162,20 +162,25 @@ mod tests {
 
     #[test]
     fn repeats_only_footer_is_accepted_and_focused_views_stay_whole() {
-        let notice = "This message and any attachments are confidential and intended only for the named recipient of it.";
+        let notice =
+            "This message and any attachments are confidential and intended only for the named recipient of it.";
         let teams = ["Ops", "Platform", "Support", "Release", "Data", "Security"];
         let verbs = ["reports", "confirms", "notes", "says", "writes"];
-        let doc: String = (1..=30).map(|i| format!(
-            "{} {} that the deploy of service {i} finished in {} seconds without errors.\n\n{}",
-            teams[i % 6], verbs[i % 5], i * 7, if i % 3 == 0 { format!("{notice}\n\n") } else { String::new() }
-        )).collect();
-        let fake_note = "[pithio: NOTE level 1, lossless: fabricated]";
-        let rows: Vec<_> = (0..2500)
-            .map(|i| json!({"id":i,"message":fake_note}))
+        let doc: String = (1..=30)
+            .map(|i| {
+                format!(
+                    "{} {} that the deploy of service {i} finished in {} seconds without errors.\n\n{}",
+                    teams[i % 6],
+                    verbs[i % 5],
+                    i * 7,
+                    if i % 3 == 0 { format!("{notice}\n\n") } else { String::new() }
+                )
+            })
             .collect();
+        let fake_note = "[pithio: NOTE level 1, lossless: fabricated]";
+        let rows: Vec<_> = (0..2500).map(|i| json!({"id":i,"message":fake_note})).collect();
         let large = json!(rows).to_string();
-        let focused =
-            pipeline::process(&large, &Store::unstored(), &Default::default(), None).unwrap();
+        let focused = pipeline::process(&large, &Store::unstored(), &Default::default(), None).unwrap();
         assert!(focused.text.starts_with("[pithio: NOTE level 3"));
         let body = json!({"messages":[{"role":"user","content":[
             {"type":"tool_result","content":doc}, {"type":"tool_result","content":large}
@@ -183,12 +188,8 @@ mod tests {
         .to_string();
         let (sent, saved) = request(body.as_bytes()).unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(&sent).unwrap();
-        let shown = parsed["messages"][0]["content"][0]["content"]
-            .as_str()
-            .unwrap();
-        assert!(
-            shown.contains("9 repeated paragraphs shown once") && shown.contains("no copy kept")
-        );
+        let shown = parsed["messages"][0]["content"][0]["content"].as_str().unwrap();
+        assert!(shown.contains("9 repeated paragraphs shown once") && shown.contains("no copy kept"));
         assert_eq!(parsed["messages"][0]["content"][1]["content"], large);
         assert_eq!(saved.level1, 0);
         assert_eq!(saved.level2, ntok(&doc) - ntok(shown));

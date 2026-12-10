@@ -3,7 +3,7 @@
 //! By default every request is forwarded with its body byte for byte and its headers as sent (only
 //! connection-level headers are handled locally), and every reply, streamed or not, goes back as it arrives. It
 //! records each model call's usage as the provider reported it and what the request was made of (token counts by
-//! part, never any text) in `~/.pithio/calls.jsonl` (`pithio_core::bill`), read by `pithio diagnose --source api`.
+//! part, never any text) in `~/.pithio/calls.jsonl` (`pithio_core::usage::bill`), read by `pithio diagnose --source api`.
 //! Listens on 127.0.0.1 only. If the provider cannot be reached the agent gets a 502 with the reason.
 //! With --shrink, only newest-turn Anthropic tool-result texts with complete or repeats-only views change.
 
@@ -14,7 +14,7 @@ pub(crate) fn replay(body: &str) -> (usize, usize) {
     shrink::request(body.as_bytes()).map_or((0, 0), |(_, saved)| (saved.level1, saved.level2))
 }
 
-use pithio_core::bill;
+use pithio_core::usage::bill;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -22,12 +22,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: pithio proxy [--shrink] [--port N (default 8788)] [--upstream URL (default https://api.anthropic.com)]";
+const USAGE: &str =
+    "usage: pithio proxy [--shrink] [--port N (default 8788)] [--upstream URL (default https://api.anthropic.com)]";
 pub const DEFAULT_PORT: u16 = 8788;
 const DEFAULT_UPSTREAM: &str = "https://api.anthropic.com";
-const HOP: [&str; 10] = ["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "content-length",
-                         "accept-encoding", "upgrade", "te", "expect"];
-
+const HOP: [&str; 10] = [
+    "host",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+    "content-length",
+    "accept-encoding",
+    "upgrade",
+    "te",
+    "expect",
+];
 
 struct Req {
     method: String,
@@ -79,7 +89,8 @@ fn read_request(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Req>> {
         loop {
             let mut size = String::new();
             r.read_line(&mut size)?;
-            let n = usize::from_str_radix(size.trim().split(';').next().unwrap_or(""), 16).map_err(|_| bad("bad chunk"))?;
+            let n =
+                usize::from_str_radix(size.trim().split(';').next().unwrap_or(""), 16).map_err(|_| bad("bad chunk"))?;
             if n == 0 {
                 loop {
                     let mut t = String::new();
@@ -106,22 +117,42 @@ fn read_request(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Req>> {
 }
 
 #[derive(Default)]
-struct Reply { id: String, model: String, usage: serde_json::Map<String, Value> }
+struct Reply {
+    id: String,
+    model: String,
+    usage: serde_json::Map<String, Value>,
+}
 
 impl Reply {
     fn message(&mut self, m: &Value) {
-        if let Some(id) = m.get("id").and_then(Value::as_str) { self.id = id.to_string() }
-        if let Some(model) = m.get("model").and_then(Value::as_str) { self.model = model.to_string() }
-        if let Some(u) = m.get("usage").and_then(Value::as_object) { self.usage.extend(u.clone()) }
+        if let Some(id) = m.get("id").and_then(Value::as_str) {
+            self.id = id.to_string()
+        }
+        if let Some(model) = m.get("model").and_then(Value::as_str) {
+            self.model = model.to_string()
+        }
+        if let Some(u) = m.get("usage").and_then(Value::as_object) {
+            self.usage.extend(u.clone())
+        }
     }
 
     fn event(&mut self, data: &str) {
         let Ok(v) = serde_json::from_str::<Value>(data) else { return };
         match v.get("type").and_then(Value::as_str) {
-            Some("message_start") => if let Some(m) = v.get("message") { self.message(m) },
-            Some("message_delta") => if let Some(u) = v.get("usage").and_then(Value::as_object) {
-                for (k, x) in u { if !x.is_null() { self.usage.insert(k.clone(), x.clone()); } }
-            },
+            Some("message_start") => {
+                if let Some(m) = v.get("message") {
+                    self.message(m)
+                }
+            }
+            Some("message_delta") => {
+                if let Some(u) = v.get("usage").and_then(Value::as_object) {
+                    for (k, x) in u {
+                        if !x.is_null() {
+                            self.usage.insert(k.clone(), x.clone());
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -174,7 +205,10 @@ struct Shared {
 }
 
 fn handle(stream: TcpStream, sh: &Shared) {
-    let mut reader = BufReader::new(match stream.try_clone() { Ok(s) => s, Err(_) => return });
+    let mut reader = BufReader::new(match stream.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    });
     let mut out = stream;
     let mut req = match read_request(&mut reader) {
         Ok(Some(r)) => r,
@@ -188,12 +222,16 @@ fn handle(stream: TcpStream, sh: &Shared) {
     };
     let started = Instant::now();
     let mut savings = shrink::Savings::default();
-    if sh.shrink && req.method == "POST" && req.target.split('?').next() == Some("/v1/messages")
+    if sh.shrink
+        && req.method == "POST"
+        && req.target.split('?').next() == Some("/v1/messages")
         && header(&req.headers, "content-encoding").is_none_or(|v| v.eq_ignore_ascii_case("identity"))
-        && header(&req.headers, "content-type").is_none_or(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")) {
+        && header(&req.headers, "content-type")
+            .is_none_or(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
+    {
         if let Some((body, saved)) = shrink::request(&req.body) {
             req.body = body;
-            let meter = pithio_core::meter::Meter::new(sh.log.parent().unwrap_or(Path::new(".")));
+            let meter = pithio_core::usage::meter::Meter::new(sh.log.parent().unwrap_or(Path::new(".")));
             for (tokens_in, tokens_out, method) in &saved.items {
                 meter.record("proxy", "tool result", *tokens_in, *tokens_out, method, None);
             }
@@ -244,11 +282,18 @@ fn handle(stream: TcpStream, sh: &Shared) {
     let mut buf = vec![0u8; 16 * 1024];
     let mut client_gone = false;
     loop {
-        let n = match body.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => n };
+        let n = match body.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
         if !client_gone && write_chunk(&mut out, &buf[..n]).is_err() {
             client_gone = true;
         }
-        if streamed { sse_feed(&mut sse, &buf[..n], &mut reply) } else if whole.len() < 8 << 20 { whole.extend_from_slice(&buf[..n]) }
+        if streamed {
+            sse_feed(&mut sse, &buf[..n], &mut reply)
+        } else if whole.len() < 8 << 20 {
+            whole.extend_from_slice(&buf[..n])
+        }
         if client_gone && !streamed {
             break;
         }
@@ -262,12 +307,19 @@ fn handle(stream: TcpStream, sh: &Shared) {
         return;
     }
     if !streamed {
-        if let Ok(v) = serde_json::from_slice::<Value>(&whole) { reply.message(&v) }
+        if let Ok(v) = serde_json::from_slice::<Value>(&whole) {
+            reply.message(&v)
+        }
     }
     let Ok(body) = serde_json::from_slice::<Value>(&req.body) else { return };
     let client = header(&req.headers, "user-agent").unwrap_or("").split(['/', ' ']).next().unwrap_or("").to_string();
-    let info = bill::CallInfo { client: &client, status, ms: started.elapsed().as_millis() as u64, stream: streamed,
-                                betas: header(&req.headers, "anthropic-beta").unwrap_or("") };
+    let info = bill::CallInfo {
+        client: &client,
+        status,
+        ms: started.elapsed().as_millis() as u64,
+        stream: streamed,
+        betas: header(&req.headers, "anthropic-beta").unwrap_or(""),
+    };
     let mut record = bill::record(&body, &reply.json(), &info);
     if sh.shrink {
         record["shrink"] = json!({"level1_tokens_saved": savings.level1, "level2_tokens_saved": savings.level2});
@@ -298,23 +350,51 @@ pub fn main(args: &[&str]) -> i32 {
     while i < args.len() {
         match args[i] {
             "--shrink" => shrink = true,
-            "--port" => { let Some(p) = args.get(i + 1).and_then(|s| s.parse().ok()) else { eprintln!("{USAGE}"); return 2 }; port = p; i += 1 }
-            "--upstream" => { let Some(u) = args.get(i + 1) else { eprintln!("{USAGE}"); return 2 }; upstream = u.to_string(); i += 1 }
-            "-h" | "--help" => { println!("{USAGE}"); return 0 }
-            _ => { eprintln!("{USAGE}"); return 2 }
+            "--port" => {
+                let Some(p) = args.get(i + 1).and_then(|s| s.parse().ok()) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                port = p;
+                i += 1
+            }
+            "--upstream" => {
+                let Some(u) = args.get(i + 1) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                upstream = u.to_string();
+                i += 1
+            }
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return 0;
+            }
+            _ => {
+                eprintln!("{USAGE}");
+                return 2;
+            }
         }
         i += 1;
     }
-    if !(upstream.starts_with("https://") || upstream.starts_with("http://127.0.0.1") || upstream.starts_with("http://localhost")) {
+    if !(upstream.starts_with("https://")
+        || upstream.starts_with("http://127.0.0.1")
+        || upstream.starts_with("http://localhost"))
+    {
         eprintln!("pithio proxy: the upstream must be https (or a local address)");
         return 2;
     }
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
-        Err(e) => { eprintln!("pithio proxy: cannot listen on 127.0.0.1:{port}: {e}"); return 1 }
+        Err(e) => {
+            eprintln!("pithio proxy: cannot listen on 127.0.0.1:{port}: {e}");
+            return 1;
+        }
     };
     let mode = if shrink { "shrinking newest tool results" } else { "measure only" };
-    println!("pithio proxy on http://127.0.0.1:{port}, forwarding to {upstream} ({mode}) and recording each call's bill.");
+    println!(
+        "pithio proxy on http://127.0.0.1:{port}, forwarding to {upstream} ({mode}) and recording each call's bill."
+    );
     println!("Point your agent at it, for Claude Code: ANTHROPIC_BASE_URL=http://127.0.0.1:{port}");
     println!("See the bill: pithio diagnose --source api (or the dashboard's Bill tab). Stop with Ctrl+C.");
     serve(listener, &upstream, &bill::log_path(), shrink);
@@ -352,7 +432,9 @@ mod tests {
         loop {
             let (size, r) = rest.split_once("\r\n").unwrap();
             let n = usize::from_str_radix(size, 16).unwrap();
-            if n == 0 { break }
+            if n == 0 {
+                break;
+            }
             body.extend_from_slice(&r.as_bytes()[..n]);
             rest = r[n + 2..].to_string();
         }
@@ -388,10 +470,16 @@ mod tests {
         assert_eq!(b, body.as_bytes(), "the body goes up byte for byte");
         assert_eq!(header(&h, "x-api-key"), Some("k-test"));
         assert_eq!(header(&h, "anthropic-version"), Some("2023-06-01"));
-        assert!(!h.iter().any(|(k, _)| k.to_ascii_lowercase().starts_with("x-pithio")), "nothing of pithio's goes upstream");
+        assert!(
+            !h.iter().any(|(k, _)| k.to_ascii_lowercase().starts_with("x-pithio")),
+            "nothing of pithio's goes upstream"
+        );
         let mut rec = None;
         for _ in 0..50 {
-            if let Some(l) = std::fs::read_to_string(&log).ok().and_then(|t| t.lines().next().map(str::to_string)) { rec = Some(l); break }
+            if let Some(l) = std::fs::read_to_string(&log).ok().and_then(|t| t.lines().next().map(str::to_string)) {
+                rec = Some(l);
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         let rec: Value = serde_json::from_str(&rec.expect("a record")).unwrap();
@@ -416,7 +504,10 @@ mod tests {
         let path = log.clone();
         std::thread::spawn(move || serve(l, &up, &path, true));
 
-        let records = |n| Value::Array((0..n).map(|i| json!({"id":i,"name":format!("service {i}"),"region":"eu"})).collect()).to_string();
+        let records = |n| {
+            Value::Array((0..n).map(|i| json!({"id":i,"name":format!("service {i}"),"region":"eu"})).collect())
+                .to_string()
+        };
         let short = records(101);
         let focused = records(2500);
         let newest = json!({"role":"user","content":[
@@ -431,7 +522,12 @@ mod tests {
         let body = format!("{prefix}{newest}]}}");
         let send = |target: &str, body: &str| {
             let mut client = TcpStream::connect(addr).unwrap();
-            write!(client, "POST {target} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            write!(
+                client,
+                "POST {target} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
             let mut raw = Vec::new();
             client.read_to_end(&mut raw).unwrap();
             assert_eq!(dechunk(&raw).1, REPLY.as_bytes());
@@ -444,12 +540,15 @@ mod tests {
         let mut expected: Value = serde_json::from_str(&body).unwrap();
         let replacement = &actual["messages"][2]["content"][0]["content"];
         assert!(replacement.as_str().unwrap().starts_with("[pithio: NOTE level 1, lossless"));
-        let saved = pithio_core::tokens::ntok(&short) - pithio_core::tokens::ntok(replacement.as_str().unwrap());
+        let saved = pithio_core::formats::tokens::ntok(&short)
+            - pithio_core::formats::tokens::ntok(replacement.as_str().unwrap());
         expected["messages"][2]["content"][0]["content"] = replacement.clone();
         expected["messages"][2]["content"][1]["content"][0]["text"] = replacement.clone();
         assert_eq!(actual, expected);
         for _ in 0..100 {
-            if std::fs::read_to_string(&log).unwrap_or_default().lines().count() == 2 { break }
+            if std::fs::read_to_string(&log).unwrap_or_default().lines().count() == 2 {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         let records = std::fs::read_to_string(log).unwrap();

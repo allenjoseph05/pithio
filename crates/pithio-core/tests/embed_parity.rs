@@ -1,4 +1,4 @@
-use pithio_core::embed::{embed, token_ids};
+use pithio_core::select::embed::{embed, token_ids};
 
 #[test]
 fn word_pieces_and_vectors_match_the_original_model() {

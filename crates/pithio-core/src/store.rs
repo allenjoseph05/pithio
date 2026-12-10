@@ -1,14 +1,16 @@
 //! Local store of original (uncompressed) tool outputs, addressed by content hash: `originals/<handle>.txt`, the
 //! handle being the first 16 hex digits of the text's SHA-256.
 
+use crate::formats::json::{self, Val};
 use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use crate::json::{self, Val};
 
 pub struct Store {
     pub dir: PathBuf,
     pub retention_secs: f64,
+    /// Above this many bytes the hourly cleanup deletes the originals closest to expiry first.
+    pub max_bytes: u64,
     keep: bool,
 }
 
@@ -29,7 +31,12 @@ impl Store {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
-        let store = Store { dir, retention_secs: retention_days(root) as f64 * 86400.0, keep: true };
+        let store = Store {
+            dir,
+            retention_secs: retention_days(root) as f64 * 86400.0,
+            max_bytes: store_max_mb(root) * 1_000_000,
+            keep: true,
+        };
         store.cleanup_if_due();
         Ok(store)
     }
@@ -40,7 +47,9 @@ impl Store {
         if !valid_handle(handle) {
             return None;
         }
-        if let Some(t) = std::fs::read_to_string(self.dir.join(format!("{handle}.exp"))).ok().and_then(|s| s.trim().parse().ok()) {
+        if let Some(t) =
+            std::fs::read_to_string(self.dir.join(format!("{handle}.exp"))).ok().and_then(|s| s.trim().parse().ok())
+        {
             return Some(t);
         }
         let m = std::fs::metadata(self.dir.join(format!("{handle}.txt"))).and_then(|m| m.modified()).ok()?;
@@ -50,7 +59,9 @@ impl Store {
     /// `cleanup`, unless it ran in the last hour (the mtime of `originals/.cleanup` says when).
     pub fn cleanup_if_due(&self) -> usize {
         let stamp = self.dir.join(".cleanup");
-        let fresh = std::fs::metadata(&stamp).and_then(|m| m.modified()).ok()
+        let fresh = std::fs::metadata(&stamp)
+            .and_then(|m| m.modified())
+            .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age < std::time::Duration::from_secs(3600));
         if fresh || std::fs::write(&stamp, b"").is_err() {
@@ -61,7 +72,7 @@ impl Store {
 
     /// Stands in for the store when an output looks like it holds a secret: `put` writes nothing.
     pub fn unstored() -> Store {
-        Store { dir: PathBuf::new(), retention_secs: 0.0, keep: false }
+        Store { dir: PathBuf::new(), retention_secs: 0.0, max_bytes: 0, keep: false }
     }
 
     pub fn keeps(&self) -> bool {
@@ -74,7 +85,9 @@ impl Store {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return 0 };
         entries
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "txt" || x == "exp") && std::fs::remove_file(e.path()).is_ok())
+            .filter(|e| {
+                e.path().extension().is_some_and(|x| x == "txt" || x == "exp") && std::fs::remove_file(e.path()).is_ok()
+            })
             .filter(|e| is_original(&e.path()))
             .count()
     }
@@ -93,8 +106,11 @@ impl Store {
     /// so `pithio show` and `pithio audit` can put the two side by side. The latest shortening of an original wins. A
     /// shortened text that looks like it holds a secret (a view that kept its secret lines) is not kept.
     pub fn put_shown(&self, handle: &str, shown: &str) {
-        if !self.keep || !valid_handle(handle) || !self.dir.join(format!("{handle}.txt")).exists()
-            || crate::safety::sensitive(shown).is_some() {
+        if !self.keep
+            || !valid_handle(handle)
+            || !self.dir.join(format!("{handle}.txt")).exists()
+            || crate::pipeline::safety::sensitive(shown).is_some()
+        {
             return;
         }
         if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(&self.dir) {
@@ -115,10 +131,10 @@ impl Store {
     /// An answer computed over the stored original's tables: `sql` empty gives the map (tables, columns,
     /// example queries). Err with the reason (no such output, no table form, a query error that lists the columns).
     pub fn query(&self, handle: &str, sql: &str) -> Result<String, String> {
-        let text = self.original(handle).ok_or_else(|| format!("no stored output {handle:?} (expired or never stored)"))?;
-        let frames = crate::frame::frames_for(&text)?;
+        let text = self.original(handle).ok_or_else(|| self.absent(handle))?;
+        let frames = crate::query::frame::frames_for(&text)?;
         if sql.trim().is_empty() {
-            return Ok(crate::frame::describe(&frames, handle, RECOVERY_CHARS));
+            return Ok(crate::query::frame::describe(&frames, handle, RECOVERY_CHARS));
         }
         let a = crate::query::run(&frames, sql)?;
         Ok(crate::query::render(&frames, &a, RECOVERY_CHARS))
@@ -132,11 +148,15 @@ impl Store {
     /// Every stored original: handle, size in bytes, last change.
     pub fn originals(&self) -> Vec<(String, u64, std::time::SystemTime)> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        let mut out: Vec<_> = entries.flatten().filter(|e| is_original(&e.path())).filter_map(|e| {
-            let m = e.metadata().ok()?;
-            let handle = e.path().file_stem()?.to_string_lossy().into_owned();
-            Some((handle, m.len(), m.modified().ok()?))
-        }).collect();
+        let mut out: Vec<_> = entries
+            .flatten()
+            .filter(|e| is_original(&e.path()))
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                let handle = e.path().file_stem()?.to_string_lossy().into_owned();
+                Some((handle, m.len(), m.modified().ok()?))
+            })
+            .collect();
         out.sort_by_key(|o| std::cmp::Reverse(o.2));
         out
     }
@@ -157,16 +177,38 @@ impl Store {
             let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
             tmp.write_all(text.as_bytes())?;
             match tmp.persist_noclobber(&p) {
-                Ok(_) => {
-                    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-                        + self.retention_secs as u64;
-                    let _ = std::fs::write(self.dir.join(format!("{h}.exp")), until.to_string());
-                }
+                Ok(_) => {}
                 Err(err) if err.error.kind() != ErrorKind::AlreadyExists => return Err(err.error),
                 Err(_) => {}
             }
         }
+        self.renew(&h);
         Ok(h)
+    }
+
+    /// Push the expiry of a stored original to a full retention period from now (never earlier than it was), so a
+    /// handle given to the agent again lasts as long as a new one.
+    pub fn renew(&self, handle: &str) {
+        if !self.keep || !valid_handle(handle) {
+            return;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let until = now + self.retention_secs as u64;
+        if self.expires(handle).is_some_and(|t| t >= until) {
+            return;
+        }
+        let _ = std::fs::write(self.dir.join(format!("{handle}.exp")), until.to_string());
+    }
+
+    /// What to tell an agent whose handle finds nothing: why that happens and what to do instead.
+    pub fn absent(&self, handle: &str) -> String {
+        let days = (self.retention_secs / 86400.0).round() as u64;
+        format!(
+            "pithio: nothing is stored under handle {handle:?} on this machine. Stored outputs are kept {days} day{} \
+(then deleted), `pithio forget` deletes them, and a handle from another machine or a mistyped handle finds nothing. \
+Run the command or fetch the page again to see its output.",
+            if days == 1 { "" } else { "s" }
+        )
     }
 
     fn original(&self, handle: &str) -> Option<String> {
@@ -178,16 +220,22 @@ impl Store {
 
     /// Search lists within JSON envelopes. Stop at each list so an embedded
     /// reference in a record cannot accidentally answer for another record.
-    pub fn lookup(&self, handle: &str, key: &str, value: &str, field: &[&str]) -> Result<String, &'static str> {
+    pub fn lookup(&self, handle: &str, key: &str, value: &str, field: &[&str]) -> Result<String, String> {
         self.lookup_in(handle, None, key, value, field)
     }
 
     /// As `lookup`, but only in the list at `path` (`$.items[2].captions`) when one is given: records inside a list
     /// that is itself inside a record are not searched otherwise.
-    pub fn lookup_in(&self, handle: &str, path: Option<&str>, key: &str, value: &str, field: &[&str])
-                     -> Result<String, &'static str> {
-        let text = self.original(handle).ok_or("unknown or expired handle")?;
-        let root = json::loads(&text).map_err(|_| "record lookup needs a JSON original")?;
+    pub fn lookup_in(
+        &self,
+        handle: &str,
+        path: Option<&str>,
+        key: &str,
+        value: &str,
+        field: &[&str],
+    ) -> Result<String, String> {
+        let text = self.original(handle).ok_or_else(|| self.absent(handle))?;
+        let root = crate::pipeline::json_root(&text).ok_or("record lookup needs JSON or JSON Lines in the original")?;
         let scoped;
         let start = match path {
             Some(p) => {
@@ -197,7 +245,7 @@ impl Store {
             None => &root,
         };
         let mut pending = vec![start];
-        let mut found = None;
+        let mut found = Vec::new();
         while let Some(node) = pending.pop() {
             match node {
                 Val::Dict(envelope) => pending.extend(envelope.values()),
@@ -205,17 +253,23 @@ impl Store {
                     for row in rows {
                         let id = row.as_dict().and_then(|r| r.get(key));
                         if matches!(id, Some(Val::Str(s) | Val::Int(s)) if s == value) {
-                            if found.is_some() {
-                                return Err("multiple matching records");
-                            }
-                            found = Some(row);
+                            found.push(row);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        let mut selected = found.ok_or("no matching record")?;
+        if found.len() > 1 {
+            return Err(format!(
+                "{} records have {key} = {value:?}, so --record cannot pick one: `--grep {value}` lists the lines that \
+hold it, and --item N fetches one item of the list by its number",
+                found.len()
+            ));
+        }
+        let mut selected = *found.first().ok_or_else(|| {
+            format!("no record has {key} = {value:?} (field names and values must match exactly; --grep finds text)")
+        })?;
         for part in field {
             selected = match selected {
                 Val::List(items) => part.parse::<usize>().ok().and_then(|i| items.get(i)),
@@ -228,28 +282,31 @@ impl Store {
             return Ok(answer);
         }
         match shortened(selected) {
-            Some(text) => Ok(format!("{text}\n[pithio: long values shortened to fit {RECOVERY_CHARS} characters; \
-add --field NAME (repeatable, list positions as numbers) for one value in full]")),
-            None => Err("field exceeds 8192 characters; select a smaller field or use line recovery"),
+            Some(text) => Ok(format!(
+                "{text}\n[pithio: long values shortened to fit {RECOVERY_CHARS} characters; \
+add --field NAME (repeatable, list positions as numbers) for one value in full]"
+            )),
+            None => Err("field exceeds 8192 characters; select a smaller field or use line recovery".into()),
         }
     }
 
-    /// Item number `k` (1 = the first) of the original's main record list: its largest list of objects, the one a
-    /// shortened view counts and caps. `field` selects one value inside it, as in `lookup`.
-    pub fn item(&self, handle: &str, k: usize, field: &[&str]) -> Result<String, &'static str> {
+    /// Item number `k` (1 = the first) of the original's main list: the list (or map of entries, each returned as
+    /// `{key: value}`) that a shortened view counts and caps, found by the same rule. `field` selects one value inside
+    /// it, as in `lookup`.
+    pub fn item(&self, handle: &str, k: usize, field: &[&str]) -> Result<String, String> {
         self.item_in(handle, None, k, field)
     }
 
     /// As `item`, in the list at `path` (`$.result.results[0].tags`) instead of the main list when one is given.
-    pub fn item_in(&self, handle: &str, list: Option<&str>, k: usize, field: &[&str]) -> Result<String, &'static str> {
-        let text = self.original(handle).ok_or("unknown or expired handle")?;
-        let root = json::loads(&text).map_err(|_| "item lookup needs a JSON original")?;
+    pub fn item_in(&self, handle: &str, list: Option<&str>, k: usize, field: &[&str]) -> Result<String, String> {
+        let text = self.original(handle).ok_or_else(|| self.absent(handle))?;
+        let root = crate::pipeline::json_root(&text).ok_or("item lookup needs JSON or JSON Lines in the original")?;
         let (path, rows) = match list {
-            Some(p) => (p.to_string(), list_at(&root, p).ok_or("no list at that path")?),
-            None => main_list(&root).ok_or("no list of records in this original")?,
+            Some(p) => (p.to_string(), list_at(&root, p).ok_or("no list at that path")?.clone()),
+            None => crate::pipeline::view_list(&root).ok_or("no list of records in this original")?,
         };
         if k == 0 || k > rows.len() {
-            return Err("no item with that number (1 = the first item)");
+            return Err(format!("no item {k}: the list {path} has {} items (1 = the first)", rows.len()));
         }
         let mut selected = &rows[k - 1];
         for part in field {
@@ -265,50 +322,52 @@ add --field NAME (repeatable, list positions as numbers) for one value in full]"
             return Ok(format!("{head}\n{body}"));
         }
         let short = fit(selected, RECOVERY_CHARS).ok_or("item exceeds 8192 characters; add --field NAME")?;
-        Ok(format!("{head}\n{short}\n[pithio: long values shortened to fit {RECOVERY_CHARS} characters; add --field NAME \
-(repeatable, list positions as numbers) for one value in full]"))
+        Ok(format!(
+            "{head}\n{short}\n[pithio: long values shortened to fit {RECOVERY_CHARS} characters; add --field NAME \
+(repeatable, list positions as numbers) for one value in full]"
+        ))
     }
 
     /// Lines containing `query` (case-insensitive), numbered; a table's header line comes first.
-    pub fn search(&self, handle: &str, query: &str) -> Result<String, &'static str> {
-        const LIMIT: usize = 50;
-        const MAX_CHARS: usize = 8000;
-        let text = self.original(handle).ok_or("unknown or expired handle")?;
-        if crate::text::strip(query).is_empty() {
-            return Err("search text is empty");
+    pub fn search(&self, handle: &str, query: &str) -> Result<String, String> {
+        let text = self.original(handle).ok_or_else(|| self.absent(handle))?;
+        if crate::formats::text::strip(query).is_empty() {
+            return Err("search text is empty".into());
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let lines: Vec<&str> = text.split('\n').collect();
         let q = query.to_lowercase();
-        let mut needles = vec![q.clone()];
-        let mut hits: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].to_lowercase().contains(&q)).collect();
-        if hits.is_empty() {
-            let parts: Vec<String> = q.split('|').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
-            if parts.len() > 1 {
-                hits = (0..lines.len()).filter(|&i| {
-                    let l = lines[i].to_lowercase();
-                    parts.iter().any(|p| l.contains(p.as_str()))
-                }).collect();
-                needles = parts;
-            }
-        }
+        let (hits, needles, how) = find_hits(&lines, &q);
         if hits.is_empty() {
             if crate::detect::detect(&text) == "html" {
-                if let Some(md) = crate::html::main_content_markdown(&text, true) {
+                if let Some(md) = crate::formats::html::main_content_markdown(&text, true) {
                     let page: Vec<&str> = md.lines().collect();
-                    let found: Vec<String> = page.iter().enumerate()
-                        .filter(|(_, l)| l.to_lowercase().contains(&q)).take(LIMIT)
-                        .map(|(i, l)| format!("{}: {}", i + 1, excerpt(l, &q))).collect();
+                    let found: Vec<String> = page
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, l)| l.to_lowercase().contains(&q))
+                        .take(SEARCH_LIMIT)
+                        .map(|(i, l)| format!("{}: {}", i + 1, excerpt(l, &q)))
+                        .collect();
                     if !found.is_empty() {
                         let n = found.len();
-                        return Ok(format!("{}\n[{n} line{} of the page text match \"{query}\" (line numbers of the page \
-text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }));
+                        return Ok(format!(
+                            "{}\n[{n} line{} of the page text match \"{query}\" (line numbers of the page \
+text, not of the stored HTML)]",
+                            found.join("\n"),
+                            if n == 1 { "" } else { "s" }
+                        ));
                     }
                 }
             }
-            return Ok(format!("[no line of {} matches \"{query}\"]", lines.len()));
+            return Ok(format!(
+                "[no line of {} matches \"{query}\" (case ignored; also tried with runs of spaces as one and as \
+separate words). Try a shorter or different text, alternatives as \"a|b\", or --about \"what you need\" to match by \
+meaning]",
+                lines.len()
+            ));
         }
-        if hits.iter().any(|&i| lines[i].chars().count() > MAX_CHARS) {
+        if hits.iter().any(|&i| lines[i].chars().count() > SEARCH_CHARS) {
             if let Ok(root) = json::loads(&text) {
                 if let Some(found) = matching_records(&root, &q) {
                     return Ok(found);
@@ -319,21 +378,16 @@ text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }
         if hits[0] != 0 && crate::detect::detect(&text) == "table" {
             out.push(format!("1: {}", lines[0]));
         }
-        let (mut size, mut shown) = (0usize, 0usize);
-        for &i in &hits {
-            let low = lines[i].to_lowercase();
-            let needle = needles.iter().find(|n| low.contains(n.as_str())).unwrap_or(&q);
-            let row = format!("{}: {}", i + 1, excerpt(lines[i], needle));
-            let n = row.chars().count();
-            if shown >= LIMIT || (shown > 0 && size + n > MAX_CHARS) {
-                break;
-            }
-            out.push(row);
-            size += n;
-            shown += 1;
-        }
-        let mut tail = format!("[{} of {} lines match \"{query}\"", hits.len(), lines.len());
-        tail += &if shown == hits.len() { "]".to_string() } else { format!("; showing the first {shown}; search for something more specific]") };
+        let around = hits.len() <= SEARCH_AROUND_HITS;
+        let (rows, shown) = render_hits(&lines, &hits, &needles, &q, around);
+        out.extend(rows);
+        let context = if around { "; 'N-' lines are the lines around each match" } else { "" };
+        let mut tail = format!("[{} of {} lines match \"{query}\"{how}{context}", hits.len(), lines.len());
+        tail += &if shown == hits.len() {
+            "]".to_string()
+        } else {
+            format!("; showing the first {shown}; search for something more specific]")
+        };
         out.push(tail);
         Ok(out.join("\n"))
     }
@@ -353,20 +407,57 @@ text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }
                 n += 1;
             }
         }
+        n + self.trim_to_size(now)
+    }
+
+    /// Bytes the store holds now: every original with its shortened view.
+    pub fn size(&self) -> u64 {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return 0 };
+        entries.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+    }
+
+    fn trim_to_size(&self, now: u64) -> usize {
+        let mut total = self.size();
+        if total <= self.max_bytes {
+            return 0;
+        }
+        let recent = now + (self.retention_secs as u64).saturating_sub(3600);
+        let mut by_expiry: Vec<(u64, String)> = self
+            .originals()
+            .into_iter()
+            .filter_map(|(h, _, _)| self.expires(&h).map(|t| (t, h)))
+            .filter(|(t, _)| *t < recent)
+            .collect();
+        by_expiry.sort();
+        let mut n = 0;
+        for (_, h) in by_expiry {
+            if total <= self.max_bytes {
+                break;
+            }
+            let bytes: u64 = ["txt", "shown.txt", "exp"]
+                .iter()
+                .filter_map(|x| std::fs::metadata(self.dir.join(format!("{h}.{x}"))).ok())
+                .map(|m| m.len())
+                .sum();
+            if self.forget_one(&h) {
+                total = total.saturating_sub(bytes);
+                n += 1;
+            }
+        }
         n
     }
 
-    pub fn about(&self, handle: &str, focus: &str) -> Result<String, &'static str> {
-        let text = self.original(handle).ok_or("unknown or expired handle")?;
-        if crate::text::strip(focus).is_empty() {
-            return Err("the --about text is empty");
+    pub fn about(&self, handle: &str, focus: &str) -> Result<String, String> {
+        let text = self.original(handle).ok_or_else(|| self.absent(handle))?;
+        if crate::formats::text::strip(focus).is_empty() {
+            return Err("the --about text is empty".into());
         }
         let text = if crate::detect::detect(&text) == "html" {
-            crate::html::main_content_markdown(&text, true).unwrap_or(text)
+            crate::formats::html::main_content_markdown(&text, true).unwrap_or(text)
         } else {
             text
         };
-        Ok(crate::prose::matching(&text, focus, &self.shown(handle).unwrap_or_default(), ABOUT_TOKENS))
+        Ok(crate::select::prose::matching(&text, focus, &self.shown(handle).unwrap_or_default(), ABOUT_TOKENS))
     }
 
     /// Lines `start_line..start_line+max_lines`, at most `PAGE_CHARS` characters, with a trailer
@@ -397,21 +488,108 @@ text, not of the stored HTML)]", found.join("\n"), if n == 1 { "" } else { "s" }
         };
         if chunk.len() == 1 && size > PAGE_CHARS + 1 {
             let head: String = chunk[0].chars().take(PAGE_CHARS).collect();
-            return Some(format!("{head}\n[line {start} of {} is {} characters; the first {PAGE_CHARS} are shown. For the rest, \
-search it, fetch one item or record, or query it{next}]", lines.len(), size - 1));
+            return Some(format!(
+                "{head}\n[line {start} of {} is {} characters; the first {PAGE_CHARS} are shown. For the rest, \
+search it, fetch one item or record, or query it{next}]",
+                lines.len(),
+                size - 1
+            ));
         }
         Some(format!("{}\n[lines {start}-{end} of {}{next}]", chunk.join("\n"), lines.len()))
     }
 }
 
-/// The retention setting (`settings.retention_days` in `config.json` next to the store: 1, 7 or 30 days; 1 otherwise).
+/// Days an original is kept when `config.json` sets no valid `retention_days`.
+pub const DEFAULT_RETENTION_DAYS: u64 = 7;
+
+const SEARCH_LIMIT: usize = 50;
+const SEARCH_AROUND_HITS: usize = 10;
+const SEARCH_CHARS: usize = 8000;
+
+fn find_hits(lines: &[&str], q: &str) -> (Vec<usize>, Vec<String>, &'static str) {
+    let matching = |pred: &dyn Fn(&str) -> bool| (0..lines.len()).filter(|&i| pred(&lines[i].to_lowercase())).collect();
+    let hits: Vec<usize> = matching(&|l| l.contains(q));
+    if !hits.is_empty() {
+        return (hits, vec![q.to_string()], "");
+    }
+    let parts: Vec<String> = q.split('|').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+    if parts.len() > 1 {
+        return (matching(&|l| parts.iter().any(|p| l.contains(p.as_str()))), parts, "");
+    }
+    let squeezed = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    if squeezed != q && !squeezed.is_empty() {
+        let hits: Vec<usize> = matching(&|l| l.split_whitespace().collect::<Vec<_>>().join(" ").contains(&squeezed));
+        if !hits.is_empty() {
+            return (hits, vec![squeezed], "; matched with runs of spaces counted as one");
+        }
+    }
+    let words: Vec<String> = squeezed.split(' ').filter(|w| w.chars().count() >= 3).map(str::to_string).collect();
+    if words.len() >= 2 && !q.contains('|') {
+        let hits = matching(&|l| words.iter().all(|w| l.contains(w.as_str())));
+        return (hits, words, "; no line holds the text as typed: these lines hold every word of it");
+    }
+    (Vec::new(), vec![q.to_string()], "")
+}
+
+fn render_hits(lines: &[&str], hits: &[usize], needles: &[String], q: &str, around: bool) -> (Vec<String>, usize) {
+    let is_hit: std::collections::HashSet<usize> = hits.iter().copied().collect();
+    let hit_row = |j: usize| {
+        let low = lines[j].to_lowercase();
+        let needle = needles.iter().find(|n| low.contains(n.as_str())).map_or(q, String::as_str);
+        format!("{}: {}", j + 1, excerpt(lines[j], needle))
+    };
+    let (mut out, mut size, mut shown, mut last) = (Vec::new(), 0usize, 0usize, None::<usize>);
+    for &i in hits {
+        let mut rows = Vec::new();
+        let (lo, hi) = if around { (i.saturating_sub(2), (i + 3).min(lines.len() - 1)) } else { (i, i) };
+        for (j, line) in lines.iter().enumerate().take(hi + 1).skip(lo) {
+            if last.is_some_and(|l| j <= l) {
+                continue;
+            }
+            if around && last.is_some_and(|l| j > l + 1) {
+                rows.push("--".to_string());
+            }
+            rows.push(if is_hit.contains(&j) {
+                hit_row(j)
+            } else {
+                format!("{}- {}", j + 1, line.chars().take(300).collect::<String>())
+            });
+            last = Some(j);
+        }
+        let n: usize = rows.iter().map(|r| r.chars().count() + 1).sum();
+        if shown >= SEARCH_LIMIT || (shown > 0 && size + n > SEARCH_CHARS) {
+            break;
+        }
+        out.extend(rows);
+        size += n;
+        shown += 1;
+    }
+    (out, shown)
+}
+
+/// The retention setting (`settings.retention_days` in `config.json` next to the store: 1, 7 or 30 days; 7 otherwise).
 pub fn retention_days(root: &Path) -> u64 {
-    let days = std::fs::read_to_string(root.join("config.json")).ok()
-        .and_then(|t| crate::json::loads(&t).ok())
+    setting(root, "retention_days").filter(|d| [1, 7, 30].contains(d)).unwrap_or(DEFAULT_RETENTION_DAYS)
+}
+
+/// Megabytes the store may hold when `config.json` sets no valid `store_max_mb`.
+pub const DEFAULT_STORE_MAX_MB: u64 = 500;
+
+/// The size limit (`settings.store_max_mb` in `config.json` next to the store: at least 10; 500 otherwise).
+pub fn store_max_mb(root: &Path) -> u64 {
+    setting(root, "store_max_mb").filter(|m| *m >= 10).unwrap_or(DEFAULT_STORE_MAX_MB)
+}
+
+fn setting(root: &Path, key: &str) -> Option<u64> {
+    std::fs::read_to_string(root.join("config.json"))
+        .ok()
+        .and_then(|t| crate::formats::json::loads(&t).ok())
         .and_then(|v| v.as_dict().and_then(|d| d.get("settings").cloned()))
-        .and_then(|s| s.as_dict().and_then(|d| d.get("retention_days").cloned()))
-        .and_then(|d| match &d { crate::json::Val::Int(n) => n.parse::<u64>().ok(), _ => None });
-    days.filter(|d| [1, 7, 30].contains(d)).unwrap_or(1)
+        .and_then(|s| s.as_dict().and_then(|d| d.get(key).cloned()))
+        .and_then(|d| match &d {
+            crate::formats::json::Val::Int(n) => n.parse::<u64>().ok(),
+            _ => None,
+        })
 }
 
 fn valid_handle(handle: &str) -> bool {
@@ -436,7 +614,11 @@ fn compact(v: &Val, s_max: usize, l_max: usize, depth: usize) -> Val {
             Val::Str(format!("{}...[+{} chars]", s.chars().take(s_max).collect::<String>(), n - s_max))
         }
         Val::List(_) | Val::Dict(_) if depth >= SHORTEN_DEPTH => {
-            let n = match v { Val::List(i) => i.len(), Val::Dict(d) => d.len(), _ => 0 };
+            let n = match v {
+                Val::List(i) => i.len(),
+                Val::Dict(d) => d.len(),
+                _ => 0,
+            };
             Val::Str(format!("...[nested value with {n} entries removed]"))
         }
         Val::List(items) => {
@@ -482,7 +664,10 @@ fn containers(v: &Val, path: &mut Vec<String>, out: &mut Vec<(usize, Vec<String>
 }
 
 fn replace_at(v: &mut Val, path: &[String], with: Val) {
-    let Some((first, rest)) = path.split_first() else { *v = with; return };
+    let Some((first, rest)) = path.split_first() else {
+        *v = with;
+        return;
+    };
     let child = match v {
         Val::List(items) => first.parse::<usize>().ok().and_then(|i| items.get_mut(i)),
         Val::Dict(d) => d.get_mut(first),
@@ -502,7 +687,8 @@ fn fit(v: &Val, budget: usize) -> Option<String> {
         }
         let mut all = Vec::new();
         containers(&cur, &mut Vec::new(), &mut all);
-        let (size, path) = all.into_iter().filter(|(s, _)| *s > 40).max_by_key(|(s, p)| (*s, std::cmp::Reverse(p.len())))?;
+        let (size, path) =
+            all.into_iter().filter(|(s, _)| *s > 40).max_by_key(|(s, p)| (*s, std::cmp::Reverse(p.len())))?;
         replace_at(&mut cur, &path, Val::Str(format!("...[removed: {size} characters]")));
     }
     None
@@ -571,8 +757,12 @@ fn matching_records(root: &Val, q: &str) -> Option<String> {
         out.push(format!("{at}:\n{text}"));
     }
     let shown = found.len().min(SHOW);
-    out.push(format!("[{total} record{} match; showing {shown}{}; long values shortened, `--record KEY VALUE` returns one \
-record]", if total == 1 { "" } else { "s" }, if shown < total { ", search for something more specific" } else { "" }));
+    out.push(format!(
+        "[{total} record{} match; showing {shown}{}; long values shortened, `--record KEY VALUE` returns one \
+record]",
+        if total == 1 { "" } else { "s" },
+        if shown < total { ", search for something more specific" } else { "" }
+    ));
     Some(out.join("\n"))
 }
 
@@ -587,8 +777,11 @@ fn excerpt(line: &str, q: &str) -> String {
     let start = at.saturating_sub(WINDOW);
     let end = (at + q.chars().count() + WINDOW).min(n);
     let body: String = line.chars().skip(start).take(end - start).collect();
-    format!("{}{body}{} [line of {n} characters; window around the match]", if start > 0 { "..." } else { "" },
-            if end < n { "..." } else { "" })
+    format!(
+        "{}{body}{} [line of {n} characters; window around the match]",
+        if start > 0 { "..." } else { "" },
+        if end < n { "..." } else { "" }
+    )
 }
 
 fn list_at<'a>(root: &'a Val, path: &str) -> Option<&'a Vec<Val>> {
@@ -607,37 +800,10 @@ fn list_at<'a>(root: &'a Val, path: &str) -> Option<&'a Vec<Val>> {
             rest = &r[end + 1..];
         }
     }
-    match node { Val::List(l) => Some(l), _ => None }
-}
-
-fn main_list(root: &Val) -> Option<(String, &Vec<Val>)> {
-    let mut best: Option<(String, &Vec<Val>)> = None;
-    let mut stack: Vec<(String, &Val, usize)> = vec![("$".to_string(), root, 0)];
-    while let Some((path, node, depth)) = stack.pop() {
-        if depth > SHORTEN_DEPTH {
-            continue;
-        }
-        match node {
-            Val::List(items) => {
-                let records = items.iter().filter(|x| matches!(x, Val::Dict(_))).count();
-                if records * 2 > items.len() && records > best.as_ref().map_or(0, |b| b.1.len()) {
-                    best = Some((path.clone(), items));
-                }
-                for (i, x) in items.iter().enumerate().rev() {
-                    if matches!(x, Val::List(_)) {
-                        stack.push((format!("{path}[{i}]"), x, depth + 1));
-                    }
-                }
-            }
-            Val::Dict(d) => {
-                for (k, x) in d.iter().rev() {
-                    stack.push((format!("{path}.{k}"), x, depth + 1));
-                }
-            }
-            _ => {}
-        }
+    match node {
+        Val::List(l) => Some(l),
+        _ => None,
     }
-    best
 }
 
 #[cfg(test)]
@@ -664,8 +830,12 @@ mod tests {
         std::fs::write(dir.path().join("originals").join(format!("{old}.exp")), past.to_string()).unwrap();
         let _ = Store::new(dir.path()).unwrap();
         assert!(store.get(&old, 1, 10).is_some());
-        std::fs::File::options().write(true).open(dir.path().join("originals").join(".cleanup")).unwrap()
-            .set_modified(day_ago).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.path().join("originals").join(".cleanup"))
+            .unwrap()
+            .set_modified(day_ago)
+            .unwrap();
         let _ = Store::new(dir.path()).unwrap();
         assert!(store.get(&old, 1, 10).is_none() && store.get(&new, 1, 10).is_some());
     }
@@ -679,11 +849,22 @@ mod tests {
         let page = store.get(&h, 1, 200).unwrap();
         assert!(page.chars().count() <= PAGE_CHARS + 200, "{}", page.len());
         let next: usize = page.rsplit("start_line=").next().unwrap().trim_end_matches(")]").parse().unwrap();
-        assert!(next > 1 && next < 200 && page.contains(&format!("{:04} ", next - 2)) && !page.contains(&format!("{:04} ", next - 1)));
+        assert!(
+            next > 1
+                && next < 200
+                && page.contains(&format!("{:04} ", next - 2))
+                && !page.contains(&format!("{:04} ", next - 1))
+        );
         assert!(store.get(&h, next, 200).unwrap().starts_with(&format!("{:04} ", next - 1)));
         let h2 = store.put(&big_records().replace('\n', "")).unwrap();
         let one = store.get(&h2, 1, 200).unwrap();
-        assert!(one.chars().count() <= PAGE_CHARS + 300 && one.contains("the first 20000 are shown") && one.contains("query it"), "{}", &one[one.len() - 300..]);
+        assert!(
+            one.chars().count() <= PAGE_CHARS + 300
+                && one.contains("the first 20000 are shown")
+                && one.contains("query it"),
+            "{}",
+            &one[one.len() - 300..]
+        );
     }
 
     #[test]
@@ -702,14 +883,22 @@ mod tests {
     fn item_and_record_reach_a_list_inside_a_record_by_path() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
-        let tags: Vec<String> = (1..=9).map(|i| format!("{{\"name\":\"t{i}\",\"display_name\":\"Tag {i}\"}}")).collect();
+        let tags: Vec<String> =
+            (1..=9).map(|i| format!("{{\"name\":\"t{i}\",\"display_name\":\"Tag {i}\"}}")).collect();
         let rows: Vec<String> = (0..20).map(|i| format!("{{\"id\":\"r{i}\",\"title\":\"Row {i}\"}}")).collect();
-        let text = format!("{{\"result\":{{\"results\":[{{\"id\":\"d0\",\"tags\":[{}]}}],\"all\":[{}]}}}}", tags.join(","), rows.join(","));
+        let text = format!(
+            "{{\"result\":{{\"results\":[{{\"id\":\"d0\",\"tags\":[{}]}}],\"all\":[{}]}}}}",
+            tags.join(","),
+            rows.join(",")
+        );
         let h = store.put(&text).unwrap();
         assert!(store.item(&h, 7, &["title"]).unwrap().contains("Row 6"), "without a path: the main list");
         let r = store.item_in(&h, Some("$.result.results[0].tags"), 7, &["display_name"]).unwrap();
         assert!(r.contains("\"Tag 7\"") && r.starts_with("[item 7 of 9 in $.result.results[0].tags]"), "{r}");
-        assert_eq!(store.lookup_in(&h, Some("$.result.results[0].tags"), "name", "t3", &["display_name"]).unwrap(), "\"Tag 3\"");
+        assert_eq!(
+            store.lookup_in(&h, Some("$.result.results[0].tags"), "name", "t3", &["display_name"]).unwrap(),
+            "\"Tag 3\""
+        );
         assert!(store.lookup(&h, "name", "t3", &[]).is_err(), "a nested list is only searched with a path");
         assert!(store.item_in(&h, Some("$.result.missing"), 1, &[]).is_err());
         assert!(store.item_in(&h, Some("$.result.results[5]"), 1, &[]).is_err());
@@ -726,12 +915,44 @@ mod tests {
     }
 
     #[test]
+    fn search_shows_the_lines_around_few_matches_and_retries_by_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut log: Vec<String> = (1..=40).map(|i| format!("step {i} ok")).collect();
+        log[19] = "ERROR connection refused to db-2".into();
+        log[20] = "  caused by: timeout after 30s".into();
+        log[22] = "ERROR connection refused to db-7".into();
+        let h = store.put(&log.join("\n")).unwrap();
+        let r = store.search(&h, "connection refused").unwrap();
+        for want in [
+            "18- step 18 ok",
+            "20: ERROR connection refused to db-2",
+            "21-   caused by: timeout",
+            "23: ERROR",
+            "26- step 26 ok",
+        ] {
+            assert!(r.contains(want), "{want}\n{r}");
+        }
+        assert!(!r.contains("17-") && !r.contains("27-") && r.contains("2 of 40 lines match"), "{r}");
+        let r = store.search(&h, "refused  connection").unwrap();
+        assert!(r.contains("20: ERROR") && r.contains("every word"), "{r}");
+        let r = store.search(&h, "no such thing").unwrap();
+        assert!(r.starts_with("[no line of 40 matches") && r.contains("--about"), "{r}");
+    }
+
+    #[test]
     fn about_skips_what_the_view_showed() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
-        let doc: String = (0..20).map(|i| format!("Note {i}: the pump {i} was serviced on schedule.
+        let doc: String = (0..20)
+            .map(|i| {
+                format!(
+                    "Note {i}: the pump {i} was serviced on schedule.
 
-")).collect::<String>()
+"
+                )
+            })
+            .collect::<String>()
             + "The valve leaked oil after the pressure test.
 
 The valve gasket was replaced with a new oil seal.
@@ -778,11 +999,48 @@ The valve gasket was replaced with a new oil seal.
         let h = store.put(text).unwrap();
         let r = store.item(&h, 2, &[]).unwrap();
         assert!(r.starts_with("[item 2 of 3 in $.hits]") && r.contains("\"a2\""), "{r}");
-        assert_eq!(store.item(&h, 3, &["author"]).unwrap(), "[item 3 of 3 in $.hits]
-\"a3\"");
+        assert_eq!(
+            store.item(&h, 3, &["author"]).unwrap(),
+            "[item 3 of 3 in $.hits]
+\"a3\""
+        );
         assert!(store.item(&h, 4, &[]).is_err() && store.item(&h, 0, &[]).is_err());
         let h2 = store.put(r#"[{"page": 1}, [{"v": 10}, {"v": 20}]]"#).unwrap();
         assert!(store.item(&h2, 2, &[]).unwrap().starts_with("[item 2 of 2 in $[1]]"));
+    }
+
+    #[test]
+    fn item_reads_the_list_the_view_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let releases: Vec<String> = (0..13)
+            .map(|i| {
+                if i == 2 {
+                    "\"1.2.0\": []".to_string()
+                } else {
+                    format!("\"1.{i}.0\": [{{\"size\": {i}, \"note\": null}}]")
+                }
+            })
+            .collect();
+        let text = format!(
+            "{{\"info\": {{\"name\": \"x\"}}, \"ownership\": {{\"roles\": [{{\"r\": 1}}, {{\"r\": 2}}, {{\"r\": 3}}]}}, \"releases\": {{{}}}}}",
+            releases.join(", ")
+        );
+        let h = store.put(&text).unwrap();
+        let out = store.item(&h, 5, &[]).unwrap();
+        assert!(
+            out.starts_with("[item 5 of 12 in $.releases]") && out.contains("1.5.0") && out.contains("null"),
+            "{out}"
+        );
+        let lines: Vec<String> = (0..6).map(|i| format!("{{\"a\": {i}, \"b\": \"row {i}\"}}")).collect();
+        let h = store
+            .put(&lines.join(
+                "
+",
+            ))
+            .unwrap();
+        let out = store.item(&h, 2, &[]).unwrap();
+        assert!(out.starts_with("[item 2 of 6 in $]") && out.contains("row 1"), "{out}");
     }
 
     #[test]
@@ -790,17 +1048,54 @@ The valve gasket was replaced with a new oil seal.
         let dir = tempfile::tempdir().unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let first = Store::new(dir.path()).unwrap().put("stored under the default").unwrap();
-        std::fs::write(dir.path().join("config.json"), r#"{"settings": {"retention_days": 7}}"#).unwrap();
-        assert_eq!(super::retention_days(dir.path()), 7);
+        std::fs::write(dir.path().join("config.json"), r#"{"settings": {"retention_days": 1}}"#).unwrap();
+        assert_eq!(super::retention_days(dir.path()), 1);
         let store = Store::new(dir.path()).unwrap();
         let second = store.put("stored after the change").unwrap();
         let day = |h: &str| (store.expires(h).unwrap() - now + 60) / 86400;
-        assert_eq!((day(&first), day(&second)), (1, 7));
-        std::fs::write(dir.path().join("originals").join(format!("{first}.exp")), now.saturating_sub(1).to_string()).unwrap();
+        assert_eq!((day(&first), day(&second)), (7, 1));
+        std::fs::write(dir.path().join("originals").join(format!("{first}.exp")), now.saturating_sub(1).to_string())
+            .unwrap();
         assert_eq!(store.cleanup(), 1);
         assert!(store.original_text(&first).is_none() && store.original_text(&second).is_some());
         std::fs::write(dir.path().join("config.json"), r#"{"settings": {"retention_days": 5}}"#).unwrap();
-        assert_eq!(super::retention_days(dir.path()), 1);
+        assert_eq!(super::retention_days(dir.path()), super::DEFAULT_RETENTION_DAYS);
+    }
+
+    #[test]
+    fn over_the_size_limit_the_originals_closest_to_expiry_go_first_and_recent_ones_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::new(dir.path()).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let handles: Vec<String> = (0..5).map(|i| store.put(&format!("{i} {}", "x".repeat(300))).unwrap()).collect();
+        for (i, h) in handles.iter().enumerate().take(4) {
+            let exp = dir.path().join("originals").join(format!("{h}.exp"));
+            std::fs::write(exp, (now + 86400 * (i as u64 + 1)).to_string()).unwrap();
+        }
+        store.max_bytes = 1_000;
+        assert!(store.size() > 1_000);
+        let removed = store.cleanup();
+        assert!(store.size() <= 1_000, "{} bytes left", store.size());
+        assert!(removed >= 2);
+        assert!(store.original_text(&handles[0]).is_none(), "the one closest to expiry goes first");
+        assert!(store.original_text(&handles[4]).is_some(), "an original stored in the last hour stays");
+        std::fs::write(dir.path().join("config.json"), r#"{"settings": {"store_max_mb": 3}}"#).unwrap();
+        assert_eq!(super::store_max_mb(dir.path()), super::DEFAULT_STORE_MAX_MB);
+    }
+
+    #[test]
+    fn storing_the_same_output_again_renews_its_expiry_and_never_shortens_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let h = store.put("an output seen twice").unwrap();
+        let exp = dir.path().join("originals").join(format!("{h}.exp"));
+        std::fs::write(&exp, (now + 3600).to_string()).unwrap();
+        assert_eq!(store.put("an output seen twice").unwrap(), h);
+        assert!(store.expires(&h).unwrap() >= now + 7 * 86400);
+        std::fs::write(&exp, (now + 30 * 86400).to_string()).unwrap();
+        store.put("an output seen twice").unwrap();
+        assert_eq!(store.expires(&h), Some(now + 30 * 86400));
     }
 
     #[test]

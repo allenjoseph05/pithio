@@ -2,7 +2,7 @@
 //! JSON array of strings on stdin and writes a JSON array on stdout: `pithio debug MODE`.
 
 use crate::{proxy, shell_wrap};
-use pithio_core::{detect, json, text, store::Store, tokens};
+use pithio_core::{detect, formats::json, formats::text, formats::tokens, store::Store};
 use std::io::{Read, Write};
 
 fn read_texts() -> Vec<String> {
@@ -31,17 +31,21 @@ pub fn main(a: &[&str]) -> bool {
             write_json(serde_json::json!(out));
         }
         ["debug", "safety"] => {
-            let out: Vec<Option<&str>> = read_texts().iter().map(|t| pithio_core::safety::sensitive(t)).collect();
+            let out: Vec<Option<&str>> =
+                read_texts().iter().map(|t| pithio_core::pipeline::safety::sensitive(t)).collect();
             write_json(serde_json::json!(out));
         }
         ["debug", "audit"] => {
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).expect("read stdin");
             let cases: Vec<(String, String, String)> = serde_json::from_str(&input).expect("cases");
-            let out: Vec<serde_json::Value> = cases.iter().map(|(o, s, m)| match pithio_core::audit::answer_lines(o, s, m) {
-                Some(l) => serde_json::json!([l.checked, l.missing]),
-                None => serde_json::Value::Null,
-            }).collect();
+            let out: Vec<serde_json::Value> = cases
+                .iter()
+                .map(|(o, s, m)| match pithio_core::audit::answer_lines(o, s, m) {
+                    Some(l) => serde_json::json!([l.checked, l.missing]),
+                    None => serde_json::Value::Null,
+                })
+                .collect();
             write_json(serde_json::json!(out));
         }
         ["debug", "detect"] => {
@@ -64,8 +68,8 @@ pub fn main(a: &[&str]) -> bool {
                 .map(|t| match json::loads(text::strip(t)) {
                     Err(_) => serde_json::Value::Null,
                     Ok(v) => {
-                        let mut removed = pithio_core::shape::Removed::default();
-                        match pithio_core::shape::shape(&v, &mut removed) {
+                        let mut removed = pithio_core::pipeline::shape::Removed::default();
+                        match pithio_core::pipeline::shape::shape(&v, &mut removed) {
                             Ok(sv) => serde_json::json!([json::dumps(&sv, false), removed.note()]),
                             Err(_) => serde_json::json!("ERR"),
                         }
@@ -79,7 +83,7 @@ pub fn main(a: &[&str]) -> bool {
                 .iter()
                 .map(|t| match json::loads(text::strip(t)) {
                     Err(_) => serde_json::json!("NOJSON"),
-                    Ok(v) => match pithio_core::doctree::to_markdown(&v) {
+                    Ok(v) => match pithio_core::formats::doctree::to_markdown(&v) {
                         Ok(md) => serde_json::json!(md),
                         Err(_) => serde_json::json!("ERR"),
                     },
@@ -93,10 +97,10 @@ pub fn main(a: &[&str]) -> bool {
                 .map(|t| match json::loads(text::strip(t)) {
                     Err(_) => serde_json::Value::Null,
                     Ok(v) => {
-                        let raw = pithio_core::tabula::encode_reader(&v);
-                        let mut removed = pithio_core::shape::Removed::default();
-                        let shaped = match pithio_core::shape::shape(&v, &mut removed) {
-                            Ok(sv) => serde_json::json!(pithio_core::tabula::encode_reader(&sv)),
+                        let raw = pithio_core::formats::tabula::encode_reader(&v);
+                        let mut removed = pithio_core::pipeline::shape::Removed::default();
+                        let shaped = match pithio_core::pipeline::shape::shape(&v, &mut removed) {
+                            Ok(sv) => serde_json::json!(pithio_core::formats::tabula::encode_reader(&sv)),
                             Err(_) => serde_json::json!("ERR"),
                         };
                         serde_json::json!([raw, shaped])
@@ -109,16 +113,20 @@ pub fn main(a: &[&str]) -> bool {
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).expect("read stdin");
             let cases: Vec<(String, String)> = serde_json::from_str(&input).expect("cases");
-            let out: Vec<serde_json::Value> = cases.iter().map(|(t, d)| {
-                let d = d.chars().next().unwrap();
-                match pithio_core::csv::read(t, d) {
-                    Ok(rows) => {
-                        let w: Vec<String> = rows.iter().map(|r| pithio_core::csv::write_row(r, d)).collect();
-                        serde_json::json!([rows, w])
+            let out: Vec<serde_json::Value> = cases
+                .iter()
+                .map(|(t, d)| {
+                    let d = d.chars().next().unwrap();
+                    match pithio_core::formats::csv::read(t, d) {
+                        Ok(rows) => {
+                            let w: Vec<String> =
+                                rows.iter().map(|r| pithio_core::formats::csv::write_row(r, d)).collect();
+                            serde_json::json!([rows, w])
+                        }
+                        Err(_) => serde_json::json!("ERR"),
                     }
-                    Err(_) => serde_json::json!("ERR"),
-                }
-            }).collect();
+                })
+                .collect();
             write_json(serde_json::json!(out));
         }
         ["debug", "process"] => {
@@ -128,32 +136,36 @@ pub fn main(a: &[&str]) -> bool {
                 serde_json::from_str(&input).expect("cases");
             let dir = std::env::temp_dir().join(format!("pithio-diff-{}", std::process::id()));
             let store = Store::new(&dir).expect("store");
-            let out: Vec<serde_json::Value> = cases.iter().map(|(t, focus, ov)| {
-                let mut s = pithio_core::pipeline::Settings::default();
-                pithio_core::safety::DISABLED_FOR_MEASUREMENT.store(false, std::sync::atomic::Ordering::Relaxed);
-                for (k, v) in ov {
-                    match k.as_str() {
-                        "min_tokens" => s.min_tokens = v.as_u64().unwrap() as usize,
-                        "max_items" => s.max_items = v.as_u64().unwrap() as usize,
-                        "preview_chars" => s.preview_chars = v.as_u64().unwrap() as usize,
-                        "max_rows" => s.max_rows = v.as_u64().unwrap() as usize,
-                        "full_view_tokens" => s.full_view_tokens = v.as_u64().unwrap() as usize,
-                        "complete_max_tokens" => s.complete_max_tokens = v.as_u64().unwrap() as usize,
-                        "shape" => s.shape = v.as_bool().unwrap(),
-                        "prose" => s.prose = v.as_bool().unwrap(),
-                        "prose_keep" => s.prose_keep = v.as_f64().unwrap(),
-                        "prose_min_tokens" => s.prose_min_tokens = v.as_u64().unwrap() as usize,
-                        "source_file" => s.source_file = v.as_bool().unwrap(),
-                        "safe" => pithio_core::safety::DISABLED_FOR_MEASUREMENT
-                            .store(!v.as_bool().unwrap(), std::sync::atomic::Ordering::Relaxed),
-                        _ => {}
+            let out: Vec<serde_json::Value> = cases
+                .iter()
+                .map(|(t, focus, ov)| {
+                    let mut s = pithio_core::pipeline::Settings::default();
+                    pithio_core::pipeline::safety::DISABLED_FOR_MEASUREMENT
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                    for (k, v) in ov {
+                        match k.as_str() {
+                            "min_tokens" => s.min_tokens = v.as_u64().unwrap() as usize,
+                            "max_items" => s.max_items = v.as_u64().unwrap() as usize,
+                            "preview_chars" => s.preview_chars = v.as_u64().unwrap() as usize,
+                            "max_rows" => s.max_rows = v.as_u64().unwrap() as usize,
+                            "full_view_tokens" => s.full_view_tokens = v.as_u64().unwrap() as usize,
+                            "complete_max_tokens" => s.complete_max_tokens = v.as_u64().unwrap() as usize,
+                            "shape" => s.shape = v.as_bool().unwrap(),
+                            "prose" => s.prose = v.as_bool().unwrap(),
+                            "prose_keep" => s.prose_keep = v.as_f64().unwrap(),
+                            "prose_min_tokens" => s.prose_min_tokens = v.as_u64().unwrap() as usize,
+                            "source_file" => s.source_file = v.as_bool().unwrap(),
+                            "safe" => pithio_core::pipeline::safety::DISABLED_FOR_MEASUREMENT
+                                .store(!v.as_bool().unwrap(), std::sync::atomic::Ordering::Relaxed),
+                            _ => {}
+                        }
                     }
-                }
-                match pithio_core::pipeline::process(t, &store, &s, focus.as_deref()) {
-                    Ok(o) => serde_json::json!([o.text, o.tokens_in, o.tokens_out, o.method]),
-                    Err(_) => serde_json::json!("ERR"),
-                }
-            }).collect();
+                    match pithio_core::pipeline::process(t, &store, &s, focus.as_deref()) {
+                        Ok(o) => serde_json::json!([o.text, o.tokens_in, o.tokens_out, o.method]),
+                        Err(_) => serde_json::json!("ERR"),
+                    }
+                })
+                .collect();
             let _ = std::fs::remove_dir_all(&dir);
             write_json(serde_json::json!(out));
         }

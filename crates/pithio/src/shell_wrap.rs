@@ -27,14 +27,18 @@ impl Shell {
     }
 
     pub fn parse(s: &str) -> Option<Shell> {
-        [Shell::PowerShell, Shell::PowerShellNoProfile, Shell::Bash, Shell::BashLogin].into_iter().find(|k| k.name() == s)
+        [Shell::PowerShell, Shell::PowerShellNoProfile, Shell::Bash, Shell::BashLogin]
+            .into_iter()
+            .find(|k| k.name() == s)
     }
 
     /// Program and arguments that run `command` the way the agent does.
     pub fn argv(self, command: &str) -> (&'static str, Vec<String>) {
         match self {
             Shell::PowerShell => ("powershell.exe", vec!["-Command".into(), command.into()]),
-            Shell::PowerShellNoProfile => ("powershell.exe", vec!["-NoProfile".into(), "-Command".into(), command.into()]),
+            Shell::PowerShellNoProfile => {
+                ("powershell.exe", vec!["-NoProfile".into(), "-Command".into(), command.into()])
+            }
             Shell::Bash => ("bash", vec!["-c".into(), command.into()]),
             Shell::BashLogin => ("bash", vec!["-lc".into(), command.into()]),
         }
@@ -55,7 +59,8 @@ pub fn unhex(s: &str) -> Option<String> {
     if !s.len().is_multiple_of(2) {
         return None;
     }
-    let bytes: Option<Vec<u8>> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect();
+    let bytes: Option<Vec<u8>> =
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect();
     String::from_utf8(bytes?).ok()
 }
 
@@ -79,9 +84,21 @@ fn segments(command: &str, shell: Shell) -> Option<Vec<(String, bool)>> {
             continue;
         }
         match c {
-            '\'' | '"' => { quote = Some(c); cur.push(c); }
-            '{' | '(' => { depth += 1; cur.push(c); }
-            '}' | ')' => { depth -= 1; if depth < 0 { return None; } cur.push(c); }
+            '\'' | '"' => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            '{' | '(' => {
+                depth += 1;
+                cur.push(c);
+            }
+            '}' | ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+                cur.push(c);
+            }
             '&' if cur.ends_with('>') || chars.peek() == Some(&'>') => cur.push(c),
             '|' | ';' | '&' | '\n' if depth == 0 => {
                 let doubled = (c == '|' || c == '&') && chars.peek() == Some(&c);
@@ -112,23 +129,135 @@ fn words(segment: &str) -> Vec<String> {
 
 fn program(word: &str) -> String {
     let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
-    base.strip_suffix(".exe").or_else(|| base.strip_suffix(".cmd")).or_else(|| base.strip_suffix(".bat")).unwrap_or(base).to_string()
+    base.strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".cmd"))
+        .or_else(|| base.strip_suffix(".bat"))
+        .unwrap_or(base)
+        .to_string()
 }
 
 const READERS: &[&str] = &[
-    "rg", "grep", "egrep", "fgrep", "findstr", "cat", "type", "get-content", "gc", "select-string", "sls", "ls", "dir",
-    "get-childitem", "gci", "tree", "fd", "sed", "awk", "head", "tail", "wc", "sort", "uniq", "jq", "yq", "diff", "cmp",
-    "du", "df", "stat", "file", "nl", "cut", "tr", "xxd", "od", "measure-object", "get-item", "gi", "test-path",
-    "resolve-path", "get-filehash", "format-hex", "echo", "write-output", "printf", "pytest", "ruff", "mypy", "pyright",
-    "tsc", "eslint", "jest", "phpunit", "rspec", "ctest", "go", "cargo", "dotnet", "mvn", "mvnw", "gradle", "gradlew",
-    "make", "npm", "pnpm", "yarn", "npx", "bun", "docker", "kubectl", "gh", "terraform", "helm", "git", "python",
-    "python3", "py", "composer", "bundle", "swift", "cmake", "vitest", "prettier",
+    "rg",
+    "grep",
+    "egrep",
+    "fgrep",
+    "findstr",
+    "cat",
+    "type",
+    "get-content",
+    "gc",
+    "select-string",
+    "sls",
+    "ls",
+    "dir",
+    "get-childitem",
+    "gci",
+    "tree",
+    "fd",
+    "sed",
+    "awk",
+    "head",
+    "tail",
+    "wc",
+    "sort",
+    "uniq",
+    "jq",
+    "yq",
+    "diff",
+    "cmp",
+    "du",
+    "df",
+    "stat",
+    "file",
+    "nl",
+    "cut",
+    "tr",
+    "xxd",
+    "od",
+    "measure-object",
+    "get-item",
+    "gi",
+    "test-path",
+    "resolve-path",
+    "get-filehash",
+    "format-hex",
+    "echo",
+    "write-output",
+    "printf",
+    "pytest",
+    "ruff",
+    "mypy",
+    "pyright",
+    "tsc",
+    "eslint",
+    "jest",
+    "phpunit",
+    "rspec",
+    "ctest",
+    "go",
+    "cargo",
+    "dotnet",
+    "mvn",
+    "mvnw",
+    "gradle",
+    "gradlew",
+    "make",
+    "npm",
+    "pnpm",
+    "yarn",
+    "npx",
+    "bun",
+    "docker",
+    "kubectl",
+    "gh",
+    "terraform",
+    "helm",
+    "git",
+    "python",
+    "python3",
+    "py",
+    "composer",
+    "bundle",
+    "swift",
+    "cmake",
+    "vitest",
+    "prettier",
 ];
 const FILTERS: &[&str] = &[
-    "select-object", "select", "where-object", "where", "?", "foreach-object", "%", "sort-object", "group-object",
-    "measure-object", "format-table", "ft", "format-list", "fl", "out-string", "convertto-json", "convertfrom-json",
-    "select-string", "sls", "head", "tail", "grep", "egrep", "rg", "findstr", "sed", "awk", "sort", "uniq", "wc", "jq",
-    "cut", "tr", "nl",
+    "select-object",
+    "select",
+    "where-object",
+    "where",
+    "?",
+    "foreach-object",
+    "%",
+    "sort-object",
+    "group-object",
+    "measure-object",
+    "format-table",
+    "ft",
+    "format-list",
+    "fl",
+    "out-string",
+    "convertto-json",
+    "convertfrom-json",
+    "select-string",
+    "sls",
+    "head",
+    "tail",
+    "grep",
+    "egrep",
+    "rg",
+    "findstr",
+    "sed",
+    "awk",
+    "sort",
+    "uniq",
+    "wc",
+    "jq",
+    "cut",
+    "tr",
+    "nl",
 ];
 fn endless(prog: &str, arg: &str) -> bool {
     match arg {
@@ -142,36 +271,106 @@ fn endless(prog: &str, arg: &str) -> bool {
     }
 }
 
-const STATEFUL: &[&str] = &["cd", "chdir", "pushd", "popd", "set-location", "sl", "push-location", "pop-location",
-                             "export", "unset", "set", "setx", "source", ".", "alias", "set-alias", "function",
-                             "set-variable", "import-module", "start-process", "start-job", "nohup", "exit"];
+const STATEFUL: &[&str] = &[
+    "cd",
+    "chdir",
+    "pushd",
+    "popd",
+    "set-location",
+    "sl",
+    "push-location",
+    "pop-location",
+    "export",
+    "unset",
+    "set",
+    "setx",
+    "source",
+    ".",
+    "alias",
+    "set-alias",
+    "function",
+    "set-variable",
+    "import-module",
+    "start-process",
+    "start-job",
+    "nohup",
+    "exit",
+];
 
 fn subcommand_ok(prog: &str, w: &[String]) -> bool {
     let sub = w.get(1).map(String::as_str).unwrap_or("");
     let sub2 = w.get(2).map(String::as_str).unwrap_or("");
     match prog {
-        "npm" | "pnpm" | "yarn" | "bun" => matches!(sub, "test" | "t" | "ls" | "list" | "outdated" | "audit" | "why" | "view" | "info")
-            || (sub == "run" && matches!(sub2, "test" | "lint" | "build" | "typecheck" | "check" | "type-check")),
-        "npx" => matches!(sub, "tsc" | "eslint" | "jest" | "prettier") || (sub == "vitest" && w.iter().any(|x| x == "run" || x == "--run")),
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            matches!(sub, "test" | "t" | "ls" | "list" | "outdated" | "audit" | "why" | "view" | "info")
+                || (sub == "run" && matches!(sub2, "test" | "lint" | "build" | "typecheck" | "check" | "type-check"))
+        }
+        "npx" => {
+            matches!(sub, "tsc" | "eslint" | "jest" | "prettier")
+                || (sub == "vitest" && w.iter().any(|x| x == "run" || x == "--run"))
+        }
         "vitest" => w.iter().any(|x| x == "run" || x == "--run"),
-        "python" | "python3" | "py" => sub == "-m" && matches!(sub2, "pytest" | "mypy" | "ruff" | "unittest" | "compileall" | "pip")
-            && (sub2 != "pip" || matches!(w.get(3).map(String::as_str), Some("list" | "show" | "freeze" | "check"))),
-        "go" => matches!(sub, "test" | "build" | "vet" | "list" | "version" | "env") || (sub == "mod" && matches!(sub2, "graph" | "why" | "verify")),
-        "cargo" => matches!(sub, "build" | "check" | "test" | "clippy" | "tree" | "fmt" | "doc" | "metadata" | "nextest"),
+        "python" | "python3" | "py" => {
+            sub == "-m"
+                && matches!(sub2, "pytest" | "mypy" | "ruff" | "unittest" | "compileall" | "pip")
+                && (sub2 != "pip" || matches!(w.get(3).map(String::as_str), Some("list" | "show" | "freeze" | "check")))
+        }
+        "go" => {
+            matches!(sub, "test" | "build" | "vet" | "list" | "version" | "env")
+                || (sub == "mod" && matches!(sub2, "graph" | "why" | "verify"))
+        }
+        "cargo" => {
+            matches!(sub, "build" | "check" | "test" | "clippy" | "tree" | "fmt" | "doc" | "metadata" | "nextest")
+        }
         "dotnet" => matches!(sub, "build" | "test" | "list" | "restore" | "--info" | "--version"),
-        "docker" => matches!(sub, "ps" | "images" | "inspect" | "logs" | "build" | "version" | "info")
-            || (sub == "compose" && matches!(sub2, "ps" | "logs" | "config" | "images")),
-        "kubectl" => matches!(sub, "get" | "describe" | "logs" | "top" | "events" | "explain" | "version" | "api-resources"),
-        "gh" => matches!((sub, sub2), ("run", "view" | "list") | ("pr", "view" | "list" | "diff" | "checks") | ("issue", "view" | "list")
-            | ("repo", "view") | ("workflow", "view" | "list") | ("release", "view" | "list")) || sub == "api",
+        "docker" => {
+            matches!(sub, "ps" | "images" | "inspect" | "logs" | "build" | "version" | "info")
+                || (sub == "compose" && matches!(sub2, "ps" | "logs" | "config" | "images"))
+        }
+        "kubectl" => {
+            matches!(sub, "get" | "describe" | "logs" | "top" | "events" | "explain" | "version" | "api-resources")
+        }
+        "gh" => {
+            matches!(
+                (sub, sub2),
+                ("run", "view" | "list")
+                    | ("pr", "view" | "list" | "diff" | "checks")
+                    | ("issue", "view" | "list")
+                    | ("repo", "view")
+                    | ("workflow", "view" | "list")
+                    | ("release", "view" | "list")
+            ) || sub == "api"
+        }
         "terraform" => matches!(sub, "plan" | "show" | "validate" | "output" | "version" | "providers"),
         "helm" => matches!(sub, "list" | "status" | "template" | "get" | "lint" | "version"),
-        "git" => matches!(sub, "status" | "diff" | "log" | "show" | "ls-files" | "blame" | "grep" | "branch" | "tag" | "remote"
-            | "rev-parse" | "shortlog" | "describe" | "reflog" | "ls-tree" | "cat-file" | "range-diff" | "whatchanged")
-            || (sub == "stash" && sub2 == "list"),
+        "git" => {
+            matches!(
+                sub,
+                "status"
+                    | "diff"
+                    | "log"
+                    | "show"
+                    | "ls-files"
+                    | "blame"
+                    | "grep"
+                    | "branch"
+                    | "tag"
+                    | "remote"
+                    | "rev-parse"
+                    | "shortlog"
+                    | "describe"
+                    | "reflog"
+                    | "ls-tree"
+                    | "cat-file"
+                    | "range-diff"
+                    | "whatchanged"
+            ) || (sub == "stash" && sub2 == "list")
+        }
         "make" => !matches!(sub, "dev" | "serve" | "watch" | "run" | "start" | "up"),
         "composer" => matches!(sub, "install" | "update" | "show" | "outdated" | "validate" | "test"),
-        "bundle" => matches!(sub, "install" | "list" | "outdated") || (sub == "exec" && matches!(sub2, "rspec" | "rake")),
+        "bundle" => {
+            matches!(sub, "install" | "list" | "outdated") || (sub == "exec" && matches!(sub2, "rspec" | "rake"))
+        }
         "swift" => matches!(sub, "build" | "test"),
         "cmake" => sub == "--build",
         _ => true,
@@ -186,7 +385,9 @@ pub fn eligible(command: &str, shell: Shell) -> bool {
     if !shell.powershell() && (command.contains('`') || command.contains("<(") || command.contains(">(")) {
         return false;
     }
-    let merged = ["2>&1", "1>&2", ">&2", "2>/dev/null", "2>$null", "2> $null"].iter().fold(command.to_string(), |c, m| c.replace(m, ""));
+    let merged = ["2>&1", "1>&2", ">&2", "2>/dev/null", "2>$null", "2> $null"]
+        .iter()
+        .fold(command.to_string(), |c, m| c.replace(m, ""));
     if merged.contains('>') {
         return false;
     }
@@ -227,11 +428,23 @@ mod tests {
     #[test]
     fn finite_reads_builds_and_tests_are_eligible() {
         let ps = Shell::PowerShell;
-        for c in ["Get-Content items.csv | Select-Object -First 400", "rg -n \"fn main\" crates", "git log -p -3",
-                  "cargo test -p core 2>&1 | Select-String -Pattern 'FAILED|error'", "npm test", "npm run lint",
-                  "python -m pytest -q tests", "go test ./...", "dotnet test", "gh run view 123 --log-failed",
-                  "kubectl get pods -A", "Get-ChildItem -Recurse src | Select-Object FullName",
-                  "git diff; git status --short", "grep -f patterns.txt notes.md", "sed -n '1,80p' src/main.rs"] {
+        for c in [
+            "Get-Content items.csv | Select-Object -First 400",
+            "rg -n \"fn main\" crates",
+            "git log -p -3",
+            "cargo test -p core 2>&1 | Select-String -Pattern 'FAILED|error'",
+            "npm test",
+            "npm run lint",
+            "python -m pytest -q tests",
+            "go test ./...",
+            "dotnet test",
+            "gh run view 123 --log-failed",
+            "kubectl get pods -A",
+            "Get-ChildItem -Recurse src | Select-Object FullName",
+            "git diff; git status --short",
+            "grep -f patterns.txt notes.md",
+            "sed -n '1,80p' src/main.rs",
+        ] {
             assert!(eligible(c, ps), "{c}");
         }
         assert!(eligible("cargo test 2>&1 | tail -n 50 && git status", Shell::Bash));
@@ -241,13 +454,37 @@ mod tests {
     #[test]
     fn state_changes_endless_and_unknown_commands_are_not() {
         let ps = Shell::PowerShell;
-        for c in ["cd src; Get-Content a.txt", "Set-Location src", "$x = Get-Content a.txt", "$env:FOO='1'; npm test",
-                  "npm run dev", "npm start", "cargo run", "tail -f app.log", "Get-Content app.log -Wait",
-                  "kubectl logs -f pod", "docker logs --follow web", "npm run watch", "vitest", "npx vitest",
-                  "node server.js", "python app.py", "git add -p", "git rebase -i HEAD~3", "git commit -m x",
-                  "Start-Process notepad", "& 'C:\\tool.exe' --x", "Get-Content a.txt && npm test",
-                  "Get-Content 'unterminated", "pithio more abc", "Remove-Item a.txt", "rg x | more",
-                  "gh run watch 123", "docker compose up", "kubectl port-forward svc/a 80"] {
+        for c in [
+            "cd src; Get-Content a.txt",
+            "Set-Location src",
+            "$x = Get-Content a.txt",
+            "$env:FOO='1'; npm test",
+            "npm run dev",
+            "npm start",
+            "cargo run",
+            "tail -f app.log",
+            "Get-Content app.log -Wait",
+            "kubectl logs -f pod",
+            "docker logs --follow web",
+            "npm run watch",
+            "vitest",
+            "npx vitest",
+            "node server.js",
+            "python app.py",
+            "git add -p",
+            "git rebase -i HEAD~3",
+            "git commit -m x",
+            "Start-Process notepad",
+            "& 'C:\\tool.exe' --x",
+            "Get-Content a.txt && npm test",
+            "Get-Content 'unterminated",
+            "pithio more abc",
+            "Remove-Item a.txt",
+            "rg x | more",
+            "gh run watch 123",
+            "docker compose up",
+            "kubectl port-forward svc/a 80",
+        ] {
             assert!(!eligible(c, ps), "{c}");
         }
         for c in ["export X=1 && cargo test", "X=1 cargo test", "cargo test &", "cat $(ls) `id`", "cd /tmp && ls"] {

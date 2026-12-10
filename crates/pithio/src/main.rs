@@ -1,26 +1,24 @@
 //! pithio command line: the hook, the shell entry point (`run`), the MCP gateway (`serve`), recovery (`more`),
 //! setup (`setup`, `remove`) and savings (`stats`).
 
-
 mod cli;
+mod dashboard;
 #[cfg(feature = "dev")]
 mod dev;
-mod dashboard;
 mod diagnose;
-mod proxy;
 mod doctor;
-mod gateway;
 mod gain;
-mod post_hook;
-mod remote;
-mod shell_hook;
-mod shell_wrap;
+mod gateway;
 mod hook_agents;
 mod plugins;
+mod post_hook;
+mod proxy;
+mod remote;
 mod run;
 mod setup;
+mod shell_hook;
+mod shell_wrap;
 mod trust;
-
 
 const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
 

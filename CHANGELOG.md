@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.1.6 (2026-12-10)
+
+- Stored originals are kept for 7 days by default (was 1 day); the dashboard's Settings still offer 1, 7 or 30 days.
+  Storing the same output again renews its time, so a handle the agent was just given no longer expires early.
+- The store has a size limit, 500 MB by default (`settings.store_max_mb` in the store's `config.json`, at least 10).
+  Above it, the hourly cleanup deletes the originals closest to expiry first; originals stored or renewed in the last
+  hour are kept. `pithio doctor` shows the store's size against the limit.
+- Long logs: when a log has more kinds of problem lines than fit, errors and failures (`error:`, `ERROR`, `FAILED`,
+  panics, exceptions, tracebacks, non-zero exit codes, `Killed`, `Segmentation fault`) are shown before warnings, and
+  the last one is always shown. A shown error keeps the line under it that gives its location (`--> file:line`,
+  `at ...`, `File "...", line N`). `exit code 1`, pytest `E   ...` lines, `Killed` and `Segmentation fault` now count
+  as problems.
+- JSON lists cut to their first items name every kind of failed item, with how many there are and the first one's
+  position, for example `46 items have a status saying they failed, by kind: lint failure x4 (first: item 54)`. An
+  item counts as failed when a field such as `status`, `state`, `conclusion` or `result` says so (`failure`,
+  `startup_failure`, `timed_out`, `error`, `crashed`, ...) or it has a non-empty `error` field.
+- `pithio more HANDLE --item N` reads item N of the same list the view counts, including maps keyed by name (such as
+  npm versions or PyPI releases), JSON Lines and JSON after a preamble line; before, it could read another list. The
+  hook mentions `--item` whenever a view counts a list.
+- `--grep` shows the 2 lines before and the 3 lines after each match when there are 10 matches or fewer. When the
+  text matches nothing, it tries again with runs of spaces counted as one, then lines that hold every word, and
+  otherwise says what to try next.
+- Recovery messages say why and what to do: an unknown handle explains that stored outputs expire, can be deleted,
+  and stay on the machine that stored them; `--record` with several matches says how many and how to pick one;
+  `--item` past the end says how many items there are.
+- A test run too long for its own view is shown as a log digest with its failures first (a `go test` run could be
+  shown as a table and hide them); output whose lines carry `[INFO]` / `[ERROR]` tags is read as a log, not a
+  configuration file; a list of paths is no longer taken for XML.
+- Lossless views say when only the formatting changed: JSON key order or whitespace, a final line break, Windows
+  line endings. `pithio audit` accepts such a change only when the view states it, and now also checks views of
+  output with Windows line endings and of JSON Lines.
+- A shortened view of an output that looks like it holds a secret is never larger than the output.
+- `pithio doctor` reports outputs of the last 7 days that could not be shortened because of an engine error, by kind
+  of error (never their text); such outputs are passed to the agent unchanged, as before. Hook failures are recorded
+  in the usage log, and an output is no longer counted as shortened when another part of it failed.
+- The engine's code is organised into modules (formats, detection, selection, pipeline, queries, hook, store), and
+  CI also checks formatting and known security advisories in dependencies.
+
 ## 0.1.5 (2026-12-07)
 
 - `pithio.wrap` (Python and Node) answers the model's `pithio_more` calls itself and asks the model again, at most

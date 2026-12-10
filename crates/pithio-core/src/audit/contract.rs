@@ -1,5 +1,5 @@
 //! Verify the actual stored view. An unsupported or ambiguous representation cannot pass.
-use crate::{csv, prose, store::Store};
+use crate::{formats::csv, select::prose, store::Store};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -13,26 +13,10 @@ pub struct Contract {
 
 re!(level_note, r"^\[pithio: (?:NOTE )?level ([123]), ");
 re!(same_line, r"^(.*)  \[repeated ([0-9]+) times\]$");
-re!(
-    drawing,
-    r"^([ \t│|`]*)(?:├──|└──|├─┬|└─┬|├─|└─|\+--|`--|\+-\+|`-\+) (.*)$"
-);
-re!(
-    ci_time,
-    r"^(?:([^\t]+)\t([^\t]+)\t)?(?:\u{feff}?(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(\.\d+)?Z ?)?(.*)$"
-);
-re!(
-    more_lines,
-    r"^\[\.\.\. ([0-9]+) more lines of the kinds shown above \(other numbers\)"
-);
-re!(
-    event,
-    r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:0x)?[0-9a-fA-F]{8,}\b|\d+"
-);
-re!(
-    columns,
-    r" columns ([0-9, ]+) are written once .* row line gives columns ([0-9, ]+)\]"
-);
+re!(drawing, r"^([ \t│|`]*)(?:├──|└──|├─┬|└─┬|├─|└─|\+--|`--|\+-\+|`-\+) (.*)$");
+re!(ci_time, r"^(?:([^\t]+)\t([^\t]+)\t)?(?:\u{feff}?(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(\.\d+)?Z ?)?(.*)$");
+re!(more_lines, r"^\[\.\.\. ([0-9]+) more lines of the kinds shown above \(other numbers\)");
+re!(columns, r" columns ([0-9, ]+) are written once .* row line gives columns ([0-9, ]+)(?:; [^\]]*)?\]");
 
 fn log_counts(original: &str, body: &str, level: usize) -> bool {
     let lines: Vec<_> = original.split('\n').collect();
@@ -55,7 +39,7 @@ fn log_counts(original: &str, body: &str, level: usize) -> bool {
             return false;
         };
         for &src in &lines[pos..pos + n] {
-            let kind = event().replace_all(src, "#");
+            let kind = crate::formats::patterns::variable_parts().replace_all(src, "#");
             if let Some(shown) = exemplar {
                 if shown != src {
                     return false;
@@ -111,11 +95,7 @@ fn ungroup_search(body: &str) -> Option<String> {
             if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            rows.push(format!(
-                "{}{sep}{num}{sep}{}",
-                path?,
-                rest[at + 1..].strip_prefix(' ')?
-            ));
+            rows.push(format!("{}{sep}{num}{sep}{}", path?, rest[at + 1..].strip_prefix(' ')?));
         } else {
             path = Some(line);
         }
@@ -125,9 +105,7 @@ fn ungroup_search(body: &str) -> Option<String> {
 
 fn ungroup_paths(body: &str) -> Option<String> {
     let mut lines = body.split('\n').peekable();
-    let root = lines
-        .peek()?
-        .strip_suffix("  (every path below starts here)");
+    let root = lines.peek()?.strip_suffix("  (every path below starts here)");
     if root.is_some() {
         lines.next();
     }
@@ -147,11 +125,7 @@ fn ungroup_paths(body: &str) -> Option<String> {
 
 fn ungroup_table(head: &str, body: &str, delim: char) -> Option<String> {
     let caps = columns().captures(head)?;
-    let indices = |s: &str| {
-        s.split(", ")
-            .map(|n| n.parse::<usize>().ok()?.checked_sub(1))
-            .collect::<Option<Vec<_>>>()
-    };
+    let indices = |s: &str| s.split(", ").map(|n| n.parse::<usize>().ok()?.checked_sub(1)).collect::<Option<Vec<_>>>();
     let keys = indices(&caps[1])?;
     let others = indices(&caps[2])?;
     let width = keys.len() + others.len();
@@ -184,22 +158,6 @@ fn ungroup_table(head: &str, body: &str, delim: char) -> Option<String> {
     Some(output.join("\n"))
 }
 
-fn json_without_space(s: &str) -> String {
-    let (mut quoted, mut escaped) = (false, false);
-    s.chars()
-        .filter(|&c| {
-            if escaped {
-                escaped = false;
-            } else if quoted && c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                quoted = !quoted;
-            }
-            quoted || !matches!(c, ' ' | '\t' | '\r' | '\n')
-        })
-        .collect()
-}
-
 fn verify_aligned(original: &str, shown: &str, method: &str) -> bool {
     let Some((decl, rest)) = shown.split_once('\n') else {
         return false;
@@ -207,19 +165,15 @@ fn verify_aligned(original: &str, shown: &str, method: &str) -> bool {
     if !decl.contains("space-aligned table, its columns written with | between them") {
         return false;
     }
+    let original =
+        if decl.contains("trailing line ending omitted") { original.trim_end_matches('\n') } else { original };
     let Some((src, h, header, rows)) = crate::pipeline::aligned_rows(original) else {
         return false;
     };
-    if original.split('\n').count() != src.len()
-        || rows.iter().enumerate().any(|(i, (at, _))| *at != h + 1 + i)
-    {
+    if original.split('\n').count() != src.len() || rows.iter().enumerate().any(|(i, (at, _))| *at != h + 1 + i) {
         return false;
     }
-    let pre = if h == 0 {
-        String::new()
-    } else {
-        format!("{}\n", src[..h].join("\n"))
-    };
+    let pre = if h == 0 { String::new() } else { format!("{}\n", src[..h].join("\n")) };
     let Some(rest) = rest.strip_prefix(&pre) else {
         return false;
     };
@@ -242,11 +196,7 @@ fn verify_aligned(original: &str, shown: &str, method: &str) -> bool {
     let mut actual = decoded.split('\n');
     std::iter::once(&header)
         .chain(rows.iter().map(|(_, r)| r))
-        .all(|row| {
-            actual
-                .next()
-                .is_some_and(|s| s.split('|').eq(row.iter().map(String::as_str)))
-        })
+        .all(|row| actual.next().is_some_and(|s| s.split('|').eq(row.iter().map(String::as_str))))
         && actual.next().is_none()
 }
 
@@ -255,19 +205,12 @@ fn verify_psql(original: &str, body: &str) -> bool {
     let mut actual = body.split('\n');
     let mut i = 0;
     while i < src.len() {
-        if let Some(rule) = src.get(i + 1).filter(|r| {
-            r.contains('-')
-                && r.trim()
-                    .split('+')
-                    .all(|s| !s.is_empty() && s.bytes().all(|c| c == b'-'))
-        }) {
+        if let Some(rule) = src
+            .get(i + 1)
+            .filter(|r| r.contains('-') && r.trim().split('+').all(|s| !s.is_empty() && s.bytes().all(|c| c == b'-')))
+        {
             let width = rule.matches('+').count() + 1;
-            let cells = |s: &str| {
-                s.split(" | ")
-                    .map(str::trim)
-                    .collect::<Vec<_>>()
-                    .join(" | ")
-            };
+            let cells = |s: &str| s.split(" | ").map(str::trim).collect::<Vec<_>>().join(" | ");
             if src[i].split(" | ").count() != width
                 || actual.next() != Some(cells(src[i]).as_str())
                 || actual.next() != Some("---")
@@ -276,9 +219,7 @@ fn verify_psql(original: &str, body: &str) -> bool {
             }
             i += 2;
             while i < src.len() && !src[i].trim().is_empty() && !src[i].trim().starts_with('(') {
-                if src[i].split(" | ").count() != width
-                    || actual.next() != Some(cells(src[i]).as_str())
-                {
+                if src[i].split(" | ").count() != width || actual.next() != Some(cells(src[i]).as_str()) {
                     return false;
                 }
                 i += 1;
@@ -303,9 +244,7 @@ fn ci_values(original: &str) -> Option<String> {
             return Some(());
         };
         let (_, last) = stamps.last()?;
-        if stamps.iter().any(|(d, _)| d != date)
-            || stamps.len() > 2 && stamps.iter().any(|(_, t)| t != first)
-        {
+        if stamps.iter().any(|(d, _)| d != date) || stamps.len() > 2 && stamps.iter().any(|(_, t)| t != first) {
             return None;
         }
         rows[at].push_str(&if date.is_empty() {
@@ -331,11 +270,7 @@ fn ci_values(original: &str) -> Option<String> {
             stamps.clear();
             group = Some(key);
             at = rows.len();
-            rows.push(if key.0.is_empty() {
-                "== ".into()
-            } else {
-                format!("== {} | {} | ", key.0, key.1)
-            });
+            rows.push(if key.0.is_empty() { "== ".into() } else { format!("== {} | {} | ", key.0, key.1) });
         }
         stamps.push((val(3).into(), val(4).into()));
         rows.push(val(6).into());
@@ -345,10 +280,7 @@ fn ci_values(original: &str) -> Option<String> {
 }
 
 pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contract {
-    let notes: Vec<_> = shown
-        .lines()
-        .filter(|l| l.starts_with("[pithio:"))
-        .collect();
+    let notes: Vec<_> = shown.lines().filter(|l| l.starts_with("[pithio:")).collect();
     let levels: Vec<_> = notes
         .iter()
         .filter_map(|line| {
@@ -357,11 +289,7 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         })
         .collect();
     let level = levels.iter().map(|(level, _)| *level).max().unwrap_or(0);
-    let fail = |reason| Contract {
-        level,
-        declared_formatting: false,
-        failure: Some(reason),
-    };
+    let fail = |reason| Contract { level, declared_formatting: false, failure: Some(reason) };
     if original.lines().any(|l| l.starts_with("[pithio:")) {
         return fail("ambiguous source note");
     }
@@ -369,60 +297,38 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         return fail("missing contract level");
     };
     if level == 3 {
-        let text = note.to_ascii_lowercase();
-        let cut = [
-            "not shown",
-            "not listed",
-            "removed",
-            "omitted",
-            "only ",
-            "folded",
-            "outline",
-            "cut ",
-            "preview",
-            "left out",
-            "showing ",
-            "passing ",
-            "superseded",
-        ]
-        .iter()
-        .any(|s| text.contains(s));
-        if !cut {
+        if !declares_omission(note) {
             return fail("missing description of omitted content");
         }
-        let tool = format!("pithio_more(handle='{handle}')");
-        let local = format!("kept locally as handle {handle}");
-        let shell = format!(" more {handle}");
-        if Store::handle(original) != handle
-            || !notes.iter().any(|l| {
-                l.contains(&tool)
-                    || [&local, &shell].iter().any(|form| l.split_once(form.as_str()).is_some_and(|(_, tail)| {
-                        !tail.starts_with(|c: char| c.is_ascii_alphanumeric())
-                    }))
-            })
-        {
+        if Store::handle(original) != handle || !names_recovery(&notes, handle) {
             return fail("missing or incorrect recovery reference");
         }
-        return Contract {
-            level,
-            declared_formatting: false,
-            failure: None,
-        };
+        return Contract { level, declared_formatting: false, failure: None };
     }
     let footer_body = shown.rsplit_once("\n[pithio:").map(|(body, _)| body);
     let body = footer_body.and_then(|s| s.split_once('\n')).map(|(_, b)| b);
     let normalized;
-    let (original, method) = if let (2, Some(inner)) = (level, method.strip_prefix("crlf+")) {
-        normalized = original.replace("\r\n", "\n");
-        (normalized.as_str(), inner)
-    } else {
-        (original, method)
-    };
-    let mut formatted = false;
-    let ok = match (level, method) {
-        (1 | 2, m) if m.starts_with("logs-collapsed(") => {
-            footer_body.is_some_and(|b| log_counts(original, b, level))
+    let crlf_declared = level == 1 && note.contains("CRLF rendered as LF");
+    let (original, method, crlf) = match method.strip_prefix("crlf+") {
+        Some(inner) if level == 2 || crlf_declared => {
+            normalized = original.replace("\r\n", "\n");
+            (normalized.as_str(), inner, crlf_declared)
         }
+        _ => (original, method, false),
+    };
+    let mut formatted = crlf;
+    let bare = original.trim_end_matches('\n');
+    let end_declared = note.contains("trailing line ending");
+    let exact = |decoded: Option<&str>, formatted: &mut bool| match decoded {
+        Some(d) if d == original => true,
+        Some(d) if d == bare && end_declared => {
+            *formatted = true;
+            true
+        }
+        _ => false,
+    };
+    let ok = match (level, method) {
+        (1 | 2, m) if m.starts_with("logs-collapsed(") => footer_body.is_some_and(|b| log_counts(original, b, level)),
         (2, "prose-repeats") => footer_body.is_some_and(|b| paragraphs(original, b, note)),
         (1, "search-grouped(lossless)" | "crlf+search-grouped(lossless)") => {
             let decoded = body.and_then(ungroup_search);
@@ -435,24 +341,13 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
                 false
             }
         }
-        (1, "command(paths)") => body.and_then(ungroup_paths).as_deref() == Some(original),
+        (1, "command(paths)") => exact(body.and_then(ungroup_paths).as_deref(), &mut formatted),
         (1, "command(tree)") if note.contains("tree drawing replaced by indentation") => {
             formatted = true;
-            let rows: Vec<_> = original
-                .split('\n')
-                .map(|l| {
-                    drawing().captures(l).map_or_else(
-                        || l.to_string(),
-                        |c| format!("{}- {}", " ".repeat(c[1].chars().count() / 2), &c[2]),
-                    )
-                })
-                .collect();
-            body == Some(rows.join("\n").as_str())
+            body == Some(tree_as_indented(original).as_str())
         }
         (1, "table-grouped(lossless)") => body.is_some_and(|b| {
-            [',', ';', '|', '\t']
-                .iter()
-                .any(|&d| ungroup_table(note, b, d).as_deref() == Some(original))
+            [',', ';', '|', '\t'].iter().any(|&d| exact(ungroup_table(note, b, d).as_deref(), &mut formatted))
         }),
         (1, m) if m.starts_with("aligned") => {
             formatted = true;
@@ -463,36 +358,31 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
             body.is_some_and(|b| verify_psql(original, b))
         }
         (1, m) if m.starts_with("ci+") => {
-            let Some((head, inner)) = shown.split_once('\n') else {
-                return fail("CI header missing");
-            };
-            if !head.contains("job / step / timestamp prefix of each line replaced by") {
-                return fail("CI prefix rewrite undeclared");
-            }
-            let Some(canonical) = ci_values(original) else {
-                return fail("CI timestamp values missing from step header");
-            };
-            let inner = check(&canonical, inner, &m[3..], handle);
             formatted = true;
-            inner.level == 1 && inner.failure.is_none()
+            match ci_view_exact(original, shown, &m[3..], handle) {
+                Ok(exact) => exact,
+                Err(reason) => return fail(reason),
+            }
         }
         (1, m) if m.starts_with("shaped") || m.starts_with("lossless") => {
-            let decoded = body.and_then(crate::tabula::audit_decode_reader);
-            if decoded.as_deref() == Some(original) {
+            let decoded = body.and_then(crate::formats::tabula::audit_decode_reader);
+            if exact(decoded.as_deref(), &mut formatted) {
                 true
+            } else if note.contains("key order") {
+                formatted = true;
+                decoded
+                    .and_then(|d| crate::formats::json::loads(&d).ok())
+                    .zip(crate::formats::json::loads(original.trim()).ok())
+                    .is_some_and(|(a, b)| crate::formats::tabula::same_values(&a, &b))
             } else if note.contains("whitespace") || note.contains("minified JSON") {
                 formatted = true;
-                decoded.is_some_and(|s| json_without_space(original) == s)
+                decoded.is_some_and(|s| crate::formats::json::without_space(original) == s)
             } else {
                 false
             }
         }
         _ => {
-            return fail(if level == 2 {
-                "distinct kinds and counts unverified"
-            } else {
-                "exact decoding unverified"
-            })
+            return fail(if level == 2 { "distinct kinds and counts unverified" } else { "exact decoding unverified" })
         }
     };
     Contract {
@@ -506,6 +396,62 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
     }
 }
 
+fn declares_omission(note: &str) -> bool {
+    let text = note.to_ascii_lowercase();
+    [
+        "not shown",
+        "not listed",
+        "removed",
+        "omitted",
+        "only ",
+        "folded",
+        "outline",
+        "cut ",
+        "preview",
+        "left out",
+        "showing ",
+        "passing ",
+        "superseded",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+}
+
+fn names_recovery(notes: &[&str], handle: &str) -> bool {
+    let tool = format!("pithio_more(handle='{handle}')");
+    let local = format!("kept locally as handle {handle}");
+    let shell = format!(" more {handle}");
+    notes.iter().any(|l| {
+        l.contains(&tool)
+            || [&local, &shell].iter().any(|form| {
+                l.split_once(form.as_str())
+                    .is_some_and(|(_, tail)| !tail.starts_with(|c: char| c.is_ascii_alphanumeric()))
+            })
+    })
+}
+
+fn tree_as_indented(original: &str) -> String {
+    let rows: Vec<_> = original
+        .split('\n')
+        .map(|l| {
+            drawing()
+                .captures(l)
+                .map_or_else(|| l.to_string(), |c| format!("{}- {}", " ".repeat(c[1].chars().count() / 2), &c[2]))
+        })
+        .collect();
+    rows.join("\n")
+}
+
+fn ci_view_exact(original: &str, shown: &str, inner_method: &str, handle: &str) -> Result<bool, &'static str> {
+    let (head, inner) = shown.split_once('\n').ok_or("CI header missing")?;
+    if !head.contains("job / step / timestamp prefix of each line replaced by") {
+        return Err("CI prefix rewrite undeclared");
+    }
+    let canonical = ci_values(original).ok_or("CI timestamp values missing from step header")?;
+    let inner = check(&canonical, inner, inner_method, handle);
+    Ok(inner.level == 1 && inner.failure.is_none())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,36 +459,20 @@ mod tests {
     #[test]
     fn folded_lines_require_a_visible_kind_and_exact_counts() {
         let body = "job 1 ok\n[... 3 more lines of the kinds shown above (other numbers) ...]";
-        assert!(log_counts(
-            "job 1 ok\njob 2 ok\njob 3 ok\njob 4 ok",
-            body,
-            2
-        ));
+        assert!(log_counts("job 1 ok\njob 2 ok\njob 3 ok\njob 4 ok", body, 2));
         assert!(!log_counts("job 1 ok\njob 2 ok\nerror\njob 4 ok", body, 2));
         assert!(!log_counts("job 1 ok\njob 2 ok\njob 3 ok", body, 2));
     }
 
     #[test]
     fn actual_search_csv_and_json_bodies_are_decoded() {
-        assert_eq!(
-            ungroup_search("a.rs\n  12: ok\n  13- more\n  --"),
-            Some("a.rs:12:ok\na.rs-13-more\n--".into())
-        );
+        assert_eq!(ungroup_search("a.rs\n  12: ok\n  13- more\n  --"), Some("a.rs:12:ok\na.rs-13-more\n--".into()));
         let head = "[pithio: level 1, lossless: every row is shown; columns 2 are written once on each \"> \" line for the rows under it (2 groups), and each row line gives columns 1]";
-        assert_eq!(
-            ungroup_table(head, "> b\na\n> \"x,y\"\n1\n2", ','),
-            Some("a,b\n1,\"x,y\"\n2,\"x,y\"".into())
-        );
+        assert_eq!(ungroup_table(head, "> b\na\n> \"x,y\"\n1\n2", ','), Some("a,b\n1,\"x,y\"\n2,\"x,y\"".into()));
         let source = r#"[{"i":1},{"i":2},{"i":3},{"i":4},{"i":5}]"#;
-        let shown = crate::tabula::encode_reader(&crate::json::loads(source).unwrap());
-        assert_eq!(
-            crate::tabula::audit_decode_reader(&shown).as_deref(),
-            Some(source)
-        );
-        assert_ne!(
-            crate::tabula::audit_decode_reader(&shown.replace("5|5", "5|6")).as_deref(),
-            Some(source)
-        );
+        let shown = crate::formats::tabula::encode_reader(&crate::formats::json::loads(source).unwrap());
+        assert_eq!(crate::formats::tabula::audit_decode_reader(&shown).as_deref(), Some(source));
+        assert_ne!(crate::formats::tabula::audit_decode_reader(&shown.replace("5|5", "5|6")).as_deref(), Some(source));
     }
 
     #[test]
@@ -551,18 +481,11 @@ mod tests {
             .chain((0..120).map(|i| format!("service{i:<17}  running                   {i}")))
             .collect::<Vec<_>>()
             .join("\n");
-        let out =
-            crate::pipeline::process(&text, &Store::unstored(), &Default::default(), None).unwrap();
+        let out = crate::pipeline::process(&text, &Store::unstored(), &Default::default(), None).unwrap();
         let run = |view: &str| check(&text, view, &out.method, "unstored");
         assert!(run(&out.text).declared_formatting);
-        assert!(run(&out.text.replace("service14|", "service18|"))
-            .failure
-            .is_some());
-        assert!(run(&out
-            .text
-            .replace("its columns written with |", "its cells rendered"))
-        .failure
-        .is_some());
+        assert!(run(&out.text.replace("service14|", "service18|")).failure.is_some());
+        assert!(run(&out.text.replace("its columns written with |", "its cells rendered")).failure.is_some());
         assert!(ci_values("build\tunit\t2020-01-01T10:01:02.03Z error").is_none());
     }
 
@@ -570,22 +493,14 @@ mod tests {
     fn recovery_must_point_to_this_original() {
         let orig = "all the lines";
         let h = Store::handle(orig);
-        let view = format!("[pithio: NOTE level 3, focused: other rows NOT shown]\nfirst\n[pithio: kept locally as handle {h}]");
-        assert!(check(orig, &view, "table-capped", &h).failure.is_none());
-        assert!(
-            check(orig, &view.replace(&h, "unstored"), "table-capped", &h)
-                .failure
-                .is_some()
+        let view = format!(
+            "[pithio: NOTE level 3, focused: other rows NOT shown]\nfirst\n[pithio: kept locally as handle {h}]"
         );
-        assert!(check(
-            orig,
-            &view.replace("other rows NOT shown", "data"),
-            "table-capped",
-            &h
-        )
-        .failure
-        .is_some());
-        let shell = view.replace(&format!("kept locally as handle {h}"), &format!("original 3 tokens: pithio more {h}"));
+        assert!(check(orig, &view, "table-capped", &h).failure.is_none());
+        assert!(check(orig, &view.replace(&h, "unstored"), "table-capped", &h).failure.is_some());
+        assert!(check(orig, &view.replace("other rows NOT shown", "data"), "table-capped", &h).failure.is_some());
+        let shell =
+            view.replace(&format!("kept locally as handle {h}"), &format!("original 3 tokens: pithio more {h}"));
         assert!(check(orig, &shell, "table-capped", &h).failure.is_none());
         assert!(check(orig, &shell.replace(&h, &format!("{h}0")), "table-capped", &h).failure.is_some());
     }

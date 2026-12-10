@@ -3,8 +3,8 @@
 
 use crate::cli;
 use pithio_core::audit;
-use pithio_core::meter::{Meter, Record};
 use pithio_core::store::Store;
+use pithio_core::usage::meter::{Meter, Record};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -19,7 +19,10 @@ const AUDIT_USAGE: &str = "usage: pithio audit [--last N] [--config FILE]";
 fn root(config: Option<&str>) -> Result<PathBuf, i32> {
     match config {
         None => Ok(cli::home()),
-        Some(c) => crate::gateway::store_dir(c).map_err(|e| { eprintln!("pithio: {e}"); 1 }),
+        Some(c) => crate::gateway::store_dir(c).map_err(|e| {
+            eprintln!("pithio: {e}");
+            1
+        }),
     }
 }
 
@@ -76,25 +79,40 @@ fn notes(shown: &str) -> Vec<&str> {
 }
 
 pub fn show_main(args: &[&str]) -> i32 {
-    let Ok((config, rest)) = config_arg(args) else { eprintln!("{SHOW_USAGE}"); return 2 };
-    let root = match root(config) { Ok(r) => r, Err(c) => return c };
-    let Ok(store) = Store::new(&root) else { eprintln!("pithio: cannot open the store in {}", root.display()); return 1 };
+    let Ok((config, rest)) = config_arg(args) else {
+        eprintln!("{SHOW_USAGE}");
+        return 2;
+    };
+    let root = match root(config) {
+        Ok(r) => r,
+        Err(c) => return c,
+    };
+    let Ok(store) = Store::new(&root) else {
+        eprintln!("pithio: cannot open the store in {}", root.display());
+        return 1;
+    };
     let records = Meter::new(&root).records();
     match rest.as_slice() {
         [] => list(&store, &records),
         [handle] => one(&store, &records, handle, false),
         [handle, "--original"] | ["--original", handle] => one(&store, &records, handle, true),
-        _ => { eprintln!("{SHOW_USAGE}"); 2 }
+        _ => {
+            eprintln!("{SHOW_USAGE}");
+            2
+        }
     }
 }
 
 fn list(store: &Store, records: &[Record]) -> i32 {
     let kept: HashSet<String> = store.originals().into_iter().map(|(h, _, _)| h).collect();
     let mut seen = HashSet::new();
-    let recent: Vec<&Record> = records.iter().rev()
+    let recent: Vec<&Record> = records
+        .iter()
+        .rev()
         .filter(|r| r.tokens_out < r.tokens_in)
         .filter(|r| r.handle.as_ref().is_none_or(|h| seen.insert(h.clone())))
-        .take(20).collect();
+        .take(20)
+        .collect();
     if recent.is_empty() {
         outln!("nothing shortened yet");
         return 0;
@@ -106,7 +124,13 @@ fn list(store: &Store, records: &[Record]) -> i32 {
         let tokens = format!("{} -> {}", thousands(r.tokens_in), thousands(r.tokens_out));
         let handle = r.handle.as_deref().unwrap_or("-");
         let stored = match &r.handle {
-            Some(h) if kept.contains(h) => if r.recovered { "yes (fetched back)" } else { "yes" },
+            Some(h) if kept.contains(h) => {
+                if r.recovered {
+                    "yes (fetched back)"
+                } else {
+                    "yes"
+                }
+            }
             Some(_) => "expired or forgotten",
             None => "no (looked like a secret)",
         };
@@ -121,7 +145,14 @@ fn one(store: &Store, records: &[Record], handle: &str, original: bool) -> i32 {
     let Some(text) = store.original_text(handle) else {
         outln!("{handle}: not stored (expired after a day, forgotten, or not a pithio handle)");
         if let Some(r) = rec {
-            outln!("it was {} from {} at {}: {} -> {} tokens", r.tool, r.server, utc(r.t), thousands(r.tokens_in), thousands(r.tokens_out));
+            outln!(
+                "it was {} from {} at {}: {} -> {} tokens",
+                r.tool,
+                r.server,
+                utc(r.t),
+                thousands(r.tokens_in),
+                thousands(r.tokens_out)
+            );
         }
         return 1;
     };
@@ -156,24 +187,51 @@ fn one(store: &Store, records: &[Record], handle: &str, original: bool) -> i32 {
 }
 
 pub fn audit_main(args: &[&str]) -> i32 {
-    let Ok((config, rest)) = config_arg(args) else { eprintln!("{AUDIT_USAGE}"); return 2 };
+    let Ok((config, rest)) = config_arg(args) else {
+        eprintln!("{AUDIT_USAGE}");
+        return 2;
+    };
     let last = match rest.as_slice() {
         [] => usize::MAX,
-        ["--last", n] => match n.parse::<usize>() { Ok(n) if n > 0 => n, _ => { eprintln!("{AUDIT_USAGE}"); return 2 } },
-        _ => { eprintln!("{AUDIT_USAGE}"); return 2 }
+        ["--last", n] => match n.parse::<usize>() {
+            Ok(n) if n > 0 => n,
+            _ => {
+                eprintln!("{AUDIT_USAGE}");
+                return 2;
+            }
+        },
+        _ => {
+            eprintln!("{AUDIT_USAGE}");
+            return 2;
+        }
     };
-    let root = match root(config) { Ok(r) => r, Err(c) => return c };
-    let Ok(store) = Store::new(&root) else { eprintln!("pithio: cannot open the store in {}", root.display()); return 1 };
+    let root = match root(config) {
+        Ok(r) => r,
+        Err(c) => return c,
+    };
+    let Ok(store) = Store::new(&root) else {
+        eprintln!("pithio: cannot open the store in {}", root.display());
+        return 1;
+    };
     let mut records = Meter::new(&root).records();
-    let logged: HashSet<_> = records.iter().filter(|r| r.tokens_in > r.tokens_out)
-        .filter_map(|r| r.handle.clone()).collect();
+    let logged: HashSet<_> =
+        records.iter().filter(|r| r.tokens_in > r.tokens_out).filter_map(|r| r.handle.clone()).collect();
     for (h, _, when) in store.originals() {
-        if logged.contains(&h) { continue }
+        if logged.contains(&h) {
+            continue;
+        }
         let Some(shown) = store.shown(&h) else { continue };
         let Some(original) = store.original_text(&h) else { continue };
-        records.push(Record { t: mtime_secs(when), server: "store".into(), tool: String::new(),
-            tokens_in: pithio_core::tokens::ntok(&original), tokens_out: pithio_core::tokens::ntok(&shown),
-            method: String::new(), handle: Some(h), recovered: false });
+        records.push(Record {
+            t: mtime_secs(when),
+            server: "store".into(),
+            tool: String::new(),
+            tokens_in: pithio_core::formats::tokens::ntok(&original),
+            tokens_out: pithio_core::formats::tokens::ntok(&shown),
+            method: String::new(),
+            handle: Some(h),
+            recovered: false,
+        });
     }
     records.sort_by_key(|r| r.t);
     let settings = cli::settings();
@@ -193,7 +251,7 @@ pub fn audit_main(args: &[&str]) -> i32 {
     }
     let secret = records.iter().filter(|r| r.method.contains("safe(") || r.method.contains("+unstored(")).count();
     if reports.is_empty() {
-        outln!("nothing to audit: no shortened output is stored (originals are kept one day)");
+        outln!("nothing to audit: no shortened output is stored (originals are kept for the retention setting, 7 days by default)");
         if secret > 0 {
             outln!("{secret} outputs looked like they held a secret: they were passed whole or shortened without keeping a copy");
         }
@@ -208,24 +266,38 @@ pub fn audit_main(args: &[&str]) -> i32 {
     let intact = reports.iter().filter(|(_, r)| r.intact).count();
     let fresh = reports.iter().filter(|(_, r)| !r.shown_kept).count();
     let mark = |ok: bool| if ok { "ok  " } else { "FAIL" };
-    outln!("pithio audit: {n} stored outputs checked (originals are kept one day)\n");
+    outln!(
+        "pithio audit: {n} stored outputs checked (originals are kept for the retention setting, 7 days by default)\n"
+    );
     for level in 0..=3 {
-        let group: Vec<_> = reports.iter().filter(|(_,r)| r.contract.level == level).collect();
-        if group.is_empty() { continue }
-        let passed = group.iter().filter(|(_,r)| r.contract.failure.is_none()).count();
+        let group: Vec<_> = reports.iter().filter(|(_, r)| r.contract.level == level).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let passed = group.iter().filter(|(_, r)| r.contract.failure.is_none()).count();
         outln!("{} contract level {level}         {passed} of {} verified", mark(passed == group.len()), group.len());
     }
-    outln!("     declared formatting    {} verified outputs", reports.iter().filter(|(_,r)| r.contract.declared_formatting).count());
+    outln!(
+        "     declared formatting    {} verified outputs",
+        reports.iter().filter(|(_, r)| r.contract.declared_formatting).count()
+    );
     outln!("{} answer lines kept        {} of {} error, failure and location lines are in what the agent was given ({} outputs)",
              mark(lines_missing == 0), thousands(lines_total - lines_missing), thousands(lines_total), with_lines.len());
     if tables.is_empty() {
         outln!("     JSON codec self-check   no applicable JSON source");
     } else {
-        outln!("{} JSON codec self-check    {} of {} source objects round-trip through the full codec",
-                 mark(tables.iter().all(|t| *t)), tables.iter().filter(|t| **t).count(), tables.len());
+        outln!(
+            "{} JSON codec self-check    {} of {} source objects round-trip through the full codec",
+            mark(tables.iter().all(|t| *t)),
+            tables.iter().filter(|t| **t).count(),
+            tables.len()
+        );
     }
     outln!("{} same input, same output  {same} of {n} give identical bytes when shortened again", mark(same == n));
-    outln!("{} originals intact         {intact} of {n} stored originals still match their handle (SHA-256)", mark(intact == n));
+    outln!(
+        "{} originals intact         {intact} of {n} stored originals still match their handle (SHA-256)",
+        mark(intact == n)
+    );
     if fresh > 0 {
         outln!("     {fresh} outputs were shortened by an earlier pithio version that did not keep the shortened text; they were checked on a fresh shortening");
     }
@@ -240,10 +312,18 @@ pub fn audit_main(args: &[&str]) -> i32 {
     outln!("\nresult: FAIL ({} of {n} outputs)", failed.len());
     for (rec, rep) in failed.iter().take(20) {
         let mut what = Vec::new();
-        if let Some(reason) = rep.contract.failure { what.push(reason.to_string()); }
-        if !rep.intact { what.push("original changed".to_string()); }
-        if !rep.same_output { what.push("different output when shortened again".to_string()); }
-        if rep.tables == Some(false) { what.push("tables do not decode exactly".to_string()); }
+        if let Some(reason) = rep.contract.failure {
+            what.push(reason.to_string());
+        }
+        if !rep.intact {
+            what.push("original changed".to_string());
+        }
+        if !rep.same_output {
+            what.push("different output when shortened again".to_string());
+        }
+        if rep.tables == Some(false) {
+            what.push("tables do not decode exactly".to_string());
+        }
         if let Some(l) = rep.lines.as_ref().filter(|l| !l.missing.is_empty()) {
             what.push(format!("{} answer lines missing", l.missing.len()));
         }

@@ -29,7 +29,13 @@ pub struct Spec {
     bins: &'static [&'static str],
 }
 
-const fn spec(id: &'static str, name: &'static str, via: Via, dirs: &'static [&'static str], bins: &'static [&'static str]) -> Spec {
+const fn spec(
+    id: &'static str,
+    name: &'static str,
+    via: Via,
+    dirs: &'static [&'static str],
+    bins: &'static [&'static str],
+) -> Spec {
     Spec { id, name, via, dirs, bins }
 }
 
@@ -59,14 +65,22 @@ pub const SPECS: &[Spec] = &[
     spec("agents-md", "any agent that reads AGENTS.md", Via::Rules, &[], &[]),
 ];
 
-const ALIASES: &[(&str, &str)] = &[("claude", "claude-code"), ("gemini-cli", "gemini"), ("copilot-cli", "copilot"),
-                                   ("factory", "droid"), ("kilo", "kilocode")];
+const ALIASES: &[(&str, &str)] = &[
+    ("claude", "claude-code"),
+    ("gemini-cli", "gemini"),
+    ("copilot-cli", "copilot"),
+    ("factory", "droid"),
+    ("kilo", "kilocode"),
+];
 
 fn usage() -> String {
     let names: Vec<&str> = SPECS.iter().map(|s| s.id).collect();
-    format!("usage: pithio setup [AGENT ...] [--project DIR]\n       pithio remove [AGENT ...] [--project DIR]\n\n\
+    format!(
+        "usage: pithio setup [AGENT ...] [--project DIR]\n       pithio remove [AGENT ...] [--project DIR]\n\n\
              With no AGENT, setup connects every agent found on this computer and remove disconnects all of them.\n\
-             Agents: {}", names.join(", "))
+             Agents: {}",
+        names.join(", ")
+    )
 }
 
 pub fn user_home() -> PathBuf {
@@ -80,9 +94,8 @@ pub fn find(name: &str) -> Option<&'static Spec> {
 
 fn on_path(bin: &str) -> bool {
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat", ".ps1"] } else { &[""] };
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| exts.iter().any(|e| d.join(format!("{bin}{e}")).is_file()))
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| exts.iter().any(|e| d.join(format!("{bin}{e}")).is_file())))
 }
 
 /// Whether the agent looks installed: its settings folder exists or its command is on PATH.
@@ -130,11 +143,13 @@ fn uninstall(s: &Spec, home: &Path, project: Option<&Path>) -> Result<Option<Pat
 
 /// Agents also set up in the project at `project`, besides their settings for all projects: (agent, project file).
 pub fn project_copies(home: &Path, project: &Path) -> Vec<(&'static Spec, PathBuf)> {
-    SPECS.iter()
+    SPECS
+        .iter()
         .filter(|s| s.via != Via::Rules && s.id != "hermes")
         .filter_map(|s| {
             let (mine, user) = (file(s, home, Some(project)), file(s, home, None));
-            let same = std::fs::canonicalize(&mine).ok().zip(std::fs::canonicalize(&user).ok()).is_some_and(|(a, b)| a == b);
+            let same =
+                std::fs::canonicalize(&mine).ok().zip(std::fs::canonicalize(&user).ok()).is_some_and(|(a, b)| a == b);
             (!same && std::fs::read_to_string(&mine).is_ok_and(|t| t.contains("pithio"))).then_some((s, mine))
         })
         .collect()
@@ -176,8 +191,14 @@ fn parse(args: &[&str]) -> Result<Args, String> {
 pub fn main(args: &[&str], add: bool) -> i32 {
     let a = match parse(args) {
         Ok(a) => a,
-        Err(e) if e.is_empty() => { println!("{}", usage()); return 0 }
-        Err(e) => { eprintln!("pithio: {e}\n\n{}", usage()); return 2 }
+        Err(e) if e.is_empty() => {
+            println!("{}", usage());
+            return 0;
+        }
+        Err(e) => {
+            eprintln!("pithio: {e}\n\n{}", usage());
+            return 2;
+        }
     };
     let home = user_home();
     let project = a.project.as_deref();
@@ -214,7 +235,9 @@ pub fn main(args: &[&str], add: bool) -> i32 {
             }
         }
         if project.is_none() {
-            for (s, path) in project_copies(&home, Path::new(".")).into_iter().filter(|(s, _)| done.iter().any(|d| d.id == s.id)) {
+            for (s, path) in
+                project_copies(&home, Path::new(".")).into_iter().filter(|(s, _)| done.iter().any(|d| d.id == s.id))
+            {
                 println!("  note  {} is also set up in this project ({}). It still works (an output is never shortened twice); `pithio remove {} --project .` removes that extra copy.",
                          s.name, path.display(), s.id);
             }
@@ -231,26 +254,36 @@ pub fn main(args: &[&str], add: bool) -> i32 {
             println!("Agents that only read project rules (Aider, Cline, Windsurf and others): run `pithio setup <agent>` inside each project.");
         }
     } else {
-        let chosen: Vec<&Spec> = if all {
-            SPECS.iter().filter(|s| project.is_some() || s.via != Via::Rules).collect()
-        } else {
-            a.names
-        };
+        let chosen: Vec<&Spec> =
+            if all { SPECS.iter().filter(|s| project.is_some() || s.via != Via::Rules).collect() } else { a.names };
         let mut removed = 0;
         let chosen_ids: Vec<&str> = chosen.iter().map(|s| s.id).collect();
         for s in chosen {
             match uninstall(s, &home, project) {
-                Ok(Some(path)) => { removed += 1; println!("  removed  {}: {}", s.name, path.display()) }
+                Ok(Some(path)) => {
+                    removed += 1;
+                    println!("  removed  {}: {}", s.name, path.display())
+                }
                 Ok(None) if !all => println!("  -        {}: pithio was not set up for {where_}", s.name),
                 Ok(None) => {}
-                Err(e) => { failed = true; println!("  FAIL     {}: {e} ({}); nothing was changed", s.name, file(s, &home, project).display()) }
+                Err(e) => {
+                    failed = true;
+                    println!("  FAIL     {}: {e} ({}); nothing was changed", s.name, file(s, &home, project).display())
+                }
             }
         }
         if project.is_none() {
-            let left: Vec<_> = project_copies(&home, Path::new(".")).into_iter()
-                .filter(|(s, _)| all || chosen_ids.contains(&s.id)).collect();
+            let left: Vec<_> = project_copies(&home, Path::new("."))
+                .into_iter()
+                .filter(|(s, _)| all || chosen_ids.contains(&s.id))
+                .collect();
             for (s, path) in &left {
-                println!("  note  {} is still set up in this project ({}): `pithio remove {} --project .` removes it.", s.name, path.display(), s.id);
+                println!(
+                    "  note  {} is still set up in this project ({}): `pithio remove {} --project .` removes it.",
+                    s.name,
+                    path.display(),
+                    s.id
+                );
             }
         }
         if removed > 0 {
@@ -275,7 +308,13 @@ mod tests {
         for s in SPECS {
             assert!(!file(s, home, Some(Path::new("/p"))).as_os_str().is_empty(), "{}", s.id);
             assert!(s.via == Via::Rules || !file(s, home, None).as_os_str().is_empty(), "{}", s.id);
-            assert!(plugins::known(s.id) || matches!(s.via, Via::Claude | Via::Shell(_)) || hook_agents::AGENTS.contains(&s.id), "{}", s.id);
+            assert!(
+                plugins::known(s.id)
+                    || matches!(s.via, Via::Claude | Via::Shell(_))
+                    || hook_agents::AGENTS.contains(&s.id),
+                "{}",
+                s.id
+            );
         }
         for (id, _) in plugins::RULES_FILES {
             assert!(find(id).is_some(), "{id} is missing from setup");
@@ -288,7 +327,8 @@ mod tests {
         let home = dir.path().join("home");
         let project = dir.path().join("proj");
         std::fs::create_dir_all(project.join(".codex")).unwrap();
-        let theirs = r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"audit.sh"}]}]}}"#;
+        let theirs =
+            r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"audit.sh"}]}]}}"#;
         std::fs::write(project.join(".codex").join("hooks.json"), theirs).unwrap();
         let specs: Vec<&Spec> = SPECS.iter().filter(|s| s.id != "hermes").collect();
         for s in &specs {
@@ -297,11 +337,13 @@ mod tests {
             install(s, &home, Some(&project)).unwrap();
         }
         for s in &specs {
-            let shared = specs.iter().filter(|o| file(o, &home, Some(&project)) == file(s, &home, Some(&project))).count() > 1;
+            let shared =
+                specs.iter().filter(|o| file(o, &home, Some(&project)) == file(s, &home, Some(&project))).count() > 1;
             assert!(uninstall(s, &home, Some(&project)).unwrap().is_some() || shared, "{}: nothing removed", s.id);
             assert!(uninstall(s, &home, Some(&project)).unwrap().is_none(), "{}: removed twice", s.id);
         }
-        let codex: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(project.join(".codex").join("hooks.json")).unwrap()).unwrap();
+        let codex: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(project.join(".codex").join("hooks.json")).unwrap()).unwrap();
         assert_eq!(codex, serde_json::from_str::<serde_json::Value>(theirs).unwrap());
         let mut left = Vec::new();
         for entry in walk(&project) {
@@ -333,7 +375,11 @@ mod tests {
         let mut out = Vec::new();
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
-            if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+            if p.is_dir() {
+                out.extend(walk(&p))
+            } else {
+                out.push(p)
+            }
         }
         out
     }

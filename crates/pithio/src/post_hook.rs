@@ -6,8 +6,8 @@
 //! results pithio already shortened (a command wrapped by `pithio run`) are left alone.
 
 use pithio_core::hook::{self, Ctx};
-use pithio_core::meter::Meter;
 use pithio_core::store::Store;
+use pithio_core::usage::meter::Meter;
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 
@@ -36,8 +36,12 @@ fn copilot_result(event: &Value) -> Option<(String, String)> {
 }
 
 /// The reply for one event, or None to keep the original result.
-pub fn copilot_reply(event: &Value, store: &Store, settings: &pithio_core::pipeline::Settings, more_cmd: &str)
-                     -> (Option<Value>, Vec<hook::Note>) {
+pub fn copilot_reply(
+    event: &Value,
+    store: &Store,
+    settings: &pithio_core::pipeline::Settings,
+    more_cmd: &str,
+) -> (Option<Value>, Vec<hook::Note>) {
     let Some((tool, text)) = copilot_result(event) else { return (None, vec![]) };
     if text.len() < settings.min_tokens {
         return (None, vec![]);
@@ -57,8 +61,17 @@ pub fn copilot_main() -> i32 {
     main_with("copilot-cli", copilot_reply)
 }
 
-const GEMINI_READ_TOOLS: &[&str] = &["run_shell_command", "read_file", "read_many_files", "glob", "search_file_content",
-                                     "grep", "list_directory", "web_fetch", "google_web_search"];
+const GEMINI_READ_TOOLS: &[&str] = &[
+    "run_shell_command",
+    "read_file",
+    "read_many_files",
+    "glob",
+    "search_file_content",
+    "grep",
+    "list_directory",
+    "web_fetch",
+    "google_web_search",
+];
 
 fn gemini_result(event: &Value) -> Option<(String, String)> {
     if event.get("hook_event_name").and_then(Value::as_str) != Some("AfterTool") {
@@ -71,7 +84,9 @@ fn gemini_result(event: &Value) -> Option<(String, String)> {
     }
     let text = match resp.get("llmContent")? {
         Value::String(s) => s.clone(),
-        Value::Array(parts) => parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"),
+        Value::Array(parts) => {
+            parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
+        }
         _ => return None,
     };
     if !(GEMINI_READ_TOOLS.contains(&tool.as_str()) || tool.starts_with("mcp_")) || text.contains("[pithio:") {
@@ -86,8 +101,12 @@ fn gemini_result(event: &Value) -> Option<(String, String)> {
 /// Not registered by `init`: in Gemini CLI 0.71.1 the model receives the replacement as the tool's error
 /// (`{"error": "<untrusted_context>..."}`) and the additional context is not delivered, so a model may treat a
 /// successful read as a failure. Kept for a client version that delivers it as output.
-pub fn gemini_reply(event: &Value, store: &Store, settings: &pithio_core::pipeline::Settings, more_cmd: &str)
-                    -> (Option<Value>, Vec<hook::Note>) {
+pub fn gemini_reply(
+    event: &Value,
+    store: &Store,
+    settings: &pithio_core::pipeline::Settings,
+    more_cmd: &str,
+) -> (Option<Value>, Vec<hook::Note>) {
     let Some((tool, text)) = gemini_result(event) else { return (None, vec![]) };
     if text.len() < settings.min_tokens {
         return (None, vec![]);
@@ -127,8 +146,10 @@ fn main_with(agent: &str, reply_for: ReplyFn) -> i32 {
         }
         reply
     })
-    .ok()
-    .flatten();
+    .unwrap_or_else(|_| {
+        crate::cli::record_panic(agent);
+        None
+    });
     let _ = serde_json::to_writer(io::stdout().lock(), &reply.unwrap_or_else(|| json!({})));
     let _ = io::stdout().flush();
     0
@@ -151,7 +172,12 @@ mod tests {
     fn csv() -> String {
         let mut t = String::from("id,name,status,owner,updated\n");
         for i in 0..400 {
-            t.push_str(&format!("{i},item-{i},{},team-{},2026-11-{:02}\n", if i % 7 == 0 { "failed" } else { "ok" }, i % 5, i % 28 + 1));
+            t.push_str(&format!(
+                "{i},item-{i},{},team-{},2026-11-{:02}\n",
+                if i % 7 == 0 { "failed" } else { "ok" },
+                i % 5,
+                i % 28 + 1
+            ));
         }
         t
     }
@@ -170,8 +196,12 @@ mod tests {
         let snake = json!({"hook_event_name": "PostToolUse", "tool_name": "view",
                            "tool_result": {"result_type": "success", "text_result_for_llm": csv()}});
         assert!(copilot_reply(&snake, &store, &s, "pithio more").0.is_some());
-        for e in [event("bash", "failure", &csv()), event("edit", "success", &csv()),
-                  event("bash", "success", &format!("[pithio: NOTE x]\n{}", csv())), event("bash", "success", "ok\n")] {
+        for e in [
+            event("bash", "failure", &csv()),
+            event("edit", "success", &csv()),
+            event("bash", "success", &format!("[pithio: NOTE x]\n{}", csv())),
+            event("bash", "success", "ok\n"),
+        ] {
             assert!(copilot_reply(&e, &store, &s, "pithio more").0.is_none(), "{e}");
         }
     }

@@ -52,7 +52,11 @@ fn command(agent: &str) -> String {
 
 fn rewrite(agent: &str, event: &Value) -> Option<Value> {
     let tool = event["tool_name"].as_str()?;
-    let expected = match agent { "droid" => "Execute", "devin" => "exec", _ => "bash" };
+    let expected = match agent {
+        "droid" => "Execute",
+        "devin" => "exec",
+        _ => "bash",
+    };
     let tool_ok = tool == expected || (agent == "vibe" && tool.ends_with(".bash"));
     if !tool_ok {
         return None;
@@ -78,8 +82,11 @@ fn rewrite(agent: &str, event: &Value) -> Option<Value> {
 /// `pithio <agent>-hook`: read the event, print the reply (nothing = leave the command as it is). Fails open.
 pub fn hook(agent: &str) -> i32 {
     let mut data = Vec::new();
-    if io::stdin().take(65537).read_to_end(&mut data).is_ok() && data.len() <= 65536 && on_path()
-        && !crate::cli::paused_for(agent) {
+    if io::stdin().take(65537).read_to_end(&mut data).is_ok()
+        && data.len() <= 65536
+        && on_path()
+        && !crate::cli::paused_for(agent)
+    {
         if let Ok(event) = serde_json::from_slice::<Value>(&data) {
             if let Some(reply) = rewrite(agent, &event) {
                 let _ = serde_json::to_writer(io::stdout().lock(), &reply);
@@ -95,7 +102,9 @@ fn is_ours(h: &Value) -> bool {
 
 fn edit_json(agent: &str, text: Option<&str>, add: bool, wrapped: bool) -> Result<(Value, bool), String> {
     let mut cfg: Value = match text {
-        Some(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("not valid JSON ({e})"))?,
+        Some(t) => {
+            serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("not valid JSON ({e})"))?
+        }
         None => json!({}),
     };
     let top = cfg.as_object_mut().ok_or("not a JSON object")?;
@@ -140,7 +149,9 @@ description = \"pithio: read-only commands run through pithio run (shorter outpu
 
 fn without_block(text: &str) -> String {
     match (text.find(BEGIN), text.find(END)) {
-        (Some(a), Some(b)) if b > a => format!("{}{}", &text[..a], text[b + END.len()..].trim_start_matches(['\r', '\n'])),
+        (Some(a), Some(b)) if b > a => {
+            format!("{}{}", &text[..a], text[b + END.len()..].trim_start_matches(['\r', '\n']))
+        }
         _ => text.to_string(),
     }
 }
@@ -196,41 +207,86 @@ pub fn remove_at(agent: &str, path: &Path) -> Result<bool, String> {
     }
     let content = content.unwrap_or_default();
     let empty = content.trim().is_empty() || content.trim() == "{}";
-    if empty { std::fs::remove_file(path) } else { std::fs::write(path, content) }.map(|_| true).map_err(|e| e.to_string())
+    if empty { std::fs::remove_file(path) } else { std::fs::write(path, content) }
+        .map(|_| true)
+        .map_err(|e| e.to_string())
 }
 
 pub fn init(args: &[&str]) -> i32 {
-    let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
+    let (agent, project, write) = match parse(args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            return 2;
+        }
+    };
     let path = config(&agent, &project);
     if !write {
         return match updated(&agent, &path, true) {
-            Ok((content, _)) => { println!("Would write {} (rerun with --write):\n\n{}", path.display(), content.unwrap_or_default()); 0 }
-            Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
+            Ok((content, _)) => {
+                println!("Would write {} (rerun with --write):\n\n{}", path.display(), content.unwrap_or_default());
+                0
+            }
+            Err(e) => {
+                eprintln!("{}: {e}; left unchanged", path.display());
+                1
+            }
         };
     }
     match install_at(&agent, &path) {
-        Ok(()) => { println!("registered pithio in {}. Restart {agent} to apply; `pithio` must be on PATH.", path.display()); 0 }
-        Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
+        Ok(()) => {
+            println!("registered pithio in {}. Restart {agent} to apply; `pithio` must be on PATH.", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("{}: {e}; left unchanged", path.display());
+            1
+        }
     }
 }
 
 pub fn uninstall(args: &[&str]) -> i32 {
-    let (agent, project, write) = match parse(args) { Ok(v) => v, Err(e) => { eprintln!("pithio: {e}"); return 2 } };
+    let (agent, project, write) = match parse(args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            return 2;
+        }
+    };
     let path = config(&agent, &project);
     if !write {
         return match path.exists().then(|| updated(&agent, &path, false)) {
             Some(Ok((content, true))) => {
-                println!("Would remove pithio from {} (rerun with --write). The file would then read:\n\n{}", path.display(), content.unwrap_or_default());
+                println!(
+                    "Would remove pithio from {} (rerun with --write). The file would then read:\n\n{}",
+                    path.display(),
+                    content.unwrap_or_default()
+                );
                 0
             }
-            Some(Err(e)) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
-            _ => { println!("no pithio hook for {agent} in {}", path.display()); 0 }
+            Some(Err(e)) => {
+                eprintln!("{}: {e}; left unchanged", path.display());
+                1
+            }
+            _ => {
+                println!("no pithio hook for {agent} in {}", path.display());
+                0
+            }
         };
     }
     match remove_at(&agent, &path) {
-        Ok(true) => { println!("removed pithio from {}. Restart {agent} to apply.", path.display()); 0 }
-        Ok(false) => { println!("no pithio hook for {agent} in {}", path.display()); 0 }
-        Err(e) => { eprintln!("{}: {e}; left unchanged", path.display()); 1 }
+        Ok(true) => {
+            println!("removed pithio from {}. Restart {agent} to apply.", path.display());
+            0
+        }
+        Ok(false) => {
+            println!("no pithio hook for {agent} in {}", path.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("{}: {e}; left unchanged", path.display());
+            1
+        }
     }
 }
 
@@ -240,19 +296,32 @@ mod tests {
 
     #[test]
     fn rewrites_only_read_only_commands_in_each_format() {
-        let droid = rewrite("droid", &json!({"hook_event_name": "PreToolUse", "tool_name": "Execute",
-                                             "tool_input": {"command": "git status", "riskLevel": "low"}})).unwrap();
-        assert_eq!(droid["hookSpecificOutput"]["updatedInput"]["command"],
-                   format!("{} run --agent droid -- git status", launcher()));
+        let droid = rewrite(
+            "droid",
+            &json!({"hook_event_name": "PreToolUse", "tool_name": "Execute",
+                                             "tool_input": {"command": "git status", "riskLevel": "low"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            droid["hookSpecificOutput"]["updatedInput"]["command"],
+            format!("{} run --agent droid -- git status", launcher())
+        );
         let devin = rewrite("devin", &json!({"tool_name": "exec", "tool_input": {"command": "git diff"}})).unwrap();
         assert!(devin["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().ends_with("-- git diff"));
-        let vibe = rewrite("vibe", &json!({"tool_name": "bash", "tool_input": {"command": "git log --oneline", "timeout": 30}})).unwrap();
+        let vibe = rewrite(
+            "vibe",
+            &json!({"tool_name": "bash", "tool_input": {"command": "git log --oneline", "timeout": 30}}),
+        )
+        .unwrap();
         let ti = &vibe["hook_specific_output"]["tool_input"];
         assert_eq!(ti["timeout"], 30);
         assert!(ti["command"].as_str().unwrap().contains("--agent vibe -- git log --oneline"));
         for (agent, tool) in [("droid", "Execute"), ("devin", "exec"), ("vibe", "bash")] {
             for cmd in ["rm -rf /", "git push", "git status | more", "npm run dev"] {
-                assert!(rewrite(agent, &json!({"tool_name": tool, "tool_input": {"command": cmd}})).is_none(), "{agent} {cmd}");
+                assert!(
+                    rewrite(agent, &json!({"tool_name": tool, "tool_input": {"command": cmd}})).is_none(),
+                    "{agent} {cmd}"
+                );
             }
         }
         assert!(rewrite("droid", &json!({"tool_name": "Create", "tool_input": {"command": "git status"}})).is_none());
@@ -266,7 +335,8 @@ mod tests {
             let path = config(agent, dir.path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let mine = if agent == "vibe" {
-                "[[hooks]]\nname = \"guard\"\ntype = \"pre_tool\"\nmatch = \"bash\"\ncommand = \"guard.sh\"\n".to_string()
+                "[[hooks]]\nname = \"guard\"\ntype = \"pre_tool\"\nmatch = \"bash\"\ncommand = \"guard.sh\"\n"
+                    .to_string()
             } else {
                 r#"{"PreToolUse":[{"matcher":"Execute","hooks":[{"type":"command","command":"audit.sh"}]}],"PostToolUse":[]}"#.to_string()
             };
@@ -281,7 +351,10 @@ mod tests {
             if agent == "vibe" {
                 assert_eq!(after.trim(), mine.trim());
             } else {
-                assert_eq!(serde_json::from_str::<Value>(&after).unwrap(), serde_json::from_str::<Value>(&mine).unwrap());
+                assert_eq!(
+                    serde_json::from_str::<Value>(&after).unwrap(),
+                    serde_json::from_str::<Value>(&mine).unwrap()
+                );
             }
         }
     }

@@ -39,10 +39,7 @@ impl Agent {
 }
 
 pub(crate) fn eligible(command: &str) -> bool {
-    if !command
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b" _-./:".contains(&b))
-    {
+    if !command.bytes().all(|b| b.is_ascii_alphanumeric() || b" _-./:".contains(&b)) {
         return false;
     }
     let words: Vec<_> = command.split_ascii_whitespace().collect();
@@ -54,9 +51,7 @@ pub(crate) fn eligible(command: &str) -> bool {
         | ["git", "log", "--oneline"]
         | ["git", "ls-files"]
         | ["rg", "--files"] => true,
-        ["git", "show", object] => object
-            .strip_prefix("HEAD:")
-            .is_some_and(|path| !path.is_empty()),
+        ["git", "show", object] => object.strip_prefix("HEAD:").is_some_and(|path| !path.is_empty()),
         _ => false,
     }
 }
@@ -94,7 +89,13 @@ fn rewrite(agent: Agent, event: &Value) -> Option<Value> {
         if !crate::shell_wrap::eligible(command, shell) {
             return None;
         }
-        format!("{} run --agent {} --shell {} --hex {}", launcher(), agent.label(), shell.name(), crate::shell_wrap::hex(command))
+        format!(
+            "{} run --agent {} --shell {} --hex {}",
+            launcher(),
+            agent.label(),
+            shell.name(),
+            crate::shell_wrap::hex(command)
+        )
     };
     let mut updated = input.clone();
     updated.insert("command".into(), json!(wrapped));
@@ -128,22 +129,20 @@ pub(crate) fn launcher() -> &'static str {
 }
 
 pub(crate) fn on_path() -> bool {
-    let this = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok());
+    let this = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
     let first = std::env::var_os("PATH")
-        .and_then(|p| {
-            std::env::split_paths(&p)
-                .map(|dir| dir.join(launcher()))
-                .find(|p| p.is_file())
-        })
+        .and_then(|p| std::env::split_paths(&p).map(|dir| dir.join(launcher())).find(|p| p.is_file()))
         .and_then(|p| p.canonicalize().ok());
     this.is_some() && this == first
 }
 
 pub fn hook(agent: Agent) -> i32 {
     let mut data = Vec::new();
-    if io::stdin().take(65537).read_to_end(&mut data).is_ok() && data.len() <= 65536 && on_path() && !crate::cli::paused_for(agent.label()) {
+    if io::stdin().take(65537).read_to_end(&mut data).is_ok()
+        && data.len() <= 65536
+        && on_path()
+        && !crate::cli::paused_for(agent.label())
+    {
         if let Ok(event) = serde_json::from_slice(&data) {
             if let Some(reply) = rewrite(agent, &event) {
                 let _ = serde_json::to_writer(io::stdout().lock(), &reply);
@@ -180,15 +179,11 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         }
     };
     let mut config = match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|e| format!("invalid hooks.json: {e}"))?
-        }
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("invalid hooks.json: {e}"))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),
         Err(e) => return Err(e.to_string()),
     };
-    let config_obj = config
-        .as_object_mut()
-        .ok_or("expected a hooks.json object")?;
+    let config_obj = config.as_object_mut().ok_or("expected a hooks.json object")?;
     let versioned = matches!(agent, Agent::Copilot | Agent::Cursor);
     let needs_version = versioned && !config_obj.contains_key("version");
     if versioned && config_obj.entry("version").or_insert(json!(1)) != &json!(1) {
@@ -203,7 +198,9 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         .as_array_mut()
         .ok_or("expected a pre-tool hook array")?;
     let before = serde_json::to_string(&*groups).unwrap_or_default();
-    let stale = |c: &str, wanted: &str| c != wanted && c.contains("pithio") && c.trim_end().ends_with(&format!("{}-hook", agent.name()));
+    let stale = |c: &str, wanted: &str| {
+        c != wanted && c.contains("pithio") && c.trim_end().ends_with(&format!("{}-hook", agent.name()))
+    };
     match agent {
         Agent::Cursor => groups.retain(|g| !g["command"].as_str().is_some_and(|c| stale(c, &command))),
         Agent::Codex => groups.retain_mut(|g| match g.get_mut("hooks").and_then(|h| h.as_array_mut()) {
@@ -214,7 +211,10 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
             }
             None => true,
         }),
-        Agent::Copilot => groups.retain(|g| !(g["args"] == json!(["copilot-hook"]) && g["exec"].as_str().is_some_and(|e| e != exe && e.contains("pithio")))),
+        Agent::Copilot => groups.retain(|g| {
+            !(g["args"] == json!(["copilot-hook"])
+                && g["exec"].as_str().is_some_and(|e| e != exe && e.contains("pithio")))
+        }),
         Agent::Gemini => {}
     }
     let mut changed = serde_json::to_string(&*groups).unwrap_or_default() != before;
@@ -223,10 +223,9 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
             && match agent {
                 Agent::Cursor => g["command"] == command,
                 Agent::Copilot | Agent::Gemini => g == &group,
-                Agent::Codex => g["hooks"].as_array().is_some_and(|hs| {
-                    hs.iter()
-                        .any(|h| h["type"] == "command" && h["command"] == command)
-                }),
+                Agent::Codex => g["hooks"]
+                    .as_array()
+                    .is_some_and(|hs| hs.iter().any(|h| h["type"] == "command" && h["command"] == command)),
             }
     });
     changed |= !installed;
@@ -235,10 +234,18 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
     }
     if agent == Agent::Copilot {
         let post = json!({"type":"command", "exec":exe, "args":["copilot-post-hook"], "timeoutSec":10});
-        let list = hooks.as_object_mut().unwrap().entry("postToolUse").or_insert(json!([]))
-            .as_array_mut().ok_or("expected a postToolUse hook array")?;
+        let list = hooks
+            .as_object_mut()
+            .unwrap()
+            .entry("postToolUse")
+            .or_insert(json!([]))
+            .as_array_mut()
+            .ok_or("expected a postToolUse hook array")?;
         let had = list.len();
-        list.retain(|g| !(g["args"] == json!(["copilot-post-hook"]) && g["exec"].as_str().is_some_and(|e| e != exe && e.contains("pithio"))));
+        list.retain(|g| {
+            !(g["args"] == json!(["copilot-post-hook"])
+                && g["exec"].as_str().is_some_and(|e| e != exe && e.contains("pithio")))
+        });
         changed |= list.len() != had;
         if !list.iter().any(|g| g == &post) {
             list.push(post);
@@ -252,8 +259,7 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         let dir = path.parent().ok_or("missing config directory")?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        tmp.write_all(content.as_bytes())
-            .map_err(|e| e.to_string())?;
+        tmp.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
         tmp.persist(path).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -261,7 +267,9 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
 
 /// The agent's own hook file for every project on this computer.
 pub fn user_config_path(agent: Agent, home: &Path) -> PathBuf {
-    let from_env = |var: &str, dir: &str| std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(dir));
+    let from_env = |var: &str, dir: &str| {
+        std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(dir))
+    };
     match agent {
         Agent::Codex => from_env("CODEX_HOME", ".codex").join("hooks.json"),
         Agent::Copilot => from_env("COPILOT_HOME", ".copilot").join("hooks").join("pithio.json"),
@@ -282,8 +290,11 @@ fn unregister(agent: Agent, config: &mut Value) -> usize {
     let ours = |c: &str, sub: &str| c.contains("pithio") && c.trim_end().ends_with(sub);
     let Some(hooks) = config.get_mut("hooks").and_then(Value::as_object_mut) else { return 0 };
     let mut removed = 0;
-    for (event, sub) in [(agent.event(), format!("{}-hook", agent.name())), ("postToolUse", "copilot-post-hook".into()),
-                         ("AfterTool", "gemini-post-hook".into())] {
+    for (event, sub) in [
+        (agent.event(), format!("{}-hook", agent.name())),
+        ("postToolUse", "copilot-post-hook".into()),
+        ("AfterTool", "gemini-post-hook".into()),
+    ] {
         let Some(groups) = hooks.get_mut(event).and_then(Value::as_array_mut) else { continue };
         let before = groups.len();
         let mut inner = 0;
@@ -296,7 +307,9 @@ fn unregister(agent: Agent, config: &mut Value) -> usize {
             match g.get_mut("hooks").and_then(Value::as_array_mut) {
                 Some(hs) => {
                     let had = hs.len();
-                    hs.retain(|h| !(h["command"].as_str().is_some_and(|c| ours(c, &sub)) || h["name"] == "pithio-shell"));
+                    hs.retain(|h| {
+                        !(h["command"].as_str().is_some_and(|c| ours(c, &sub)) || h["name"] == "pithio-shell")
+                    });
                     inner += had - hs.len();
                     had == hs.len() || !hs.is_empty()
                 }
@@ -319,7 +332,8 @@ enum Removal {
 
 fn removal(agent: Agent, path: &Path) -> Result<Removal, String> {
     let Ok(bytes) = std::fs::read(path) else { return Ok(Removal::Absent) };
-    let mut config: Value = serde_json::from_slice(&bytes).map_err(|e| format!("not valid JSON ({e}); left unchanged"))?;
+    let mut config: Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("not valid JSON ({e}); left unchanged"))?;
     if unregister(agent, &mut config) == 0 {
         return Ok(Removal::Absent);
     }
@@ -329,7 +343,9 @@ fn removal(agent: Agent, path: &Path) -> Result<Removal, String> {
     if empty {
         return Ok(Removal::Emptied);
     }
-    if let Some(o) = config.as_object_mut().filter(|o| o.get("hooks").and_then(Value::as_object).is_some_and(|h| h.is_empty())) {
+    if let Some(o) =
+        config.as_object_mut().filter(|o| o.get("hooks").and_then(Value::as_object).is_some_and(|h| h.is_empty()))
+    {
         o.remove("hooks");
     }
     Ok(Removal::Kept(serde_json::to_string_pretty(&config).unwrap() + "\n"))
@@ -384,7 +400,10 @@ pub fn uninstall(agent: Agent, args: &[&str]) -> i32 {
     match remove_at(agent, &path, &project) {
         Ok(false) => println!("no pithio hook for {} in {}", agent.name(), path.display()),
         Ok(true) => println!("removed pithio from {}. Restart {} to apply.", path.display(), agent.name()),
-        Err(e) => { eprintln!("{}: {e}", path.display()); return 1 }
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            return 1;
+        }
     }
     0
 }
@@ -428,10 +447,19 @@ mod tests {
     #[test]
     fn uninstall_removes_only_pithio_for_every_agent() {
         let user: [(Agent, &str); 4] = [
-            (Agent::Cursor, r#"{"version":1,"hooks":{"preToolUse":[{"matcher":"Shell","command":"my-linter","timeout":5}]}}"#),
-            (Agent::Codex, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"audit.sh"}]}]}}"#),
+            (
+                Agent::Cursor,
+                r#"{"version":1,"hooks":{"preToolUse":[{"matcher":"Shell","command":"my-linter","timeout":5}]}}"#,
+            ),
+            (
+                Agent::Codex,
+                r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"audit.sh"}]}]}}"#,
+            ),
             (Agent::Copilot, r#"{"version":1,"hooks":{"preToolUse":[{"type":"command","exec":"lint","args":["x"]}]}}"#),
-            (Agent::Gemini, r#"{"theme":"dark","hooks":{"BeforeTool":[{"matcher":"x","hooks":[{"name":"mine","type":"command","command":"mine"}]}]}}"#),
+            (
+                Agent::Gemini,
+                r#"{"theme":"dark","hooks":{"BeforeTool":[{"matcher":"x","hooks":[{"name":"mine","type":"command","command":"mine"}]}]}}"#,
+            ),
         ];
         for (agent, text) in user {
             let dir = tempfile::tempdir().unwrap();
@@ -452,13 +480,18 @@ mod tests {
     fn init_replaces_an_earlier_pithio_entry_and_keeps_the_users_hooks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hooks.json");
-        std::fs::write(&path, r#"{"version":1,"hooks":{"preToolUse":[
+        std::fs::write(
+            &path,
+            r#"{"version":1,"hooks":{"preToolUse":[
             {"matcher":"Shell","command":"& 'C:\\old\\pithio.exe' cursor-hook","timeout":5},
-            {"matcher":"Shell","command":"my-linter","timeout":5}]}}"#).unwrap();
+            {"matcher":"Shell","command":"my-linter","timeout":5}]}}"#,
+        )
+        .unwrap();
         register(Agent::Cursor, &path, true).unwrap();
         register(Agent::Cursor, &path, true).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let cmds: Vec<&str> = v["hooks"]["preToolUse"].as_array().unwrap().iter().map(|g| g["command"].as_str().unwrap()).collect();
+        let cmds: Vec<&str> =
+            v["hooks"]["preToolUse"].as_array().unwrap().iter().map(|g| g["command"].as_str().unwrap()).collect();
         assert_eq!(cmds.len(), 2, "{cmds:?}");
         assert_eq!(cmds[0], "my-linter");
         assert!(cmds[1].ends_with("cursor-hook") && !cmds[1].contains("old"), "{cmds:?}");
@@ -470,10 +503,7 @@ mod tests {
             "tool_input":{"command":"git status", "dir_path":"src", "description":"inspect changes"}});
         let mut expected = event["tool_input"].clone();
         expected["command"] = json!(format!("{} run --agent gemini-cli -- git status", launcher()));
-        assert_eq!(
-            rewrite(Agent::Gemini, &event),
-            Some(json!({"hookSpecificOutput":{"tool_input":expected}}))
-        );
+        assert_eq!(rewrite(Agent::Gemini, &event), Some(json!({"hookSpecificOutput":{"tool_input":expected}})));
         event["tool_input"]["command"] = json!("git diff | more");
         assert!(rewrite(Agent::Gemini, &event).is_none());
         event["tool_input"]["command"] = json!("git status");
@@ -512,7 +542,10 @@ mod tests {
         let out = rewrite(Agent::Codex, &e).unwrap();
         let wrapped = out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().to_string();
         let kind = if cfg!(windows) { "powershell" } else { "bash-login" };
-        assert_eq!(wrapped, format!("{} run --agent codex --shell {kind} --hex {}", launcher(), crate::shell_wrap::hex(command)));
+        assert_eq!(
+            wrapped,
+            format!("{} run --agent codex --shell {kind} --hex {}", launcher(), crate::shell_wrap::hex(command))
+        );
         assert!(rewrite(Agent::Copilot, &json!({"toolName": "bash", "toolArgs": {"command": command}})).is_none());
         e["tool_input"]["command"] = json!("git status");
         e["tool_name"] = json!("Read");

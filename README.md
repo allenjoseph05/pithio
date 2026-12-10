@@ -180,7 +180,7 @@ pithio dashboard   # the same in a local web page
 
 ## Privacy
 
-Everything runs on your machine; pithio sends nothing anywhere. Originals are kept locally for one day (`~/.pithio`);
+Everything runs on your machine; pithio sends nothing anywhere. Originals are kept locally for 7 days by default (`~/.pithio`; 1, 7 or 30 in the dashboard's settings), within a 500 MB limit (oldest out first);
 `pithio forget` deletes them. Outputs that look like they hold a secret are never stored.
 
 ## Building from source

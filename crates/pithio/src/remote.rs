@@ -44,13 +44,27 @@ impl HttpConn {
             .redirects(0)
             .try_proxy_from_env(true)
             .build();
-        let headers = headers.map(|h| h.iter().map(|(k, v)| (k.clone(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect())
+        let headers = headers
+            .map(|h| {
+                h.iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string())))
+                    .collect()
+            })
             .unwrap_or_default();
-        HttpConn { agent, url: url.to_string(), headers, session: Mutex::new(None), version: Mutex::new(None), next: AtomicU64::new(1) }
+        HttpConn {
+            agent,
+            url: url.to_string(),
+            headers,
+            session: Mutex::new(None),
+            version: Mutex::new(None),
+            next: AtomicU64::new(1),
+        }
     }
 
     fn post(&self, msg: &Value, timeout: Option<Duration>) -> Result<ureq::Response, String> {
-        let mut req = self.agent.post(&self.url)
+        let mut req = self
+            .agent
+            .post(&self.url)
             .set("Content-Type", "application/json")
             .set("Accept", "application/json, text/event-stream");
         for (k, v) in &self.headers {
@@ -119,10 +133,17 @@ impl HttpConn {
             let mut body = String::new();
             resp.into_reader().read_to_string(&mut body).map_err(|e| format!("reading {} failed: {e}", self.url))?;
             let v: Value = serde_json::from_str(&body).map_err(|e| format!("{} sent invalid JSON: {e}", self.url))?;
-            let msgs = match v { Value::Array(a) => a, m => vec![m] };
+            let msgs = match v {
+                Value::Array(a) => a,
+                m => vec![m],
+            };
             let mut found = None;
             for m in &msgs {
-                if is_ours(m) { found = Some(reply_of(m)); } else { self.answer(m); }
+                if is_ours(m) {
+                    found = Some(reply_of(m));
+                } else {
+                    self.answer(m);
+                }
             }
             found.unwrap_or_else(|| Err(format!("{} sent no answer to {method}", self.url)))
         };

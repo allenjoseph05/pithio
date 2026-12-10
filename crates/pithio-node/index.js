@@ -181,7 +181,7 @@ exports.handleToolCall = function handleToolCall(name, args, storeDir = null) {
     if (a.query) return native.grep(handle, String(a.query), storeDir);
     if (a.item) return native.item(handle, Number(a.item), null, a.path ?? null, storeDir);
     const out = native.more(handle, Number(a.start_line ?? 1), Number(a.max_lines ?? 200), storeDir);
-    return out ?? `pithio: nothing stored under handle '${handle}' (originals are kept for one day).`;
+    return out ?? `pithio: nothing stored under handle '${handle}' (expired or never stored; originals are kept 7 days by default).`;
   } catch (e) {
     return `pithio: ${e.message}`;
   }

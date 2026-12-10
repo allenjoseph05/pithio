@@ -55,19 +55,32 @@ fn more_ref() -> &'static Regex {
 }
 
 fn unchanged(text: &str, tokens: usize, why: &str) -> Compressed {
-    Compressed { text: text.to_string(), tokens_in: tokens, tokens_out: tokens, ratio: 1.0, method: why.into(), handle: None }
+    Compressed {
+        text: text.to_string(),
+        tokens_in: tokens,
+        tokens_out: tokens,
+        ratio: 1.0,
+        method: why.into(),
+        handle: None,
+    }
 }
 
 /// Shorten `text` (never longer than the input; on any failure the input comes back unchanged).
 pub fn compress(text: &str, opts: &Options) -> Compressed {
     let keep = if opts.keep > 0.0 && opts.keep <= 1.0 { opts.keep } else { 0.5 };
-    let tokens = crate::tokens::ntok(text);
+    let tokens = crate::formats::tokens::ntok(text);
     if tokens < opts.min_tokens || text.trim().is_empty() {
         return unchanged(text, tokens, "passthrough(short)");
     }
     let query = opts.query.as_deref().filter(|q| !q.trim().is_empty());
-    let settings = Settings { min_tokens: opts.min_tokens, prose: query.is_some(), prose_keep: keep, prose_min_tokens: 0,
-                              complete_max_tokens: 40_000, ..Settings::default() };
+    let settings = Settings {
+        min_tokens: opts.min_tokens,
+        prose: query.is_some(),
+        prose_keep: keep,
+        prose_min_tokens: 0,
+        complete_max_tokens: 40_000,
+        ..Settings::default()
+    };
     let store = if opts.store {
         match Store::new(&opts.store_dir.clone().unwrap_or_else(Store::home)) {
             Ok(s) => s,
@@ -93,28 +106,44 @@ pub fn compress(text: &str, opts: &Options) -> Compressed {
     if !opts.store || handle.is_none() {
         let why = if opts.store { "no copy kept (the text looks like it holds a secret)" } else { "no copy kept" };
         shortened = more_ref().replace_all(&shortened, why).into_owned();
-        tokens_out = crate::tokens::ntok(&shortened);
+        tokens_out = crate::formats::tokens::ntok(&shortened);
     }
     if let Some(h) = &handle {
         store.put_shown(h, &shortened);
     }
     if opts.store {
-        crate::meter::Meter::new(&opts.store_dir.clone().unwrap_or_else(Store::home))
-            .record("sdk", "tool result", out.tokens_in, tokens_out, &out.method, handle.as_deref());
+        crate::usage::meter::Meter::new(&opts.store_dir.clone().unwrap_or_else(Store::home)).record(
+            "sdk",
+            "tool result",
+            out.tokens_in,
+            tokens_out,
+            &out.method,
+            handle.as_deref(),
+        );
     }
-    Compressed { ratio: out.tokens_in as f64 / tokens_out.max(1) as f64, text: shortened, tokens_in: out.tokens_in,
-                 tokens_out, method: out.method, handle }
+    Compressed {
+        ratio: out.tokens_in as f64 / tokens_out.max(1) as f64,
+        text: shortened,
+        tokens_in: out.tokens_in,
+        tokens_out,
+        method: out.method,
+        handle,
+    }
 }
 
 /// `compress` for many texts; `queries` gives one query per text (or none: `opts.query` for all).
 pub fn compress_many(texts: &[String], queries: Option<&[Option<String>]>, opts: &Options) -> Vec<Compressed> {
-    texts.iter().enumerate().map(|(i, t)| {
-        let mut o = opts.clone();
-        if let Some(qs) = queries {
-            o.query = qs.get(i).cloned().flatten();
-        }
-        compress(t, &o)
-    }).collect()
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut o = opts.clone();
+            if let Some(qs) = queries {
+                o.query = qs.get(i).cloned().flatten();
+            }
+            compress(t, &o)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -127,16 +156,25 @@ mod tests {
             paras.push(format!("Section {i}. The supplier shall deliver goods number {i} on schedule and invoice monthly \
                                 according to the price list in Exhibit {i}, with standard payment terms of thirty days."));
         }
-        paras.insert(23, "Section 23a. Governing law. This agreement is governed by the laws of the State of Delaware, \
-                          and any dispute shall be resolved in the courts of Wilmington.".into());
+        paras.insert(
+            23,
+            "Section 23a. Governing law. This agreement is governed by the laws of the State of Delaware, \
+                          and any dispute shall be resolved in the courts of Wilmington."
+                .into(),
+        );
         paras.join("\n\n")
     }
 
     #[test]
     fn text_mode_keeps_the_relevant_passage_and_reports_the_ratio() {
         let dir = tempfile::tempdir().unwrap();
-        let opts = Options { mode: Mode::Text, query: Some("Which law governs the agreement?".into()), keep: 0.25,
-                             store_dir: Some(dir.path().into()), ..Options::default() };
+        let opts = Options {
+            mode: Mode::Text,
+            query: Some("Which law governs the agreement?".into()),
+            keep: 0.25,
+            store_dir: Some(dir.path().into()),
+            ..Options::default()
+        };
         let c = compress(&contract(), &opts);
         assert!(c.text.contains("laws of the State of Delaware"), "{}", c.text);
         assert!(c.ratio > 2.5 && c.tokens_out < c.tokens_in, "{c:?}");
@@ -148,7 +186,8 @@ mod tests {
 
     #[test]
     fn without_storing_nothing_is_kept_and_the_note_says_so() {
-        let opts = Options { mode: Mode::Text, query: Some("governing law".into()), store: false, ..Options::default() };
+        let opts =
+            Options { mode: Mode::Text, query: Some("governing law".into()), store: false, ..Options::default() };
         let c = compress(&contract(), &opts);
         assert!(c.handle.is_none() && c.text.contains("no copy kept") && !c.text.contains("pithio_more"), "{}", c.text);
     }
@@ -164,11 +203,18 @@ mod tests {
     #[test]
     fn auto_mode_uses_the_shape_methods() {
         let dir = tempfile::tempdir().unwrap();
-        let rows: Vec<String> = (0..200).map(|i| format!("{{\"id\": {i}, \"state\": \"open\", \"title\": \"issue {i}\"}}")).collect();
-        let c = compress(&format!("[{}]", rows.join(",")), &Options { store_dir: Some(dir.path().into()), ..Options::default() });
+        let rows: Vec<String> =
+            (0..200).map(|i| format!("{{\"id\": {i}, \"state\": \"open\", \"title\": \"issue {i}\"}}")).collect();
+        let c = compress(
+            &format!("[{}]", rows.join(",")),
+            &Options { store_dir: Some(dir.path().into()), ..Options::default() },
+        );
         assert!(c.ratio > 2.0 && c.handle.is_some(), "{c:?}");
-        let many = compress_many(&[contract(), "tiny".into()], Some(&[Some("governing law".into()), None]),
-                                 &Options { mode: Mode::Text, store: false, ..Options::default() });
+        let many = compress_many(
+            &[contract(), "tiny".into()],
+            Some(&[Some("governing law".into()), None]),
+            &Options { mode: Mode::Text, store: false, ..Options::default() },
+        );
         assert!(many[0].ratio > 1.0 && many[1].ratio == 1.0);
     }
 }

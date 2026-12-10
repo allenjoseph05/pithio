@@ -9,10 +9,10 @@
 //! output schema (only its presence is checked; the client validates what it receives), and when the engine
 //! would raise on a text block the block passes through unchanged instead of failing the call.
 
-use pithio_core::meter::Meter;
+use pithio_core::formats::json::{self, Val};
 use pithio_core::pipeline::{self, Settings};
-use pithio_core::json::{self, Val};
-use pithio_core::{text, store::Store};
+use pithio_core::usage::meter::Meter;
+use pithio_core::{formats::text, store::Store};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -33,11 +33,11 @@ fn more_tool() -> Value {
     json!({
         "name": "pithio_more",
         "description": "Return the original, untrimmed output that pithio shortened. Use the handle from a \
-'[pithio: ... pithio_more(handle=...)]' note. Page by lines, search for the lines containing a text (query, \
-case-insensitive, numbered lines; a table's header comes first), get the left-out paragraphs of a shortened document \
-that best match a few words (about, about 1,200 tokens: try it before paging a document), select a unique JSON record, or take item number N \
-of the list (item, 1 = the first). record.key names its exact string or integer ID field, record.value is its text, \
-and record.field optionally lists nested keys (list positions as numbers) to return one field. path (such as '$.items[2].tags') makes item and record use the list at that path instead of the main list. For exact counts, sums, filters or lookups over a JSON, JSON Lines or table output, give sql instead: a SQL query (SELECT ..., FROM optional) or a shortcut (count <condition>, find <column> = <value>, grep <text>), computed over all its rows; an empty sql lists the tables, columns and example queries.",
+    '[pithio: ... pithio_more(handle=...)]' note. Page by lines, search for the lines containing a text (query, \
+    case-insensitive, numbered lines; a table's header comes first), get the left-out paragraphs of a shortened document \
+    that best match a few words (about, about 1,200 tokens: try it before paging a document), select a unique JSON record, or take item number N \
+    of the list (item, 1 = the first). record.key names its exact string or integer ID field, record.value is its text, \
+    and record.field optionally lists nested keys (list positions as numbers) to return one field. path (such as '$.items[2].tags') makes item and record use the list at that path instead of the main list. For exact counts, sums, filters or lookups over a JSON, JSON Lines or table output, give sql instead: a SQL query (SELECT ..., FROM optional) or a shortcut (count <condition>, find <column> = <value>, grep <text>), computed over all its rows; an empty sql lists the tables, columns and example queries.",
         "inputSchema": {"type": "object", "properties": {
             "handle": {"type": "string"},
             "query": {"type": "string"},
@@ -78,7 +78,7 @@ fn describe_tool() -> Value {
     json!({
         "name": "pithio_describe",
         "description": "Return a tool's full description and input schema. The other tools are listed by pithio \
-with a one-line summary only; call this before using a tool whose summary or arguments are not enough.",
+    with a one-line summary only; call this before using a tool whose summary or arguments are not enough.",
         "inputSchema": {"type": "object", "properties": {"tool": {"type": "string", "description": "the tool's name as listed"}},
                         "required": ["tool"]}
     })
@@ -87,7 +87,9 @@ with a one-line summary only; call this before using a tool whose summary or arg
 fn summary(desc: &str) -> String {
     let d = desc.trim();
     let mut end = d.len();
-    if let Some(i) = d.find('\n') { end = end.min(i) }
+    if let Some(i) = d.find('\n') {
+        end = end.min(i)
+    }
     let b = d.as_bytes();
     for (i, &c) in b.iter().enumerate().take(end) {
         if matches!(c, b'.' | b'!' | b'?') && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace()) {
@@ -114,8 +116,17 @@ fn bare_schema(s: &Value) -> Value {
                 Value::Object(m) => Value::Object(m.iter().map(|(n, s)| (n.clone(), bare_schema(s))).collect()),
                 _ => v.clone(),
             },
-            "items" | "additionalProperties" | "not" | "if" | "then" | "else" | "contains" | "propertyNames"
-            | "unevaluatedProperties" | "unevaluatedItems" | "additionalItems" => match v {
+            "items"
+            | "additionalProperties"
+            | "not"
+            | "if"
+            | "then"
+            | "else"
+            | "contains"
+            | "propertyNames"
+            | "unevaluatedProperties"
+            | "unevaluatedItems"
+            | "additionalItems" => match v {
                 Value::Array(a) => Value::Array(a.iter().map(bare_schema).collect()),
                 _ => bare_schema(v),
             },
@@ -147,8 +158,20 @@ fn send_line(w: &Mutex<ChildStdin>, msg: &Value) -> Result<(), String> {
 }
 
 const INHERITED_ENV: &[&str] = if cfg!(windows) {
-    &["APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATH", "PATHEXT", "PROCESSOR_ARCHITECTURE",
-      "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE"]
+    &[
+        "APPDATA",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "USERNAME",
+        "USERPROFILE",
+    ]
 } else {
     &["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"]
 };
@@ -188,8 +211,13 @@ impl StdioConn {
                 cmd.env(k, v.as_str().map(String::from).unwrap_or_else(|| v.to_string()));
             }
         }
-        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn()
-            .map_err(|e| format!("{}: {e}", if e.kind() == std::io::ErrorKind::NotFound { "FileNotFoundError" } else { "OSError" }))?;
+        let mut child =
+            cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().map_err(|e| {
+                format!(
+                    "{}: {e}",
+                    if e.kind() == std::io::ErrorKind::NotFound { "FileNotFoundError" } else { "OSError" }
+                )
+            })?;
         let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
         let stdout = child.stdout.take().unwrap();
         let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
@@ -228,12 +256,16 @@ impl StdioConn {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
         match self.pending.lock().unwrap().as_mut() {
-            Some(m) => { m.insert(id, tx); }
+            Some(m) => {
+                m.insert(id, tx);
+            }
             None => return Err("Connection closed".into()),
         }
         send_line(&self.stdin, &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
         match timeout {
-            Some(t) => rx.recv_timeout(t).unwrap_or_else(|_| Err(format!("no reply to {method} within {}s", t.as_secs()))),
+            Some(t) => {
+                rx.recv_timeout(t).unwrap_or_else(|_| Err(format!("no reply to {method} within {}s", t.as_secs())))
+            }
             None => rx.recv().unwrap_or_else(|_| Err("Connection closed".into())),
         }
     }
@@ -296,7 +328,6 @@ impl Upstream {
             }
         }
     }
-
 }
 
 struct Route {
@@ -339,7 +370,8 @@ fn mirrors_text(schema: &Value, content: &[Value], structured: &Value) -> bool {
     if only.get("type") != Some(&json!("text")) || *structured != json!({"content": only["text"]}) {
         return false;
     }
-    const PLAIN: [&str; 7] = ["$schema", "title", "description", "type", "properties", "required", "additionalProperties"];
+    const PLAIN: [&str; 7] =
+        ["$schema", "title", "description", "type", "properties", "required", "additionalProperties"];
     schema.get("type") == Some(&json!("object"))
         && schema.as_object().is_some_and(|o| o.keys().all(|k| PLAIN.contains(&k.as_str())))
         && schema.get("properties") == Some(&json!({"content": {"type": "string"}}))
@@ -380,26 +412,42 @@ impl Gateway {
         }
         let servers = cfg.get("servers").and_then(Value::as_object).cloned().unwrap_or_default();
         let docs = ToolDocs::parse(cfg.get("tool_descriptions"))?;
-        Ok(Gateway { store, meter: Meter::new(&root), base, servers, clients: HashMap::new(), order: Vec::new(),
-                     routes: HashMap::new(), focus_added: HashSet::new(), docs })
+        Ok(Gateway {
+            store,
+            meter: Meter::new(&root),
+            base,
+            servers,
+            clients: HashMap::new(),
+            order: Vec::new(),
+            routes: HashMap::new(),
+            focus_added: HashSet::new(),
+            docs,
+        })
     }
 
     fn connect(&mut self) {
         let started: Vec<(String, Started)> = std::thread::scope(|sc| {
-            let jobs: Vec<_> = self.servers.iter().map(|(name, spec)| {
-                let name = name.clone();
-                sc.spawn(move || {
-                    let r = (|| {
-                        let spec = spec.as_object().ok_or("TypeError: connector spec is not an object")?;
-                        let up = Upstream::spawn(spec)?;
-                        match up.connect() {
-                            Ok(tools) => Ok((up, tools)),
-                            Err(e) => { up.kill(); Err(e) }
-                        }
-                    })();
-                    (name, r)
+            let jobs: Vec<_> = self
+                .servers
+                .iter()
+                .map(|(name, spec)| {
+                    let name = name.clone();
+                    sc.spawn(move || {
+                        let r = (|| {
+                            let spec = spec.as_object().ok_or("TypeError: connector spec is not an object")?;
+                            let up = Upstream::spawn(spec)?;
+                            match up.connect() {
+                                Ok(tools) => Ok((up, tools)),
+                                Err(e) => {
+                                    up.kill();
+                                    Err(e)
+                                }
+                            }
+                        })();
+                        (name, r)
+                    })
                 })
-            }).collect();
+                .collect();
             jobs.into_iter().map(|j| j.join().unwrap()).collect()
         });
         for (name, r) in started {
@@ -409,9 +457,16 @@ impl Gateway {
                     for t in tools {
                         let tname = t.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                         let ename = exposed_name(&name, &tname);
-                        let has_focus = t.get("inputSchema").and_then(|s| s.get("properties"))
-                            .and_then(Value::as_object).is_some_and(|p| p.contains_key("focus"));
-                        if has_focus { self.focus_added.remove(&ename); } else { self.focus_added.insert(ename.clone()); }
+                        let has_focus = t
+                            .get("inputSchema")
+                            .and_then(|s| s.get("properties"))
+                            .and_then(Value::as_object)
+                            .is_some_and(|p| p.contains_key("focus"));
+                        if has_focus {
+                            self.focus_added.remove(&ename);
+                        } else {
+                            self.focus_added.insert(ename.clone());
+                        }
                         if self.routes.insert(ename.clone(), Route { server: name.clone(), tool: t }).is_none() {
                             self.order.push(ename);
                         }
@@ -423,24 +478,34 @@ impl Gateway {
     }
 
     fn tools(&self) -> Value {
-        let mut out: Vec<Value> = self.order.iter().map(|ename| {
-            let r = &self.routes[ename];
-            let desc = r.tool.get("description").and_then(Value::as_str).unwrap_or("");
-            let mut t = Map::new();
-            t.insert("name".into(), json!(ename));
-            if let Some(v) = r.tool.get("title").filter(|v| !v.is_null()) { t.insert("title".into(), v.clone()); }
-            let (desc, schema) = match self.docs {
-                ToolDocs::Full => (desc.to_string(), with_focus(r.tool.get("inputSchema"))),
-                ToolDocs::Compact => (summary(desc), with_focus(r.tool.get("inputSchema").map(bare_schema).as_ref())),
-                ToolDocs::Lazy => (summary(desc), json!({"type": "object"})),
-            };
-            t.insert("description".into(), json!(text::strip(&format!("[{}] {desc}", r.server))));
-            t.insert("inputSchema".into(), schema);
-            for k in ["outputSchema", "annotations"] {
-                if let Some(v) = r.tool.get(k).filter(|v| !v.is_null()) { t.insert(k.into(), v.clone()); }
-            }
-            Value::Object(t)
-        }).collect();
+        let mut out: Vec<Value> = self
+            .order
+            .iter()
+            .map(|ename| {
+                let r = &self.routes[ename];
+                let desc = r.tool.get("description").and_then(Value::as_str).unwrap_or("");
+                let mut t = Map::new();
+                t.insert("name".into(), json!(ename));
+                if let Some(v) = r.tool.get("title").filter(|v| !v.is_null()) {
+                    t.insert("title".into(), v.clone());
+                }
+                let (desc, schema) = match self.docs {
+                    ToolDocs::Full => (desc.to_string(), with_focus(r.tool.get("inputSchema"))),
+                    ToolDocs::Compact => {
+                        (summary(desc), with_focus(r.tool.get("inputSchema").map(bare_schema).as_ref()))
+                    }
+                    ToolDocs::Lazy => (summary(desc), json!({"type": "object"})),
+                };
+                t.insert("description".into(), json!(text::strip(&format!("[{}] {desc}", r.server))));
+                t.insert("inputSchema".into(), schema);
+                for k in ["outputSchema", "annotations"] {
+                    if let Some(v) = r.tool.get(k).filter(|v| !v.is_null()) {
+                        t.insert(k.into(), v.clone());
+                    }
+                }
+                Value::Object(t)
+            })
+            .collect();
         out.push(more_tool());
         if self.docs != ToolDocs::Full {
             out.push(describe_tool());
@@ -484,32 +549,41 @@ impl Gateway {
             }
             let Some(sql) = sql.as_str() else { return text_result("sql must be a string", true) };
             return match self.store.query(&handle, sql) {
-                Ok(text) => { self.meter.recovery(&handle); text_result(&text, false) }
+                Ok(text) => {
+                    self.meter.recovery(&handle);
+                    text_result(&text, false)
+                }
                 Err(e) => text_result(&format!("error: {e}"), true),
             };
         }
         if let Some(about) = args.get("about") {
             let found = match about.as_str() {
                 Some(q) => self.store.about(&handle, q),
-                None => Err("about must be a string"),
+                None => Err("about must be a string".into()),
             };
             return match found {
-                Ok(text) => { self.meter.recovery(&handle); text_result(&text, false) }
-                Err(e) => text_result(e, true),
+                Ok(text) => {
+                    self.meter.recovery(&handle);
+                    text_result(&text, false)
+                }
+                Err(e) => text_result(&e, true),
             };
         }
         if let Some(query) = args.get("query") {
             let found = if ["record", "item", "path", "start_line", "max_lines"].iter().any(|k| args.contains_key(*k)) {
-                Err("query cannot be combined with record, item or line paging")
+                Err("query cannot be combined with record, item or line paging".into())
             } else {
                 match query.as_str() {
                     Some(q) => self.store.search(&handle, q),
-                    None => Err("query must be a string"),
+                    None => Err("query must be a string".into()),
                 }
             };
             return match found {
-                Ok(text) => { self.meter.recovery(&handle); text_result(&text, false) }
-                Err(e) => text_result(e, true),
+                Ok(text) => {
+                    self.meter.recovery(&handle);
+                    text_result(&text, false)
+                }
+                Err(e) => text_result(&e, true),
             };
         }
         if path.is_some() && !args.contains_key("item") && !args.contains_key("record") {
@@ -517,22 +591,25 @@ impl Gateway {
         }
         if let Some(item) = args.get("item") {
             let found = if ["record", "query", "start_line", "max_lines"].iter().any(|k| args.contains_key(*k)) {
-                Err("item cannot be combined with record, query or line paging")
+                Err("item cannot be combined with record, query or line paging".into())
             } else {
                 match to_int(item) {
                     Some(k) if k >= 1 => self.store.item_in(&handle, path, k as usize, &[]),
-                    _ => Err("item must be a positive integer"),
+                    _ => Err("item must be a positive integer".into()),
                 }
             };
             return match found {
-                Ok(text) => { self.meter.recovery(&handle); text_result(&text, false) }
-                Err(e) => text_result(e, true),
+                Ok(text) => {
+                    self.meter.recovery(&handle);
+                    text_result(&text, false)
+                }
+                Err(e) => text_result(&e, true),
             };
         }
         if let Some(record) = args.get("record") {
             let parsed = (|| {
                 if args.contains_key("start_line") || args.contains_key("max_lines") {
-                    return Err("record lookup cannot be combined with line paging");
+                    return Err("record lookup cannot be combined with line paging".into());
                 }
                 let bad = "record needs a string key, string value and optional list of field names";
                 let r = record.as_object().ok_or(bad)?;
@@ -541,13 +618,16 @@ impl Gateway {
                 let field: Vec<&str> = match r.get("field") {
                     None => Vec::new(),
                     Some(Value::Array(a)) => a.iter().map(Value::as_str).collect::<Option<_>>().ok_or(bad)?,
-                    Some(_) => return Err(bad),
+                    Some(_) => return Err(bad.into()),
                 };
                 self.store.lookup_in(&handle, path, key, value, &field)
             })();
             return match parsed {
-                Ok(text) => { self.meter.recovery(&handle); text_result(&text, false) }
-                Err(e) => text_result(e, true),
+                Ok(text) => {
+                    self.meter.recovery(&handle);
+                    text_result(&text, false)
+                }
+                Err(e) => text_result(&e, true),
             };
         }
         let int = |k: &str, d: i64| args.get(k).map_or(Some(d), to_int);
@@ -559,7 +639,7 @@ impl Gateway {
         }
         match self.store.get(&handle, start.max(1) as usize, lines.max(0) as usize) {
             Some(text) => text_result(&text, false),
-            None => text_result("unknown or expired handle", true),
+            None => text_result(&self.store.absent(&handle), true),
         }
     }
 
@@ -574,8 +654,8 @@ impl Gateway {
         let Some(route) = self.routes.get(name) else { return text_result(&format!("unknown tool {name}"), true) };
         if self.docs != ToolDocs::Full {
             let required = route.tool.get("inputSchema").and_then(|s| s.get("required")).and_then(Value::as_array);
-            let missing: Vec<&str> = required.into_iter().flatten().filter_map(Value::as_str)
-                .filter(|k| !args.contains_key(*k)).collect();
+            let missing: Vec<&str> =
+                required.into_iter().flatten().filter_map(Value::as_str).filter(|k| !args.contains_key(*k)).collect();
             if !missing.is_empty() {
                 let res = text_result(&format!("missing required argument(s): {}", missing.join(", ")), true);
                 return self.with_definition(name, res, "not sent to the connector");
@@ -584,10 +664,18 @@ impl Gateway {
         let focus = if self.focus_added.contains(name) { args.remove("focus") } else { args.get("focus").cloned() };
         let focus = focus.as_ref().and_then(Value::as_str);
         let tool_name = route.tool.get("name").and_then(Value::as_str).unwrap_or("");
-        let res = match self.clients[&route.server].request("tools/call", json!({"name": tool_name, "arguments": args}), None) {
+        let res = match self.clients[&route.server].request(
+            "tools/call",
+            json!({"name": tool_name, "arguments": args}),
+            None,
+        ) {
             Ok(r) => r,
             Err(e) if self.docs != ToolDocs::Full => {
-                return self.with_definition(name, text_result(&format!("upstream error: {e}"), true), "the connector returned an error");
+                return self.with_definition(
+                    name,
+                    text_result(&format!("upstream error: {e}"), true),
+                    "the connector returned an error",
+                );
             }
             Err(e) => return text_result(&format!("upstream error: {e}"), true),
         };
@@ -595,13 +683,22 @@ impl Gateway {
         let structured = res.get("structuredContent").cloned().unwrap_or(Value::Null);
         let is_error = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
         if !is_error && output_schema.is_some() && res.get("structuredContent").is_none() {
-            return text_result(&format!("upstream error: Tool {tool_name} has an output schema but did not return structured content"), true);
+            return text_result(
+                &format!("upstream error: Tool {tool_name} has an output schema but did not return structured content"),
+                true,
+            );
         }
         let mut settings = self.base.clone();
         if let Some(spec) = self.servers.get(&route.server).and_then(Value::as_object) {
-            if let Some(v) = spec.get("min_tokens").and_then(Value::as_u64) { settings.min_tokens = v as usize }
-            if let Some(v) = spec.get("max_items").and_then(Value::as_u64) { settings.max_items = v as usize }
-            if let Some(v) = spec.get("shape").and_then(Value::as_bool) { settings.shape = v }
+            if let Some(v) = spec.get("min_tokens").and_then(Value::as_u64) {
+                settings.min_tokens = v as usize
+            }
+            if let Some(v) = spec.get("max_items").and_then(Value::as_u64) {
+                settings.max_items = v as usize
+            }
+            if let Some(v) = spec.get("shape").and_then(Value::as_bool) {
+                settings.shape = v
+            }
         }
         let blocks = res.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
         let mut content = Vec::with_capacity(blocks.len());
@@ -610,13 +707,25 @@ impl Gateway {
             let text = block.get("text").and_then(Value::as_str).filter(|_| block.get("type") == Some(&json!("text")));
             match text {
                 Some(text) if !is_error && !crate::cli::paused_for("mcp") => {
-                    let out = pipeline::process(text, &self.store, &settings, focus).unwrap_or_else(|_| pipeline::Outcome {
-                        text: text.to_string(), tokens_in: 0, tokens_out: 0, method: "error".into() });
+                    let out =
+                        pipeline::process(text, &self.store, &settings, focus).unwrap_or_else(|_| pipeline::Outcome {
+                            text: text.to_string(),
+                            tokens_in: 0,
+                            tokens_out: 0,
+                            method: "error".into(),
+                        });
                     let handle = handle_of(&out.text);
                     if let Some(h) = &handle {
                         self.store.put_shown(h, &out.text);
                     }
-                    self.meter.record(&route.server, tool_name, out.tokens_in, out.tokens_out, &out.method, handle.as_deref());
+                    self.meter.record(
+                        &route.server,
+                        tool_name,
+                        out.tokens_in,
+                        out.tokens_out,
+                        &out.method,
+                        handle.as_deref(),
+                    );
                     changed |= out.text != text;
                     content.push(json!({"type": "text", "text": out.text}));
                 }
@@ -625,7 +734,10 @@ impl Gateway {
         }
         let structured = match output_schema {
             None if changed => Value::Null,
-            Some(schema) if changed && mirrors_text(schema, res["content"].as_array().map_or(&[][..], Vec::as_slice), &structured) => {
+            Some(schema)
+                if changed
+                    && mirrors_text(schema, res["content"].as_array().map_or(&[][..], Vec::as_slice), &structured) =>
+            {
                 json!({"content": content[0]["text"]})
             }
             _ => structured,
@@ -688,16 +800,28 @@ fn respond(out: &Mutex<std::io::Stdout>, msg: &Value) {
 pub fn serve(config: &str) -> i32 {
     let raw = match std::fs::read_to_string(config) {
         Ok(t) => t,
-        Err(e) => { eprintln!("pithio: cannot read config {config}: {e}"); return 1 }
+        Err(e) => {
+            eprintln!("pithio: cannot read config {config}: {e}");
+            return 1;
+        }
     };
     let cfg = match serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) {
         Ok(Value::Object(m)) => m,
-        Ok(_) => { eprintln!("pithio: config {config} is not a JSON object"); return 1 }
-        Err(e) => { eprintln!("pithio: config {config} is not valid JSON: {e}"); return 1 }
+        Ok(_) => {
+            eprintln!("pithio: config {config} is not a JSON object");
+            return 1;
+        }
+        Err(e) => {
+            eprintln!("pithio: config {config} is not valid JSON: {e}");
+            return 1;
+        }
     };
     let mut gw = match Gateway::new(&cfg, raw.trim_start_matches('\u{feff}')) {
         Ok(g) => g,
-        Err(e) => { eprintln!("pithio: {e}"); return 1 }
+        Err(e) => {
+            eprintln!("pithio: {e}");
+            return 1;
+        }
     };
     gw.store.cleanup();
     gw.connect();
@@ -712,7 +836,10 @@ pub fn serve(config: &str) -> i32 {
         let msg: Value = match serde_json::from_slice(&line) {
             Ok(m) => m,
             Err(e) => {
-                respond(&out, &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("Parse error: {e}")}}));
+                respond(
+                    &out,
+                    &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("Parse error: {e}")}}),
+                );
                 continue;
             }
         };
@@ -723,9 +850,16 @@ pub fn serve(config: &str) -> i32 {
         match method.as_str() {
             "initialize" => {
                 let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
-                let version = if PROTOCOL_VERSIONS.contains(&asked) { asked } else { PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.len() - 1] };
-                respond(&out, &ok(json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}},
-                                          "serverInfo": {"name": "pithio", "version": env!("CARGO_PKG_VERSION")}})));
+                let version = if PROTOCOL_VERSIONS.contains(&asked) {
+                    asked
+                } else {
+                    PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.len() - 1]
+                };
+                respond(
+                    &out,
+                    &ok(json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}},
+                                          "serverInfo": {"name": "pithio", "version": env!("CARGO_PKG_VERSION")}})),
+                );
             }
             "ping" => respond(&out, &ok(json!({}))),
             "tools/list" => respond(&out, &ok(gw.tools())),
@@ -733,12 +867,17 @@ pub fn serve(config: &str) -> i32 {
                 let (gw, out) = (gw.clone(), out.clone());
                 std::thread::spawn(move || {
                     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gw.call(name, params.get("arguments"))))
-                        .unwrap_or_else(|_| text_result("pithio: internal error while processing this result", true));
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        gw.call(name, params.get("arguments"))
+                    }))
+                    .unwrap_or_else(|_| text_result("pithio: internal error while processing this result", true));
                     respond(&out, &json!({"jsonrpc": "2.0", "id": id, "result": result}));
                 });
             }
-            _ => respond(&out, &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}})),
+            _ => respond(
+                &out,
+                &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
+            ),
         }
     }
     gw.shutdown();
@@ -747,7 +886,11 @@ pub fn serve(config: &str) -> i32 {
 
 /// `pithio init [--config FILE]`: write a starter config and print how to connect a client.
 pub fn init(path: &std::path::Path) -> i32 {
-    let path = &PathBuf::from(if cfg!(windows) { path.display().to_string().replace('/', "\\") } else { path.display().to_string() });
+    let path = &PathBuf::from(if cfg!(windows) {
+        path.display().to_string().replace('/', "\\")
+    } else {
+        path.display().to_string()
+    });
     if path.exists() {
         println!("config already exists: {} (left unchanged)", path.display());
     } else {
@@ -756,8 +899,8 @@ pub fn init(path: &std::path::Path) -> i32 {
             "settings": {"min_tokens": 300, "max_items": 30, "max_rows": 50, "preview_chars": 800},
             "servers": {"fetch": {"command": "uvx", "args": ["mcp-server-fetch"]}},
             "_help": "Add each connector you use under 'servers' exactly as you would in your AI client's MCP config \
-({command, args, env} for local servers, {url} for remote ones), then remove them from the client: the client only \
-needs pithio. Their tools appear as '<name>__<tool>'."
+        ({command, args, env} for local servers, {url} for remote ones), then remove them from the client: the client only \
+        needs pithio. Their tools appear as '<name>__<tool>'."
         });
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -808,11 +951,14 @@ mod tests {
                            "items": {"type": "array", "items": {"type": "string", "description": "x"}},
                            "u": {"anyOf": [{"type": "string", "description": "s"}, {"type": "null"}]}},
             "required": ["description"], "additionalProperties": false});
-        assert_eq!(bare_schema(&s), json!({"type": "object",
+        assert_eq!(
+            bare_schema(&s),
+            json!({"type": "object",
             "properties": {"description": {"type": "string"}, "mode": {"enum": ["a", "b"], "default": "a"},
                            "items": {"type": "array", "items": {"type": "string"}},
                            "u": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
-            "required": ["description"], "additionalProperties": false}));
+            "required": ["description"], "additionalProperties": false})
+        );
     }
 
     #[test]

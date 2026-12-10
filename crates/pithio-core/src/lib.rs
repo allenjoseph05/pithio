@@ -3,35 +3,15 @@
 
 pub mod api;
 pub mod audit;
-pub mod bill;
-pub mod bm25;
-pub mod cfgframe;
-pub mod cmdout;
-pub mod codeview;
 pub mod detect;
-pub mod fields;
-pub mod frame;
-pub mod doctree;
-pub mod embed;
+pub mod error;
+pub mod formats;
 pub mod hook;
-pub mod html;
-pub mod meter;
 pub mod pipeline;
-pub mod prose;
 pub mod query;
-pub mod rerun;
-pub mod csv;
-pub mod json;
-pub mod num;
-pub mod text;
-pub mod value;
-pub mod safety;
-pub mod search;
-pub mod shape;
-pub mod structure;
+pub mod select;
 pub mod store;
-pub mod tabula;
-pub mod tokens;
+pub mod usage;
 
 /// Compress one tool result with the engine defaults. If recovery storage or
 /// the handler fails, callers can still deliver the original to their reader.

@@ -1,10 +1,10 @@
 //! User-facing commands: hook, more, stats, init --agent claude-code.
 
+use pithio_core::formats::json::{self, Val};
 use pithio_core::hook;
-use pithio_core::meter::Meter;
 use pithio_core::pipeline::Settings;
-use pithio_core::json::{self, Val};
 use pithio_core::store::Store;
+use pithio_core::usage::meter::Meter;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,8 +14,21 @@ pub fn home() -> PathBuf {
 
 /// The apps pithio records and can pause one by one: the name each one's outputs carry in the savings log.
 /// MCP servers behind the gateway are paused together as `mcp`; `shell` is `pithio run` typed by hand or from a rules file.
-pub const APPS: &[&str] = &["claude-code", "codex", "cursor", "copilot", "gemini-cli", "droid", "devin", "vibe", "pi",
-                             "opencode", "hermes", "mcp", "shell"];
+pub const APPS: &[&str] = &[
+    "claude-code",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini-cli",
+    "droid",
+    "devin",
+    "vibe",
+    "pi",
+    "opencode",
+    "hermes",
+    "mcp",
+    "shell",
+];
 
 fn pause_file(app: Option<&str>) -> PathBuf {
     match app {
@@ -46,8 +59,11 @@ pub fn set_paused(app: Option<&str>, on: bool) -> std::io::Result<()> {
     let file = pause_file(app);
     if on {
         std::fs::create_dir_all(home())?;
-        std::fs::write(file, b"paused with `pithio off`; `pithio on` resumes
-")
+        std::fs::write(
+            file,
+            b"paused with `pithio off`; `pithio on` resumes
+",
+        )
     } else {
         match std::fs::remove_file(file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -58,7 +74,8 @@ pub fn set_paused(app: Option<&str>, on: bool) -> std::io::Result<()> {
 
 fn on_path(name: &str) -> bool {
     let exts: Vec<String> = if cfg!(windows) { vec![".exe".into(), ".cmd".into(), "".into()] } else { vec!["".into()] };
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| exts.iter().any(|e| d.join(format!("{name}{e}")).is_file())))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| exts.iter().any(|e| d.join(format!("{name}{e}")).is_file())))
 }
 
 /// How the agent should call recovery: `pithio more` when on PATH, else this binary's full path.
@@ -82,19 +99,62 @@ pub fn settings() -> Settings {
 
 /// Overlay `settings` keys from a config file onto `s` (unknown keys and wrong types are ignored).
 pub fn apply_settings<'a>(mut s: Settings, st: impl Iterator<Item = (&'a String, &'a Val)>) -> Settings {
-    let int = |v: &Val| match v { Val::Int(x) => x.parse::<usize>().ok(), _ => None };
+    let int = |v: &Val| match v {
+        Val::Int(x) => x.parse::<usize>().ok(),
+        _ => None,
+    };
     for (k, v) in st {
         match k.as_str() {
-            "min_tokens" => if let Some(x) = int(v) { s.min_tokens = x },
-            "max_items" => if let Some(x) = int(v) { s.max_items = x },
-            "preview_chars" => if let Some(x) = int(v) { s.preview_chars = x },
-            "max_rows" => if let Some(x) = int(v) { s.max_rows = x },
-            "full_view_tokens" => if let Some(x) = int(v) { s.full_view_tokens = x },
-            "prose_min_tokens" => if let Some(x) = int(v) { s.prose_min_tokens = x },
-            "shape" => if let Val::Bool(b) = v { s.shape = *b },
-            "prose" => if let Val::Bool(b) = v { s.prose = *b },
-            "html_links" => if let Val::Bool(b) = v { s.html_links = *b },
-            "prose_keep" => if let Val::Float(f) = v { s.prose_keep = *f },
+            "min_tokens" => {
+                if let Some(x) = int(v) {
+                    s.min_tokens = x
+                }
+            }
+            "max_items" => {
+                if let Some(x) = int(v) {
+                    s.max_items = x
+                }
+            }
+            "preview_chars" => {
+                if let Some(x) = int(v) {
+                    s.preview_chars = x
+                }
+            }
+            "max_rows" => {
+                if let Some(x) = int(v) {
+                    s.max_rows = x
+                }
+            }
+            "full_view_tokens" => {
+                if let Some(x) = int(v) {
+                    s.full_view_tokens = x
+                }
+            }
+            "prose_min_tokens" => {
+                if let Some(x) = int(v) {
+                    s.prose_min_tokens = x
+                }
+            }
+            "shape" => {
+                if let Val::Bool(b) = v {
+                    s.shape = *b
+                }
+            }
+            "prose" => {
+                if let Val::Bool(b) = v {
+                    s.prose = *b
+                }
+            }
+            "html_links" => {
+                if let Val::Bool(b) = v {
+                    s.html_links = *b
+                }
+            }
+            "prose_keep" => {
+                if let Val::Float(f) = v {
+                    s.prose_keep = *f
+                }
+            }
             _ => {}
         }
     }
@@ -112,7 +172,9 @@ fn hook_main() -> i32 {
         if paused_for("claude-code") {
             return;
         }
-        if let (Ok(dir), false) = (std::env::var("PITHIO_HOOK_RECORD"), pithio_core::safety::sensitive_event(&raw)) {
+        if let (Ok(dir), false) =
+            (std::env::var("PITHIO_HOOK_RECORD"), pithio_core::pipeline::safety::sensitive_event(&raw))
+        {
             let _ = std::fs::create_dir_all(&dir);
             let name = &Store::handle(&raw)[..12];
             let _ = std::fs::write(PathBuf::from(dir).join(format!("{name}.json")), raw.as_bytes());
@@ -131,8 +193,14 @@ fn hook_main() -> i32 {
             let _ = std::io::stdout().write_all(r.as_bytes());
         }
     });
-    let _ = result;
+    if result.is_err() {
+        record_panic("claude-code");
+    }
     0
+}
+
+pub(crate) fn record_panic(agent: &str) {
+    let _ = std::panic::catch_unwind(|| Meter::new(&home()).record(agent, "?", 0, 0, "panic", None));
 }
 
 fn q_main(args: &[&str]) -> i32 {
@@ -144,17 +212,26 @@ fn q_main(args: &[&str]) -> i32 {
         return q_batch(file);
     }
     if let ["--file", path, rest @ ..] = args {
-        let Ok(text) = std::fs::read_to_string(path) else { println!("error: cannot read {path}"); return 1 };
-        let frames = match pithio_core::frame::frames_for(&text) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            println!("error: cannot read {path}");
+            return 1;
+        };
+        let frames = match pithio_core::query::frame::frames_for(&text) {
             Ok(f) => f,
-            Err(e) => { println!("error: {e}"); return 1; }
+            Err(e) => {
+                println!("error: {e}");
+                return 1;
+            }
         };
         let out = if rest.is_empty() {
-            pithio_core::frame::describe(&frames, &format!("--file {path}"), pithio_core::store::RECOVERY_CHARS)
+            pithio_core::query::frame::describe(&frames, &format!("--file {path}"), pithio_core::store::RECOVERY_CHARS)
         } else {
             match pithio_core::query::run(&frames, &rest.join(" ")) {
                 Ok(a) => pithio_core::query::render(&frames, &a, pithio_core::store::RECOVERY_CHARS),
-                Err(e) => { println!("error: {e}"); return 1; }
+                Err(e) => {
+                    println!("error: {e}");
+                    return 1;
+                }
             }
         };
         println!("{out}");
@@ -163,14 +240,15 @@ fn q_main(args: &[&str]) -> i32 {
     #[cfg(feature = "dev")]
     if let ["--dump", file] = args {
         let Ok(text) = std::fs::read_to_string(file) else { return 1 };
-        let Ok(frames) = pithio_core::frame::frames_for(&text) else { return 0 };
+        let Ok(frames) = pithio_core::query::frame::frames_for(&text) else { return 0 };
         let mut out = String::new();
         for f in &frames {
             let cols: Vec<&str> = f.columns.iter().map(|c| c.name.as_str()).collect();
             for (r, a) in f.rows.iter().zip(&f.addresses) {
-                let row: Vec<String> = r.iter().map(pithio_core::frame::cell_text).collect();
+                let row: Vec<String> = r.iter().map(pithio_core::query::frame::cell_text).collect();
                 out += &serde_json::json!({"frame": f.name, "source": f.source, "columns": cols, "row": row, "at": a,
-                                           "partial": f.partial}).to_string();
+                                           "partial": f.partial})
+                .to_string();
                 out.push('\n');
             }
         }
@@ -179,10 +257,18 @@ fn q_main(args: &[&str]) -> i32 {
     #[cfg(feature = "dev")]
     if let ["--verify", file] = args {
         let Ok(text) = std::fs::read_to_string(file) else { return 1 };
-        let Ok(frames) = pithio_core::frame::frames_for(&text) else { println!("no frames"); return 0 };
+        let Ok(frames) = pithio_core::query::frame::frames_for(&text) else {
+            println!("no frames");
+            return 0;
+        };
         for f in &frames {
-            for (a, c, got, want) in pithio_core::frame::mismatches(f, &text, 6) {
-                println!("{} | {a} | {c} | frame: {} | original: {}", f.name, got.chars().take(60).collect::<String>(), want.chars().take(60).collect::<String>());
+            for (a, c, got, want) in pithio_core::query::frame::mismatches(f, &text, 6) {
+                println!(
+                    "{} | {a} | {c} | frame: {} | original: {}",
+                    f.name,
+                    got.chars().take(60).collect::<String>(),
+                    want.chars().take(60).collect::<String>()
+                );
             }
         }
         return 0;
@@ -193,10 +279,12 @@ fn q_main(args: &[&str]) -> i32 {
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return 1 };
             let t0 = std::time::Instant::now();
-            let mut r = match pithio_core::frame::frames_for(v["text"].as_str().unwrap_or("")) {
-                Ok(f) => serde_json::json!({"source": f[0].source, "rows": f[0].rows.len(), "columns": f[0].columns.len(),
+            let mut r = match pithio_core::query::frame::frames_for(v["text"].as_str().unwrap_or("")) {
+                Ok(f) => {
+                    serde_json::json!({"source": f[0].source, "rows": f[0].rows.len(), "columns": f[0].columns.len(),
                                             "partial": f[0].partial.is_some(), "frames": f.len(), "why": f.iter().filter_map(|x| x.partial.clone()).collect::<Vec<_>>(),
-                                            "headed": f[0].columns.first().is_some_and(|c| c.name != "f1")}),
+                                            "headed": f[0].columns.first().is_some_and(|c| c.name != "f1")})
+                }
                 Err(_) => serde_json::json!({"source": null}),
             };
             r["ms"] = serde_json::json!(t0.elapsed().as_millis() as u64);
@@ -207,7 +295,10 @@ fn q_main(args: &[&str]) -> i32 {
     let (handle, query) = match args {
         [h] => (*h, None),
         [h, rest @ ..] if !rest.is_empty() => (*h, Some(rest.join(" "))),
-        _ => { eprintln!("{USAGE}"); return 2; }
+        _ => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
     };
     let h = home();
     let Ok(store) = Store::new(&h) else { return 1 };
@@ -217,7 +308,10 @@ fn q_main(args: &[&str]) -> i32 {
             println!("{out}");
             0
         }
-        Err(e) => { println!("error: {e}"); 1 }
+        Err(e) => {
+            println!("error: {e}");
+            1
+        }
     }
 }
 
@@ -233,8 +327,13 @@ fn grep_main(args: &[&str]) -> i32 {
         Some(h) => h,
         None => {
             let Ok(store) = Store::new(&home()) else { return 1 };
-            let Some((h, _, _)) = store.originals().into_iter().next() else { println!("error: no stored output; name a handle"); return 1 };
-            println!("(no handle given: searching the newest stored output, handle {h}; name a handle to search another)");
+            let Some((h, _, _)) = store.originals().into_iter().next() else {
+                println!("error: no stored output; name a handle");
+                return 1;
+            };
+            println!(
+                "(no handle given: searching the newest stored output, handle {h}; name a handle to search another)"
+            );
             h
         }
     };
@@ -242,8 +341,14 @@ fn grep_main(args: &[&str]) -> i32 {
     if joined.split('|').filter(|p| !p.trim().is_empty()).count() > 1 {
         let Ok(store) = Store::new(&home()) else { return 1 };
         return match store.search(&handle, &joined) {
-            Ok(found) => { println!("{found}"); 0 }
-            Err(message) => { println!("{message}"); 1 }
+            Ok(found) => {
+                println!("{found}");
+                0
+            }
+            Err(message) => {
+                println!("{message}");
+                1
+            }
         };
     }
     let query = format!("grep {joined}");
@@ -252,27 +357,66 @@ fn grep_main(args: &[&str]) -> i32 {
 
 #[cfg(feature = "dev")]
 fn q_batch(file: &str) -> i32 {
-    use pithio_core::frame::{Cell, Column, Frame, Ty};
+    use pithio_core::query::frame::{Cell, Column, Frame, Ty};
     let Ok(text) = std::fs::read_to_string(file) else { return 1 };
     let mut out = String::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return 1 };
-        let frames: Vec<Frame> = v["frames"].as_array().into_iter().flatten().map(|f| {
-            let columns: Vec<Column> = f["columns"].as_array().into_iter().flatten().map(|c| Column {
-                name: c["name"].as_str().unwrap_or("").to_string(),
-                ty: match c["type"].as_str() { Some("number") => Ty::Number, Some("bool") => Ty::Bool, _ => Ty::Text },
-                derived: false,
-            }).collect();
-            let rows = f["rows"].as_array().into_iter().flatten().map(|r| r.as_array().into_iter().flatten().map(|x| match x {
-                serde_json::Value::Null => Cell::Null,
-                serde_json::Value::Bool(b) => Cell::Bool(*b),
-                serde_json::Value::Number(n) => n.as_i64().map(Cell::Int).unwrap_or_else(|| Cell::Real(n.as_f64().unwrap_or(0.0))),
-                serde_json::Value::String(s) => Cell::Text(s.clone()),
-                other => Cell::Text(other.to_string()),
-            }).collect()).collect();
-            let addresses = f["addresses"].as_array().into_iter().flatten().map(|a| a.as_str().unwrap_or("").to_string()).collect();
-            Frame { name: f["name"].as_str().unwrap_or("$").to_string(), columns, rows, addresses, partial: None, source: "test" }
-        }).collect();
+        let frames: Vec<Frame> = v["frames"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                let columns: Vec<Column> = f["columns"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| Column {
+                        name: c["name"].as_str().unwrap_or("").to_string(),
+                        ty: match c["type"].as_str() {
+                            Some("number") => Ty::Number,
+                            Some("bool") => Ty::Bool,
+                            _ => Ty::Text,
+                        },
+                        derived: false,
+                    })
+                    .collect();
+                let rows = f["rows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| {
+                        r.as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|x| match x {
+                                serde_json::Value::Null => Cell::Null,
+                                serde_json::Value::Bool(b) => Cell::Bool(*b),
+                                serde_json::Value::Number(n) => {
+                                    n.as_i64().map(Cell::Int).unwrap_or_else(|| Cell::Real(n.as_f64().unwrap_or(0.0)))
+                                }
+                                serde_json::Value::String(s) => Cell::Text(s.clone()),
+                                other => Cell::Text(other.to_string()),
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let addresses = f["addresses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|a| a.as_str().unwrap_or("").to_string())
+                    .collect();
+                Frame {
+                    name: f["name"].as_str().unwrap_or("$").to_string(),
+                    columns,
+                    rows,
+                    addresses,
+                    partial: None,
+                    source: "test",
+                }
+            })
+            .collect();
         let r = match pithio_core::query::run(&frames, v["query"].as_str().unwrap_or("")) {
             Ok(a) => serde_json::json!({
                 "rows": a.rows.iter().map(|r| r.iter().map(|c| match c {
@@ -289,13 +433,20 @@ fn q_batch(file: &str) -> i32 {
         out += &r.to_string();
         out.push('\n');
     }
-    if std::io::stdout().write_all(out.as_bytes()).is_ok() { 0 } else { 1 }
+    if std::io::stdout().write_all(out.as_bytes()).is_ok() {
+        0
+    } else {
+        1
+    }
 }
 
 fn more_main(args: &[&str]) -> i32 {
     const USAGE: &str = "usage: pithio more HANDLE [--start N --lines M | --record KEY VALUE [--field NAME]... | --item K [--field NAME]... | --grep TEXT | --about TEXT]
        (--record and --item take --path '$.a[0].b' for a list inside the data)";
-    let Some((handle, mut rest)) = args.split_first() else { eprintln!("{USAGE}"); return 2 };
+    let Some((handle, mut rest)) = args.split_first() else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
     let mut start = 1usize;
     let mut lines = 200usize;
     let mut record = None;
@@ -307,21 +458,56 @@ fn more_main(args: &[&str]) -> i32 {
     let mut path = None;
     while !rest.is_empty() {
         rest = match rest {
-            ["--start", n, tail @ ..] => { start = n.parse().unwrap_or(1); paged = true; tail }
-            ["--lines", n, tail @ ..] => { lines = n.parse().unwrap_or(200); paged = true; tail }
-            ["--record", key, value, tail @ ..] if record.is_none() => { record = Some((*key, *value)); tail }
-            ["--field", name, tail @ ..] => { field.push(*name); tail }
-            ["--grep", q, tail @ ..] if grep.is_none() => { grep = Some(*q); tail }
-            ["--about", q, tail @ ..] if about.is_none() => { about = Some(*q); tail }
-            ["--path", p, tail @ ..] if path.is_none() => { path = Some(*p); tail }
+            ["--start", n, tail @ ..] => {
+                start = n.parse().unwrap_or(1);
+                paged = true;
+                tail
+            }
+            ["--lines", n, tail @ ..] => {
+                lines = n.parse().unwrap_or(200);
+                paged = true;
+                tail
+            }
+            ["--record", key, value, tail @ ..] if record.is_none() => {
+                record = Some((*key, *value));
+                tail
+            }
+            ["--field", name, tail @ ..] => {
+                field.push(*name);
+                tail
+            }
+            ["--grep", q, tail @ ..] if grep.is_none() => {
+                grep = Some(*q);
+                tail
+            }
+            ["--about", q, tail @ ..] if about.is_none() => {
+                about = Some(*q);
+                tail
+            }
+            ["--path", p, tail @ ..] if path.is_none() => {
+                path = Some(*p);
+                tail
+            }
             ["--item", k, tail @ ..] if item.is_none() => match k.parse::<usize>() {
-                Ok(k) => { item = Some(k); tail }
-                Err(_) => { eprintln!("{USAGE}"); return 2; }
+                Ok(k) => {
+                    item = Some(k);
+                    tail
+                }
+                Err(_) => {
+                    eprintln!("{USAGE}");
+                    return 2;
+                }
             },
-            _ => { eprintln!("{USAGE}"); return 2; }
+            _ => {
+                eprintln!("{USAGE}");
+                return 2;
+            }
         };
     }
-    let modes = [record.is_some(), item.is_some(), grep.is_some(), about.is_some(), paged && about.is_none()].iter().filter(|&&m| m).count();
+    let modes = [record.is_some(), item.is_some(), grep.is_some(), about.is_some(), paged && about.is_none()]
+        .iter()
+        .filter(|&&m| m)
+        .count();
     if modes > 1 || (record.is_none() && item.is_none() && (!field.is_empty() || path.is_some())) {
         eprintln!("{USAGE}");
         return 2;
@@ -332,39 +518,70 @@ fn more_main(args: &[&str]) -> i32 {
         return match store.about(handle, q) {
             Ok(text) => {
                 Meter::new(&h).recovery(handle);
-                if std::io::stdout().write_all(text.as_bytes()).is_ok() { 0 } else { 1 }
+                if std::io::stdout().write_all(text.as_bytes()).is_ok() {
+                    0
+                } else {
+                    1
+                }
             }
-            Err(message) => { println!("{message}"); 1 }
+            Err(message) => {
+                println!("{message}");
+                1
+            }
         };
     }
     if let Some(q) = grep {
         return match store.search(handle, q) {
             Ok(text) => {
                 Meter::new(&h).recovery(handle);
-                if std::io::stdout().write_all(text.as_bytes()).is_ok() { 0 } else { 1 }
+                if std::io::stdout().write_all(text.as_bytes()).is_ok() {
+                    0
+                } else {
+                    1
+                }
             }
-            Err(message) => { println!("{message}"); 1 }
+            Err(message) => {
+                println!("{message}");
+                1
+            }
         };
     }
     if let Some(k) = item {
         return match store.item_in(handle, path, k, &field) {
             Ok(text) => {
                 Meter::new(&h).recovery(handle);
-                if std::io::stdout().write_all(text.as_bytes()).is_ok() { 0 } else { 1 }
+                if std::io::stdout().write_all(text.as_bytes()).is_ok() {
+                    0
+                } else {
+                    1
+                }
             }
-            Err(message) => { println!("{message}"); 1 }
+            Err(message) => {
+                println!("{message}");
+                1
+            }
         };
     }
     if let Some((key, value)) = record {
         return match store.lookup_in(handle, path, key, value, &field) {
             Ok(text) => {
                 Meter::new(&h).recovery(handle);
-                if std::io::stdout().write_all(text.as_bytes()).is_ok() { 0 } else { 1 }
+                if std::io::stdout().write_all(text.as_bytes()).is_ok() {
+                    0
+                } else {
+                    1
+                }
             }
-            Err(message) => { println!("{message}"); 1 }
+            Err(message) => {
+                println!("{message}");
+                1
+            }
         };
     }
-    let Some(text) = store.get(handle, start, lines) else { println!("unknown or expired handle"); return 1 };
+    let Some(text) = store.get(handle, start, lines) else {
+        println!("{}", store.absent(handle));
+        return 1;
+    };
     if start == 1 {
         Meter::new(&h).recovery(handle);
     }
@@ -382,9 +599,16 @@ fn init_claude_code(args: &[&str]) -> i32 {
     if !args.contains(&"--write") {
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "pithio".into());
         let (entry, _) = claude_entries(&exe);
-        println!("Add this to {} (merge with any existing \"hooks\" and \"permissions\"), or rerun with --write:\n", target.display());
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"hooks": {"PostToolUse": [entry]},
-                                                                       "permissions": {"allow": more_rules(&exe)}})).unwrap());
+        println!(
+            "Add this to {} (merge with any existing \"hooks\" and \"permissions\"), or rerun with --write:\n",
+            target.display()
+        );
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({"hooks": {"PostToolUse": [entry]},
+                                                                       "permissions": {"allow": more_rules(&exe)}}))
+            .unwrap()
+        );
         return 0;
     }
     match claude_install(&target) {
@@ -395,14 +619,19 @@ fn init_claude_code(args: &[&str]) -> i32 {
             println!("wrote pithio hook to {}. Restart Claude Code. See savings: pithio stats", target.display());
             0
         }
-        Err(e) => { eprintln!("{e}"); 1 }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
     }
 }
 
 fn claude_entries(exe: &str) -> (serde_json::Value, serde_json::Value) {
     let quoted = |sub: &str| if exe.contains(' ') { format!("\"{exe}\" {sub}") } else { format!("{exe} {sub}") };
-    (serde_json::json!({"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": quoted("hook"), "timeout": 30}]}),
-     serde_json::json!({"hooks": [{"type": "command", "command": quoted("session-hook"), "timeout": 10}]}))
+    (
+        serde_json::json!({"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": quoted("hook"), "timeout": 30}]}),
+        serde_json::json!({"hooks": [{"type": "command", "command": quoted("session-hook"), "timeout": 10}]}),
+    )
 }
 
 fn drop_pithio_hooks(groups: &mut Vec<serde_json::Value>) -> usize {
@@ -430,26 +659,51 @@ pub fn claude_install(target: &Path) -> Result<Option<PathBuf>, String> {
     if target.exists() {
         let text = std::fs::read_to_string(target).map_err(|_| format!("cannot read {}", target.display()))?;
         let body = match text.strip_prefix('\u{feff}') {
-            Some(rest) => { bom = "\u{feff}"; rest }
+            Some(rest) => {
+                bom = "\u{feff}";
+                rest
+            }
             None => text.as_str(),
         };
-        cfg = serde_json::from_str(body).map_err(|_| format!("{} is not valid JSON; left unchanged", target.display()))?;
+        cfg = serde_json::from_str(body)
+            .map_err(|_| format!("{} is not valid JSON; left unchanged", target.display()))?;
         existing = Some(text);
     }
-    let unchanged = |what: &str| format!("{}: {what}; left unchanged. Add the hook by hand (pithio init --agent claude-code prints it).", target.display());
+    let unchanged = |what: &str| {
+        format!(
+            "{}: {what}; left unchanged. Add the hook by hand (pithio init --agent claude-code prints it).",
+            target.display()
+        )
+    };
     let top = cfg.as_object_mut().ok_or_else(|| unchanged("top level is not a JSON object"))?;
-    let hooks = top.entry("hooks").or_insert(serde_json::json!({})).as_object_mut().ok_or_else(|| unchanged("\"hooks\" is not an object"))?;
-    let post = hooks.entry("PostToolUse").or_insert(serde_json::json!([])).as_array_mut()
+    let hooks = top
+        .entry("hooks")
+        .or_insert(serde_json::json!({}))
+        .as_object_mut()
+        .ok_or_else(|| unchanged("\"hooks\" is not an object"))?;
+    let post = hooks
+        .entry("PostToolUse")
+        .or_insert(serde_json::json!([]))
+        .as_array_mut()
         .ok_or_else(|| unchanged("\"hooks.PostToolUse\" is not a list"))?;
     drop_pithio_hooks(post);
     post.push(entry);
-    let ss = hooks.entry("SessionStart").or_insert(serde_json::json!([])).as_array_mut()
+    let ss = hooks
+        .entry("SessionStart")
+        .or_insert(serde_json::json!([]))
+        .as_array_mut()
         .ok_or_else(|| unchanged("\"hooks.SessionStart\" is not a list"))?;
     drop_pithio_hooks(ss);
     ss.push(session);
-    let perms = top.entry("permissions").or_insert(serde_json::json!({})).as_object_mut()
+    let perms = top
+        .entry("permissions")
+        .or_insert(serde_json::json!({}))
+        .as_object_mut()
         .ok_or_else(|| unchanged("\"permissions\" is not an object"))?;
-    let list = perms.entry("allow").or_insert(serde_json::json!([])).as_array_mut()
+    let list = perms
+        .entry("allow")
+        .or_insert(serde_json::json!([]))
+        .as_array_mut()
         .ok_or_else(|| unchanged("\"permissions.allow\" is not a list"))?;
     for rule in more_rules(&exe) {
         if !list.iter().any(|r| r.as_str() == Some(rule.as_str())) {
@@ -473,7 +727,10 @@ pub fn claude_install(target: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 fn claude_without(text: &str, target: &Path) -> Result<Option<String>, String> {
-    let (bom, body) = match text.strip_prefix('\u{feff}') { Some(rest) => ("\u{feff}", rest), None => ("", text) };
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
+    };
     let mut cfg = serde_json::from_str::<serde_json::Value>(body)
         .map_err(|_| format!("{} is not valid JSON; left unchanged", target.display()))?;
     let mut removed = 0;
@@ -492,7 +749,11 @@ fn claude_without(text: &str, target: &Path) -> Result<Option<String>, String> {
     }
     if let Some(list) = cfg.pointer_mut("/permissions/allow").and_then(|l| l.as_array_mut()) {
         let had = list.len();
-        list.retain(|r| !r.as_str().is_some_and(|r| r.contains("pithio") && [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.ends_with(s))));
+        list.retain(|r| {
+            !r.as_str().is_some_and(|r| {
+                r.contains("pithio") && [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.ends_with(s))
+            })
+        });
         removed += had - list.len();
     }
     Ok((removed > 0).then(|| format!("{bom}{}", serde_json::to_string_pretty(&cfg).unwrap())))
@@ -513,24 +774,43 @@ pub fn claude_remove(target: &Path) -> Result<Option<PathBuf>, String> {
 fn uninstall_claude_code(args: &[&str]) -> i32 {
     let target = claude_settings(args);
     if !args.contains(&"--write") {
-        let Ok(text) = std::fs::read_to_string(&target) else { println!("no pithio hook in {}", target.display()); return 0 };
+        let Ok(text) = std::fs::read_to_string(&target) else {
+            println!("no pithio hook in {}", target.display());
+            return 0;
+        };
         return match claude_without(&text, &target) {
             Ok(Some(out)) => {
                 println!("Would remove pithio's hook and its `pithio more` permission rules from {} (rerun with --write). The file would then read:\n\n{out}",
                          target.display());
                 0
             }
-            Ok(None) => { println!("no pithio hook in {}", target.display()); 0 }
-            Err(e) => { eprintln!("{e}"); 1 }
+            Ok(None) => {
+                println!("no pithio hook in {}", target.display());
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
         };
     }
     match claude_remove(&target) {
         Ok(Some(backup)) => {
-            println!("removed pithio from {} (backup: {}). Restart Claude Code to apply.", target.display(), backup.display());
+            println!(
+                "removed pithio from {} (backup: {}). Restart Claude Code to apply.",
+                target.display(),
+                backup.display()
+            );
             0
         }
-        Ok(None) => { println!("no pithio hook in {}", target.display()); 0 }
-        Err(e) => { eprintln!("{e}"); 1 }
+        Ok(None) => {
+            println!("no pithio hook in {}", target.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
     }
 }
 
@@ -543,8 +823,11 @@ pub fn is_pithio_hook(h: &serde_json::Value) -> bool {
 pub fn claude_settings(args: &[&str]) -> PathBuf {
     match args.iter().position(|a| *a == "--project").and_then(|i| args.get(i + 1)) {
         Some(p) => PathBuf::from(p).join(".claude").join("settings.json"),
-        None => PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()))
-            .join(".claude").join("settings.json"),
+        None => PathBuf::from(
+            std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()),
+        )
+        .join(".claude")
+        .join("settings.json"),
     }
 }
 
@@ -562,11 +845,19 @@ fn pause_main(off: bool, rest: &[&str]) -> i32 {
         return 1;
     }
     match (off, app) {
-        (true, None) => println!("pithio is paused: every agent now gets its tools' full output. Resume with `pithio on`."),
-        (true, Some(a)) => println!("pithio is paused for {a}: it gets its tools' full output. Resume with `pithio on --agent {a}`."),
-        (false, None) if !paused_apps().is_empty() => println!("pithio is on (still paused for: {}).", paused_apps().join(", ")),
+        (true, None) => {
+            println!("pithio is paused: every agent now gets its tools' full output. Resume with `pithio on`.")
+        }
+        (true, Some(a)) => {
+            println!("pithio is paused for {a}: it gets its tools' full output. Resume with `pithio on --agent {a}`.")
+        }
+        (false, None) if !paused_apps().is_empty() => {
+            println!("pithio is on (still paused for: {}).", paused_apps().join(", "))
+        }
         (false, None) => println!("pithio is on: long tool output is shortened again."),
-        (false, Some(a)) if paused() => println!("{a} resumed, but pithio is paused for every app; `pithio on` resumes all."),
+        (false, Some(a)) if paused() => {
+            println!("{a} resumed, but pithio is paused for every app; `pithio on` resumes all.")
+        }
         (false, Some(a)) => println!("pithio is on for {a} again."),
     }
     0
@@ -574,8 +865,11 @@ fn pause_main(off: bool, rest: &[&str]) -> i32 {
 
 fn status_main() -> i32 {
     let h = home();
-    let day_ago = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) - 86400;
-    let recent: Vec<_> = Meter::new(&h).records().into_iter().filter(|r| r.t >= day_ago && r.tokens_out < r.tokens_in).collect();
+    let day_ago =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+            - 86400;
+    let recent: Vec<_> =
+        Meter::new(&h).records().into_iter().filter(|r| r.t >= day_ago && r.tokens_out < r.tokens_in).collect();
     let (tin, tout) = recent.iter().fold((0, 0), |(a, b), r| (a + r.tokens_in, b + r.tokens_out));
     if paused() {
         println!("pithio is PAUSED: agents get full output. Resume with `pithio on`.");
@@ -595,9 +889,18 @@ fn filter_main(args: &[&str]) -> i32 {
     let mut rest = args;
     while !rest.is_empty() {
         rest = match rest {
-            ["--agent", a, tail @ ..] if APPS.contains(a) => { agent = a; tail }
-            ["--tool", t, tail @ ..] => { tool = t.to_string(); tail }
-            ["--command", c, tail @ ..] => { command = Some(c.to_string()); tail }
+            ["--agent", a, tail @ ..] if APPS.contains(a) => {
+                agent = a;
+                tail
+            }
+            ["--tool", t, tail @ ..] => {
+                tool = t.to_string();
+                tail
+            }
+            ["--command", c, tail @ ..] => {
+                command = Some(c.to_string());
+                tail
+            }
             _ => {
                 eprintln!("usage: pithio filter --agent {} [--tool NAME] [--command TEXT] < output", APPS.join("|"));
                 return 2;
@@ -611,7 +914,10 @@ fn filter_main(args: &[&str]) -> i32 {
     }
     let out = std::io::stdout();
     let mut out = out.lock();
-    let passthrough = |out: &mut std::io::StdoutLock<'_>, raw: &[u8]| { let _ = out.write_all(raw); 0 };
+    let passthrough = |out: &mut std::io::StdoutLock<'_>, raw: &[u8]| {
+        let _ = out.write_all(raw);
+        0
+    };
     if raw.len() as u64 > MAX || paused_for(agent) {
         return passthrough(&mut out, &raw);
     }
@@ -626,11 +932,19 @@ fn filter_main(args: &[&str]) -> i32 {
         for n in &ctx.notes {
             meter.record(agent, &n.tool, n.tokens_in, n.tokens_out, &n.method, n.handle.as_deref());
         }
-        shortened.map(|s| s.replace("kept locally as handle ", &format!("kept locally; fetch with: {} ", more_command())))
+        shortened
+            .map(|s| s.replace("kept locally as handle ", &format!("kept locally; fetch with: {} ", more_command())))
     });
     match result {
-        Ok(Some(s)) => { let _ = out.write_all(s.as_bytes()); 0 }
-        _ => passthrough(&mut out, &raw),
+        Ok(Some(s)) => {
+            let _ = out.write_all(s.as_bytes());
+            0
+        }
+        Ok(None) => passthrough(&mut out, &raw),
+        Err(_) => {
+            record_panic(agent);
+            passthrough(&mut out, &raw)
+        }
     }
 }
 
@@ -641,7 +955,8 @@ destructive or irreversible actions; write those in full.";
 
 /// The `terse` setting in the config file (off unless set).
 pub fn terse_on() -> bool {
-    std::fs::read_to_string(home().join("config.json")).ok()
+    std::fs::read_to_string(home().join("config.json"))
+        .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok())
         .and_then(|v| v.pointer("/settings/terse").and_then(serde_json::Value::as_bool))
         .unwrap_or(false)
@@ -651,7 +966,8 @@ fn session_hook_main() -> i32 {
     let mut sink = Vec::new();
     let _ = std::io::stdin().take(1 << 20).read_to_end(&mut sink);
     if terse_on() && !paused_for("claude-code") {
-        let reply = serde_json::json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": TERSE}});
+        let reply =
+            serde_json::json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": TERSE}});
         let _ = std::io::stdout().write_all(reply.to_string().as_bytes());
     }
     0
@@ -672,7 +988,11 @@ pub const RULES: &str = "## pithio (shortens long tool output; the full output s
 
 fn more_rules(exe: &str) -> Vec<String> {
     let mut rules = Vec::new();
-    let mut add = |r: String| if !rules.contains(&r) { rules.push(r) };
+    let mut add = |r: String| {
+        if !rules.contains(&r) {
+            rules.push(r)
+        }
+    };
     for sub in ["more", "q", "grep"] {
         add(format!("Bash(pithio {sub}:*)"));
         for form in [exe.to_string(), format!("\"{exe}\""), exe.replace('\\', "/")] {
@@ -693,13 +1013,19 @@ fn forget_main(config: Option<&str>) -> i32 {
         match crate::gateway::store_dir(&cfg.display().to_string()) {
             Ok(d) if std::fs::canonicalize(&d).ok() != std::fs::canonicalize(&h).ok() => dirs.push(d),
             Ok(_) => {}
-            Err(e) => { eprintln!("pithio: {e}"); return 1; }
+            Err(e) => {
+                eprintln!("pithio: {e}");
+                return 1;
+            }
         }
     }
     for d in dirs {
         match Store::new(&d) {
             Ok(s) => println!("removed {} stored originals from {}", s.forget(), s.dir.display()),
-            Err(e) => { eprintln!("pithio: {e}"); return 1; }
+            Err(e) => {
+                eprintln!("pithio: {e}");
+                return 1;
+            }
         }
     }
     0
@@ -721,10 +1047,18 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
         ["copilot-post-hook"] => Some(crate::post_hook::copilot_main()),
         ["gemini-post-hook"] => Some(crate::post_hook::gemini_main()),
         ["gemini-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Gemini)),
-        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "codex"]) => Some(crate::shell_hook::init(crate::shell_hook::Agent::Codex, rest)),
-        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "cursor"]) => Some(crate::shell_hook::init(crate::shell_hook::Agent::Cursor, rest)),
-        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "copilot"]) => Some(crate::shell_hook::init(crate::shell_hook::Agent::Copilot, rest)),
-        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "gemini"]) => Some(crate::shell_hook::init(crate::shell_hook::Agent::Gemini, rest)),
+        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "codex"]) => {
+            Some(crate::shell_hook::init(crate::shell_hook::Agent::Codex, rest))
+        }
+        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "cursor"]) => {
+            Some(crate::shell_hook::init(crate::shell_hook::Agent::Cursor, rest))
+        }
+        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "copilot"]) => {
+            Some(crate::shell_hook::init(crate::shell_hook::Agent::Copilot, rest))
+        }
+        ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "gemini"]) => {
+            Some(crate::shell_hook::init(crate::shell_hook::Agent::Gemini, rest))
+        }
         ["hook", ..] => Some(hook_main()),
         ["more", rest @ ..] => Some(more_main(rest)),
         ["q", rest @ ..] => Some(q_main(rest)),
@@ -738,34 +1072,65 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
         ["off", rest @ ..] => Some(pause_main(true, rest)),
         ["on", rest @ ..] => Some(pause_main(false, rest)),
         ["status"] => Some(status_main()),
-        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "claude-code"]) => Some(uninstall_claude_code(rest)),
-        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "codex"]) => Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Codex, rest)),
-        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "cursor"]) => Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Cursor, rest)),
-        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "copilot"]) => Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Copilot, rest)),
-        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "gemini"]) => Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Gemini, rest)),
-        ["rules"] => { print!("{RULES}"); Some(0) }
+        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "claude-code"]) => {
+            Some(uninstall_claude_code(rest))
+        }
+        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "codex"]) => {
+            Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Codex, rest))
+        }
+        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "cursor"]) => {
+            Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Cursor, rest))
+        }
+        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "copilot"]) => {
+            Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Copilot, rest))
+        }
+        ["uninstall", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "gemini"]) => {
+            Some(crate::shell_hook::uninstall(crate::shell_hook::Agent::Gemini, rest))
+        }
+        ["rules"] => {
+            print!("{RULES}");
+            Some(0)
+        }
         ["filter", rest @ ..] => Some(filter_main(rest)),
         ["session-hook", ..] => Some(session_hook_main()),
         ["droid-hook"] => Some(crate::hook_agents::hook("droid")),
         ["devin-hook"] => Some(crate::hook_agents::hook("devin")),
         ["vibe-hook"] => Some(crate::hook_agents::hook("vibe")),
-        ["init", rest @ ..] if agent_arg(rest).is_some_and(|a| crate::hook_agents::AGENTS.contains(&a)) => Some(crate::hook_agents::init(rest)),
-        ["uninstall", rest @ ..] if agent_arg(rest).is_some_and(|a| crate::hook_agents::AGENTS.contains(&a)) => Some(crate::hook_agents::uninstall(rest)),
+        ["init", rest @ ..] if agent_arg(rest).is_some_and(|a| crate::hook_agents::AGENTS.contains(&a)) => {
+            Some(crate::hook_agents::init(rest))
+        }
+        ["uninstall", rest @ ..] if agent_arg(rest).is_some_and(|a| crate::hook_agents::AGENTS.contains(&a)) => {
+            Some(crate::hook_agents::uninstall(rest))
+        }
         ["init", rest @ ..] if agent_arg(rest).is_some_and(crate::plugins::known) => Some(crate::plugins::init(rest)),
-        ["uninstall", rest @ ..] if agent_arg(rest).is_some_and(crate::plugins::known) => Some(crate::plugins::uninstall(rest)),
+        ["uninstall", rest @ ..] if agent_arg(rest).is_some_and(crate::plugins::known) => {
+            Some(crate::plugins::uninstall(rest))
+        }
         ["forget"] => Some(forget_main(None)),
         ["forget", "--config", config] => Some(forget_main(Some(config))),
-        ["stats"] => { println!("{}", Meter::new(&home()).summary()); Some(0) }
+        ["stats"] => {
+            println!("{}", Meter::new(&home()).summary());
+            Some(0)
+        }
         ["stats", "--config", config] => match crate::gateway::store_dir(config) {
-            Ok(root) => { println!("{}", Meter::new(&root).summary()); Some(0) }
-            Err(e) => { eprintln!("pithio: {e}"); Some(1) }
+            Ok(root) => {
+                println!("{}", Meter::new(&root).summary());
+                Some(0)
+            }
+            Err(e) => {
+                eprintln!("pithio: {e}");
+                Some(1)
+            }
         },
         ["init"] => Some(crate::gateway::init(&crate::gateway::default_config())),
         ["init", "--config", config] => Some(crate::gateway::init(std::path::Path::new(config))),
         ["serve"] => Some(crate::gateway::serve(&crate::gateway::default_config().display().to_string())),
         ["serve", "--config", config] => Some(crate::gateway::serve(config)),
         ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "claude-code"]) => Some(init_claude_code(rest)),
-        ["--version"] | ["-V"] => { println!("pithio {}", env!("CARGO_PKG_VERSION")); Some(0) }
+        ["--version"] | ["-V"] => {
+            println!("pithio {}", env!("CARGO_PKG_VERSION"));
+            Some(0)
+        }
         _ => None,
     }
 }
@@ -791,19 +1156,30 @@ mod tests {
 
     #[test]
     fn init_keeps_user_settings_order_and_hooks() {
-        let (code, text, _d) = init_with(Some(r#"{"permissions":{"allow":["Bash(ls)"]},"env":{"A":"1"},"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"},{"type":"command","command":"old/pithio hook"}]}]}}"#));
+        let (code, text, _d) = init_with(Some(
+            r#"{"permissions":{"allow":["Bash(ls)"]},"env":{"A":"1"},"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint.sh"},{"type":"command","command":"old/pithio hook"}]}]}}"#,
+        ));
         assert_eq!(code, 0);
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["permissions", "env", "hooks"]);
-        let cmds: Vec<&str> = v["hooks"]["PostToolUse"].as_array().unwrap().iter()
-            .flat_map(|g| g["hooks"].as_array().unwrap()).map(|h| h["command"].as_str().unwrap()).collect();
+        let cmds: Vec<&str> = v["hooks"]["PostToolUse"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["hooks"].as_array().unwrap())
+            .map(|h| h["command"].as_str().unwrap())
+            .collect();
         assert_eq!(cmds.len(), 2);
         assert_eq!(cmds[0], "lint.sh");
         assert!(cmds[1].ends_with(" hook") && cmds[1] != "old/pithio hook");
-        let allow: Vec<&str> = v["permissions"]["allow"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+        let allow: Vec<&str> =
+            v["permissions"]["allow"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
         assert_eq!(allow[0], "Bash(ls)");
         assert!(allow.contains(&"Bash(pithio more:*)") && allow.iter().any(|r| r.starts_with("PowerShell(& \"")));
-        assert!(allow[1..].iter().all(|r| [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.contains(s))), "{allow:?}");
+        assert!(
+            allow[1..].iter().all(|r| [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.contains(s))),
+            "{allow:?}"
+        );
         assert!(allow.contains(&"Bash(pithio q:*)") && allow.contains(&"Bash(pithio grep:*)"));
         let (_, again, _d2) = init_with(Some(&text));
         let v2: serde_json::Value = serde_json::from_str(&again).unwrap();
@@ -812,17 +1188,25 @@ mod tests {
 
     #[test]
     fn init_adds_one_session_start_entry_and_uninstall_removes_it() {
-        let (code, text, dir) = init_with(Some(r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"greet.sh"}]}]}}"#));
+        let (code, text, dir) =
+            init_with(Some(r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"greet.sh"}]}]}}"#));
         assert_eq!(code, 0);
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let cmds: Vec<&str> = v["hooks"]["SessionStart"].as_array().unwrap().iter()
-            .flat_map(|g| g["hooks"].as_array().unwrap()).map(|h| h["command"].as_str().unwrap()).collect();
+        let cmds: Vec<&str> = v["hooks"]["SessionStart"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["hooks"].as_array().unwrap())
+            .map(|h| h["command"].as_str().unwrap())
+            .collect();
         assert_eq!(cmds.len(), 2, "{cmds:?}");
         assert_eq!(cmds[0], "greet.sh");
         assert!(cmds[1].ends_with(" session-hook"));
         let project = dir.path().display().to_string();
         assert_eq!(uninstall_claude_code(&["--project", &project, "--write"]), 0);
-        let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(".claude").join("settings.json")).unwrap()).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(".claude").join("settings.json")).unwrap())
+                .unwrap();
         assert_eq!(after["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
         assert!(after.pointer("/hooks/PostToolUse").is_none());
     }
@@ -836,7 +1220,9 @@ mod tests {
         assert_eq!(uninstall_claude_code(&["--project", &project]), 0);
         assert!(std::fs::read_to_string(dir.path().join(".claude").join("settings.json")).unwrap().contains("pithio"));
         assert_eq!(uninstall_claude_code(&["--project", &project, "--write"]), 0);
-        let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(".claude").join("settings.json")).unwrap()).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(".claude").join("settings.json")).unwrap())
+                .unwrap();
         assert_eq!(after, serde_json::from_str::<serde_json::Value>(original).unwrap());
     }
 

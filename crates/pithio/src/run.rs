@@ -1,6 +1,6 @@
 //! Explicit shell entry point. Only the final stdout intended for the reader is compressed.
 use crate::cli;
-use pithio_core::{meter::Meter, pipeline, store::Store, tokens::ntok};
+use pithio_core::{formats::tokens::ntok, pipeline, store::Store, usage::meter::Meter};
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -17,14 +17,26 @@ mod codepage {
         fn GetConsoleOutputCP() -> u32;
         fn GetOEMCP() -> u32;
         fn MultiByteToWideChar(cp: u32, flags: u32, src: *const u8, n: i32, dst: *mut u16, m: i32) -> i32;
-        fn WideCharToMultiByte(cp: u32, flags: u32, src: *const u16, n: i32, dst: *mut u8, m: i32,
-                               default: *const u8, used: *mut i32) -> i32;
+        fn WideCharToMultiByte(
+            cp: u32,
+            flags: u32,
+            src: *const u16,
+            n: i32,
+            dst: *mut u8,
+            m: i32,
+            default: *const u8,
+            used: *mut i32,
+        ) -> i32;
     }
 
     pub fn current() -> u32 {
         // SAFETY: plain Win32 calls without arguments.
         let cp = unsafe { GetConsoleOutputCP() };
-        if cp == 0 { unsafe { GetOEMCP() } } else { cp }
+        if cp == 0 {
+            unsafe { GetOEMCP() }
+        } else {
+            cp
+        }
     }
 
     pub fn decode(bytes: &[u8], cp: u32) -> Option<String> {
@@ -50,15 +62,35 @@ mod codepage {
             return None;
         }
         // SAFETY: as in decode; no default character, so `used` reports characters the code page cannot hold.
-        let n = unsafe { WideCharToMultiByte(cp, 0, wide.as_ptr(), wide.len() as i32, std::ptr::null_mut(), 0,
-                                             std::ptr::null(), std::ptr::null_mut()) };
+        let n = unsafe {
+            WideCharToMultiByte(
+                cp,
+                0,
+                wide.as_ptr(),
+                wide.len() as i32,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            )
+        };
         if n <= 0 {
             return None;
         }
         let mut out = vec![0u8; n as usize];
         let mut used = 0i32;
-        let m = unsafe { WideCharToMultiByte(cp, 0, wide.as_ptr(), wide.len() as i32, out.as_mut_ptr(), n,
-                                             std::ptr::null(), &mut used) };
+        let m = unsafe {
+            WideCharToMultiByte(
+                cp,
+                0,
+                wide.as_ptr(),
+                wide.len() as i32,
+                out.as_mut_ptr(),
+                n,
+                std::ptr::null(),
+                &mut used,
+            )
+        };
         (m == n && used == 0).then_some(out)
     }
 }
@@ -90,8 +122,12 @@ fn to_bytes(text: &str, cp: Option<u32>) -> Option<Vec<u8>> {
     }
 }
 
-fn compressed(bytes: &[u8], focus: Option<&str>, console: bool, source: bool)
-              -> Option<(Vec<u8>, pipeline::Outcome, String)> {
+fn compressed(
+    bytes: &[u8],
+    focus: Option<&str>,
+    console: bool,
+    source: bool,
+) -> Option<(Vec<u8>, pipeline::Outcome, String)> {
     if cli::paused_for(agent()) {
         return None;
     }
@@ -121,12 +157,16 @@ fn compressed(bytes: &[u8], focus: Option<&str>, console: bool, source: bool)
     Some((out, result, handle))
 }
 
-fn relay(child: &mut Child, program: &OsStr, focus: Option<&str>, console: bool, source: bool) -> io::Result<ExitStatus> {
+fn relay(
+    child: &mut Child,
+    program: &OsStr,
+    focus: Option<&str>,
+    console: bool,
+    source: bool,
+) -> io::Result<ExitStatus> {
     let mut pipe = child.stdout.take().expect("stdout was piped");
     let mut bytes = Vec::new();
-    (&mut pipe)
-        .take(BUFFER_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    (&mut pipe).take(BUFFER_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
     let mut out = io::stdout().lock();
     if bytes.len() > BUFFER_LIMIT {
         out.write_all(&bytes)?;
@@ -135,11 +175,20 @@ fn relay(child: &mut Child, program: &OsStr, focus: Option<&str>, console: bool,
         return child.wait();
     }
     let status = child.wait()?;
-    if let Some((shortened, result, handle)) = std::panic::catch_unwind(|| compressed(&bytes, focus, console, source)).ok().flatten() {
+    if let Some((shortened, result, handle)) =
+        std::panic::catch_unwind(|| compressed(&bytes, focus, console, source)).ok().flatten()
+    {
         out.write_all(&shortened)?;
         out.flush()?;
         let tool = Path::new(program).file_name().unwrap_or(program).to_string_lossy();
-        Meter::new(&cli::home()).record(agent(), &tool, result.tokens_in, result.tokens_out, &result.method, Some(&handle));
+        Meter::new(&cli::home()).record(
+            agent(),
+            &tool,
+            result.tokens_in,
+            result.tokens_out,
+            &result.method,
+            Some(&handle),
+        );
         return Ok(status);
     }
     out.write_all(&bytes)?;
@@ -216,9 +265,7 @@ pub fn main(args: &[OsString]) -> i32 {
     }
     let (focus, command) = match args {
         [sep, command @ ..] if sep == "--" => (None, command),
-        [flag, value, sep, command @ ..]
-            if flag == "--focus" && sep == "--" && value.to_str().is_some() =>
-        {
+        [flag, value, sep, command @ ..] if flag == "--focus" && sep == "--" && value.to_str().is_some() => {
             (value.to_str(), command)
         }
         _ => {
@@ -230,22 +277,11 @@ pub fn main(args: &[OsString]) -> i32 {
         eprintln!("{USAGE}");
         return 2;
     };
-    let mut child = match Command::new(program)
-        .args(arguments)
-        .stdout(Stdio::piped())
-        .spawn()
-    {
+    let mut child = match Command::new(program).args(arguments).stdout(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(e) => {
-            eprintln!(
-                "pithio run: could not start {}: {e}",
-                program.to_string_lossy()
-            );
-            return if e.kind() == io::ErrorKind::NotFound {
-                127
-            } else {
-                126
-            };
+            eprintln!("pithio run: could not start {}: {e}", program.to_string_lossy());
+            return if e.kind() == io::ErrorKind::NotFound { 127 } else { 126 };
         }
     };
     let line: Vec<String> = command.iter().map(|a| a.to_string_lossy().into_owned()).collect();

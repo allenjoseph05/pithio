@@ -2,15 +2,21 @@
 //! recovery calls. The typed Python layer is `python/pithio/__init__.py`.
 
 use pithio_core::api::{self, Mode, Options};
-use pithio_core::bill;
 use pithio_core::store::Store;
+use pithio_core::usage::bill;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::path::PathBuf;
 
-fn options(query: Option<String>, mode: &str, keep: f64, min_tokens: usize, store: bool, store_dir: Option<String>)
-           -> PyResult<Options> {
+fn options(
+    query: Option<String>,
+    mode: &str,
+    keep: f64,
+    min_tokens: usize,
+    store: bool,
+    store_dir: Option<String>,
+) -> PyResult<Options> {
     let mode = match mode {
         "auto" => Mode::Auto,
         "text" => Mode::Text,
@@ -40,8 +46,16 @@ fn store(store_dir: Option<String>) -> PyResult<Store> {
 
 #[pyfunction(signature = (text, query=None, mode="auto", keep=0.5, min_tokens=300, store=true, store_dir=None))]
 #[allow(clippy::too_many_arguments)]
-fn compress<'py>(py: Python<'py>, text: &str, query: Option<String>, mode: &str, keep: f64, min_tokens: usize,
-                 store: bool, store_dir: Option<String>) -> PyResult<Bound<'py, PyDict>> {
+fn compress<'py>(
+    py: Python<'py>,
+    text: &str,
+    query: Option<String>,
+    mode: &str,
+    keep: f64,
+    min_tokens: usize,
+    store: bool,
+    store_dir: Option<String>,
+) -> PyResult<Bound<'py, PyDict>> {
     let o = options(query, mode, keep, min_tokens, store, store_dir)?;
     let c = py.detach(|| api::compress(text, &o));
     as_dict(py, &c)
@@ -49,8 +63,16 @@ fn compress<'py>(py: Python<'py>, text: &str, query: Option<String>, mode: &str,
 
 #[pyfunction(signature = (texts, queries=None, mode="auto", keep=0.5, min_tokens=300, store=true, store_dir=None))]
 #[allow(clippy::too_many_arguments)]
-fn compress_many<'py>(py: Python<'py>, texts: Vec<String>, queries: Option<Vec<Option<String>>>, mode: &str, keep: f64,
-                      min_tokens: usize, store: bool, store_dir: Option<String>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+fn compress_many<'py>(
+    py: Python<'py>,
+    texts: Vec<String>,
+    queries: Option<Vec<Option<String>>>,
+    mode: &str,
+    keep: f64,
+    min_tokens: usize,
+    store: bool,
+    store_dir: Option<String>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
     if queries.as_ref().is_some_and(|q| q.len() != texts.len()) {
         return Err(PyValueError::new_err("queries must have one entry per text"));
     }
@@ -60,7 +82,13 @@ fn compress_many<'py>(py: Python<'py>, texts: Vec<String>, queries: Option<Vec<O
 }
 
 #[pyfunction(signature = (handle, start_line=1, max_lines=200, store_dir=None))]
-fn more(py: Python<'_>, handle: &str, start_line: usize, max_lines: usize, store_dir: Option<String>) -> PyResult<Option<String>> {
+fn more(
+    py: Python<'_>,
+    handle: &str,
+    start_line: usize,
+    max_lines: usize,
+    store_dir: Option<String>,
+) -> PyResult<Option<String>> {
     let s = store(store_dir)?;
     Ok(py.detach(|| s.get(handle, start_line, max_lines)))
 }
@@ -84,14 +112,21 @@ fn query(py: Python<'_>, handle: &str, sql: &str, store_dir: Option<String>) -> 
 }
 
 #[pyfunction(signature = (handle, k, field=None, path=None, store_dir=None))]
-fn item(py: Python<'_>, handle: &str, k: usize, field: Option<Vec<String>>, path: Option<String>, store_dir: Option<String>)
-        -> PyResult<String> {
+fn item(
+    py: Python<'_>,
+    handle: &str,
+    k: usize,
+    field: Option<Vec<String>>,
+    path: Option<String>,
+    store_dir: Option<String>,
+) -> PyResult<String> {
     let s = store(store_dir)?;
     let f: Vec<String> = field.unwrap_or_default();
     py.detach(|| {
         let refs: Vec<&str> = f.iter().map(String::as_str).collect();
         s.item_in(handle, path.as_deref(), k, &refs)
-    }).map_err(PyValueError::new_err)
+    })
+    .map_err(PyValueError::new_err)
 }
 
 #[pyfunction(signature = (handle, store_dir=None))]
@@ -101,7 +136,15 @@ fn original(py: Python<'_>, handle: &str, store_dir: Option<String>) -> PyResult
 }
 
 #[pyfunction(signature = (request, reply, client="pithio-python", ms=0, stream=false, path=None))]
-fn record_call(py: Python<'_>, request: &str, reply: &str, client: &str, ms: u64, stream: bool, path: Option<String>) -> bool {
+fn record_call(
+    py: Python<'_>,
+    request: &str,
+    reply: &str,
+    client: &str,
+    ms: u64,
+    stream: bool,
+    path: Option<String>,
+) -> bool {
     let (Ok(req), Ok(rep)) = (serde_json::from_str(request), serde_json::from_str(reply)) else { return false };
     let path = path.map(PathBuf::from).unwrap_or_else(bill::log_path);
     py.detach(|| {

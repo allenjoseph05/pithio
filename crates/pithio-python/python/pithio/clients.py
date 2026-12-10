@@ -90,7 +90,7 @@ def handle_tool_call(name: str, arguments: Any, store_dir: Optional[str] = None)
         if args.get("item"):
             return _native.item(handle, int(args["item"]), None, args.get("path"), store_dir)
         out = _native.more(handle, int(args.get("start_line", 1)), int(args.get("max_lines", 200)), store_dir)
-        return out if out is not None else f"pithio: nothing stored under handle {handle!r} (originals are kept for one day)."
+        return out if out is not None else f"pithio: nothing stored under handle {handle!r} (expired or never stored; originals are kept 7 days by default)."
     except Exception as e:                                   # the model gets the reason, the app keeps running
         return f"pithio: {e}"
 
