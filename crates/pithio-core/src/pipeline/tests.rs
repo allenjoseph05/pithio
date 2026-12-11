@@ -963,3 +963,51 @@ fn a_capped_list_names_every_kind_of_failed_item_with_its_count_and_first_positi
     assert!(out.method.contains("capped"), "{}", out.method);
     assert!(!out.text.contains("status saying"), "a data column named 'binary' is not a status");
 }
+
+#[test]
+fn a_tree_too_long_for_a_full_view_gets_an_outline_with_exact_line_ranges() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut tree = String::from("app@1.0.0 /work/app\n");
+    let mut expected = Vec::new();
+    for p in 0..6 {
+        let first = tree.lines().count() + 2;
+        tree.push_str(&format!("+-- package-{p}@{p}.0.0\n"));
+        for d in 0..400 {
+            tree.push_str(&format!("| +-- dependency-{p}-{d}@2.{d}.0\n| | `-- leaf-{p}-{d}@0.0.{d} deduped\n"));
+        }
+        expected.push(format!("- package-{p}@{p}.0.0  (lines {first}-{}: 800 nested)", first + 799));
+    }
+    tree.push_str("`-- typescript@5.0.0\n");
+    let out = process(&tree, &store, &Settings::default(), None).unwrap();
+    assert_eq!(out.method, "command(tree-outline)");
+    assert!(out.text.contains("outline of a tree of 4807 items: the 7 top-level items shown"), "{}", &out.text[..300]);
+    assert!(out.text.contains("those 4800 nested items are NOT shown here"));
+    for line in &expected {
+        assert!(out.text.contains(line), "{line}");
+    }
+    assert!(out.text.contains("\n- typescript@5.0.0\n"));
+    let lines: Vec<&str> = tree.split('\n').collect();
+    assert_eq!(lines[2 - 1], "+-- package-0@0.0.0");
+    assert_eq!(lines[3 - 1], "| +-- dependency-0-0@2.0.0");
+    assert_eq!(lines[802 - 1], "| | `-- leaf-0-399@0.0.399 deduped");
+    let contract = crate::audit::contract::check(&tree, &out.text, &out.method, &Store::handle(&tree));
+    assert!(contract.failure.is_none(), "{:?}", contract.failure);
+}
+
+#[test]
+fn a_short_tree_still_gets_the_full_indented_view() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut tree = String::from("app@1.0.0 /work/app\n");
+    for p in 0..60 {
+        tree.push_str(&format!("+-- package-with-a-long-name-{p}@{p}.0.0\n| `-- nested-dependency-{p}@1.{p}.0\n"));
+    }
+    let out = process(&tree, &store, &Settings::default(), None).unwrap();
+    assert_eq!(out.method, "command(tree)");
+    assert!(out.text.contains(" - nested-dependency-59@1.59.0"));
+}

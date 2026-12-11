@@ -47,5 +47,10 @@ pithio.more(r.handle);                       // the original, page by page
 pithio.query(r.handle, 'count status = 500'); // exact answers over the original
 ```
 
+For retrieval: `pithio.compressDocuments(chunks, question, { keep: 0.5 })` shortens the chunks returned for one
+question under one budget. Each chunk is a string or `{ text, source }`; the passages that best match the question are
+kept under their source, text repeated between overlapping chunks is shown once, and whatever is left out can be
+fetched from the handle. Use it after your reranker, not instead of one.
+
 Supported systems: Windows x64, macOS (Apple Silicon and Intel), Linux x64 and ARM64 (glibc). Originals are kept
 locally for 7 days by default; nothing is sent anywhere.

@@ -22,8 +22,8 @@ from typing import Any, Iterable, Optional, Sequence
 
 from . import _native
 
-__all__ = ["Compressed", "compress", "compress_many", "compress_messages", "more", "grep", "item", "original", "wrap",
-           "recovery_tool", "handle_tool_call", "compress_input"]
+__all__ = ["Compressed", "compress", "compress_many", "compress_documents", "compress_messages", "more", "grep", "item",
+           "original", "wrap", "recovery_tool", "handle_tool_call", "compress_input"]
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,24 @@ def compress_many(texts: Sequence[str], queries: Optional[Sequence[Optional[str]
     rows = _native.compress_many(list(texts), list(queries) if queries is not None else None, mode, keep, min_tokens,
                                  store, store_dir)
     return [Compressed(**r) for r in rows]
+
+
+def compress_documents(documents: Sequence[Any], question: str, *, keep: float = 0.5, min_tokens: int = 300,
+                       store: bool = True, store_dir: Optional[str] = None) -> Compressed:
+    """Shorten a set of documents for one question (retrieved chunks, search results, files) under one budget: the
+    passages that best match the question are kept under each document's source, text repeated across documents is
+    shown once, and the whole set is kept so left-out passages can be fetched (`more`, `grep`, `about`). Each document
+    is a string or a dict with "text" and an optional "source" (a file name, URL or id; default "document N")."""
+    texts: list[str] = []
+    sources: list[str] = []
+    for i, d in enumerate(documents):
+        if isinstance(d, str):
+            texts.append(d)
+            sources.append(f"document {i + 1}")
+        else:
+            texts.append(str(d["text"]))
+            sources.append(str(d.get("source") or f"document {i + 1}"))
+    return Compressed(**_native.compress_documents(texts, sources, question, keep, min_tokens, store, store_dir))
 
 
 def more(handle: str, start_line: int = 1, max_lines: int = 200, store_dir: Optional[str] = None) -> Optional[str]:

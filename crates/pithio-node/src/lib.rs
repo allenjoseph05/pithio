@@ -81,6 +81,22 @@ pub fn compress(text: String, options_: Option<CompressOptions>) -> Result<Compr
     Ok(to_js(api::compress(&text, &o)))
 }
 
+#[napi(js_name = "compressDocuments")]
+pub fn compress_documents(
+    texts: Vec<String>,
+    sources: Vec<String>,
+    question: String,
+    options_: Option<CompressOptions>,
+) -> Result<Compressed> {
+    if sources.len() != texts.len() {
+        return Err(Error::new(Status::InvalidArg, "sources must have one entry per text"));
+    }
+    let o = options(options_)?;
+    let docs: Vec<api::Document> =
+        texts.into_iter().zip(sources).map(|(text, source)| api::Document { source, text }).collect();
+    Ok(to_js(api::compress_documents(&docs, &question, &o)))
+}
+
 #[napi(js_name = "compressMany")]
 pub fn compress_many(
     texts: Vec<String>,

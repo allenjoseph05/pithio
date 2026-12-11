@@ -15,6 +15,10 @@ pithio.more(r.handle)                       # the original, page by page
 - `mode="text"`: documents and retrieved passages; keeps the paragraphs most relevant to the query.
 - `mode="auto"`: detects JSON, CSV, logs, test runs, web pages and prose, and uses the method made for each.
 - `compress_messages(messages)`: shortens the tool results inside an OpenAI or Anthropic chat request.
+- `compress_documents(chunks, question, keep=0.5)`: the chunks a retriever returned for one question, under one
+  budget. Each chunk is a string or `{"text": ..., "source": ...}`; the passages that best match the question are kept
+  under their source, text repeated between overlapping chunks is shown once, and whatever is left out can be fetched
+  (`pithio.more`, or `about` / `grep` on the handle). Use it after your reranker, not instead of one.
 
 ## Agents on the Anthropic or OpenAI SDK: one line
 

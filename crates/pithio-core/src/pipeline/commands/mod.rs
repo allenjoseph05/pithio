@@ -23,7 +23,7 @@ pub(crate) use self::builds::{build_noise, runner_noise};
 use self::builds::{docker_build, gradle, msbuild};
 use self::diagnostics::diagnostics;
 use self::git::{diff, gitlog};
-use self::listings::{a11y, paths, psql, tree};
+use self::listings::{a11y, paths, psql, tree, tree_outline};
 use self::terraform::terraform;
 use self::test_runs::{runner, tests};
 use super::Input;
@@ -164,7 +164,25 @@ pub(super) fn command(inp: &Input, kind: &str) -> Res<Option<Outcome>> {
     let out = format!("[pithio: NOTE {level}: {note}]\n{body}\n[pithio: original {t_in} tokens: {}]", more(&handle));
     let t_out = ntok(&out);
     if t_out >= t_in || t_out > settings.full_view_tokens {
-        return Ok(None);
+        return if kind == "tree" { outline(inp, &handle) } else { Ok(None) };
     }
     Ok(Some(Outcome { text: out, tokens_in: t_in, tokens_out: t_out, method: format!("command({kind})") }))
+}
+
+fn outline(inp: &Input, handle: &str) -> Res<Option<Outcome>> {
+    let Input { plain, t_in, settings, .. } = *inp;
+    let Some((body, shown, hidden)) = tree_outline(plain) else { return Ok(None) };
+    let note = format!(
+        "outline of a tree of {} items: the {shown} top-level items shown, each with the lines of the items nested \
+         under it; those {hidden} nested items are NOT shown here, do not guess them: fetch a branch with --start LINE \
+         --lines COUNT",
+        shown + hidden
+    );
+    let out =
+        format!("[pithio: NOTE level 3, focused: {note}]\n{body}\n[pithio: original {t_in} tokens: {}]", more(handle));
+    let t_out = ntok(&out);
+    if t_out >= t_in || t_out > settings.full_view_tokens {
+        return Ok(None);
+    }
+    Ok(Some(Outcome { text: out, tokens_in: t_in, tokens_out: t_out, method: "command(tree-outline)".into() }))
 }

@@ -37,6 +37,36 @@ jobs:
         with:
           command: check advisories
 
+  sdks:
+    name: SDK tests (Python and Node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Python SDK (built with maturin, with the optional integrations)
+        working-directory: crates/pithio-python
+        run: |
+          python -m venv "$RUNNER_TEMP/sdk"
+          . "$RUNNER_TEMP/sdk/bin/activate"
+          pip install -q maturin pytest httpx openai anthropic "langchain-core>=0.3" "llama-index-core>=0.12" "litellm>=1.50"
+          maturin develop --release
+          cd "$RUNNER_TEMP" && python -m pytest -q "$GITHUB_WORKSPACE/crates/pithio-python/tests" -p no:cacheprovider
+      - name: Node SDK (native module built with napi)
+        working-directory: crates/pithio-node
+        run: |
+          npm install --no-package-lock --omit=optional
+          npx napi build --release --dts native.d.ts
+          npm install --no-save --no-package-lock @anthropic-ai/sdk openai ai
+          node --test test/*.cjs
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

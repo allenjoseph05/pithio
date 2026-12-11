@@ -165,6 +165,9 @@ pub fn process(text: &str, store: &Store, settings: &Settings, focus: Option<&st
         if ck == "tests" {
             return logs(&inp);
         }
+        if ck == "tree" {
+            return Ok(same(text, t_in, "passthrough(tree)"));
+        }
     }
     if crate::detect::search::is_search(&plain) {
         return search_results(&inp);

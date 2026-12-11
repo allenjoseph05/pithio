@@ -782,6 +782,35 @@ pub fn round_trips(obj: &Val) -> bool {
     decode(&encode_inner(obj, &mut metas)).is_ok_and(|back| deep_eq(&back, obj))
 }
 
+fn plan_insert(plan: &mut Plan, parts: &[&str]) -> Option<()> {
+    let Some((first, rest)) = parts.split_first() else {
+        *plan = Plan::Leaf;
+        return Some(());
+    };
+    if let Ok(i) = first.parse::<usize>() {
+        if i > 1 {
+            return None;
+        }
+        if matches!(plan, Plan::Dict(d) if d.is_empty()) {
+            *plan = Plan::List(Vec::new());
+        }
+        let Plan::List(items) = plan else { return None };
+        while items.len() <= i {
+            items.push(Plan::Dict(Vec::new()));
+        }
+        return plan_insert(&mut items[i], rest);
+    }
+    let Plan::Dict(items) = plan else { return None };
+    let at = match items.iter().position(|(k, _)| k == first) {
+        Some(at) => at,
+        None => {
+            items.push((first.to_string(), Plan::Dict(Vec::new())));
+            items.len() - 1
+        }
+    };
+    plan_insert(&mut items[at].1, rest)
+}
+
 /// The JSON text a reader view (`encode_reader`) stands for, rebuilt from the view alone; None if it does not parse.
 pub fn audit_decode_reader(view: &str) -> Option<String> {
     let mut src = view.lines().peekable();
@@ -820,28 +849,18 @@ pub fn audit_decode_reader(view: &str) -> Option<String> {
             }
             full.push(src.next()?.into());
         }
-        let mut plan = serde_json::json!({});
+        let mut plan = Plan::Dict(Vec::new());
         for path in paths {
             if path.split('.').count() > 4 {
                 return None;
             }
-            let mut slot = &mut plan;
-            let mut parts = path.split('.').peekable();
-            while let Some(key) = parts.next() {
-                if key.parse::<usize>().is_ok() {
-                    return None;
-                }
-                let obj = slot.as_object_mut()?;
-                slot = obj.entry(key).or_insert_with(|| serde_json::json!({}));
-                if parts.peek().is_none() {
-                    *slot = serde_json::json!(0);
-                }
-            }
+            plan_insert(&mut plan, &path.split('.').collect::<Vec<_>>())?;
         }
-        let mut meta = serde_json::json!({"plan":plan});
+        let mut meta = format!("{{\"plan\":{}", jd(&plan_to_json(&plan)));
         if let Some((_, rest)) = header.split_once("tree via '") {
-            meta["tree"] = rest.split_once("', indent")?.0.into();
+            meta.push_str(&format!(",\"tree\":{}", jd(&Val::Str(rest.split_once("', indent")?.0.into()))));
         }
+        meta.push('}');
         full.push(format!("meta {meta}"));
         for _ in 0..n {
             full.push(src.next()?.into());

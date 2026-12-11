@@ -40,6 +40,23 @@ exports.compressMany = function compressMany(texts, queries = null, options = {}
   return native.compressMany(texts, queries, options);
 };
 
+exports.compressDocuments = function compressDocuments(documents, question, options = {}) {
+  if (!Array.isArray(documents)) throw new TypeError('documents must be an array of strings or { text, source } objects');
+  checkText('question', question);
+  const texts = [];
+  const sources = [];
+  documents.forEach((d, i) => {
+    const text = typeof d === 'string' ? d : d && d.text;
+    checkText('each document text', text);
+    const source = typeof d === 'string' || d.source == null ? `document ${i + 1}` : String(d.source);
+    texts.push(text);
+    sources.push(source);
+  });
+  const whole = texts.join('\n') + question;
+  if (!whole.isWellFormed()) return unchanged(texts.map((t, i) => `[source: ${sources[i]}]\n${t}`).join('\n\n'));
+  return native.compressDocuments(texts, sources, question, options);
+};
+
 exports.more = function more(handle, startLine = 1, maxLines = 200, storeDir = null) {
   checkText('handle', handle);
   for (const value of [startLine, maxLines]) {

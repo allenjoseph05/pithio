@@ -11,26 +11,28 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
-          - { os: macos-latest, target: aarch64-apple-darwin, ext: "" }
-          - { os: macos-latest, target: x86_64-apple-darwin, ext: "" }
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, ext: "" }
-          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, ext: "", cross: true }
+          - { name: windows-x64, os: windows-latest, targets: x86_64-pc-windows-msvc, ext: .exe }
+          # One macOS job builds both Mac binaries (an Apple Silicon runner also builds for Intel): macOS runners are
+          # the scarcest, so a release waits for one of them instead of two.
+          - { name: macos, os: macos-latest, targets: "aarch64-apple-darwin x86_64-apple-darwin", ext: "" }
+          - { name: linux-x64, os: ubuntu-latest, targets: x86_64-unknown-linux-gnu, ext: "" }
+          - { name: linux-arm64, os: ubuntu-latest, targets: aarch64-unknown-linux-gnu, ext: "", cross: true }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: Add every target of this job
+        shell: bash
+        run: for t in ${{ matrix.targets }}; do rustup target add "$t"; done
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
       - name: Install cross
         if: matrix.cross
         run: cargo install cross --locked
@@ -38,24 +40,32 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.cross }}" = "true" ]; then tool=cross; else tool=cargo; fi
-          $tool build --release -p pithio --target ${{ matrix.target }}
+          for t in ${{ matrix.targets }}; do $tool build --release -p pithio --target "$t"; done
       - name: Package
         shell: bash
         run: |
-          name="pithio-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/pithio${{ matrix.ext }}" "dist/$name/"
-          cd dist
-          if [ "${{ matrix.ext }}" = ".exe" ]; then 7z a "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi
-          ls -la
+          mkdir -p dist
+          for t in ${{ matrix.targets }}; do
+            name="pithio-$t"
+            mkdir -p "dist/$name"
+            cp "target/$t/release/pithio${{ matrix.ext }}" "dist/$name/"
+            (cd dist && if [ "${{ matrix.ext }}" = ".exe" ]; then 7z a "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi)
+          done
+          ls -la dist
       - name: Check the binary runs
-        if: "!matrix.cross && matrix.target != 'x86_64-apple-darwin'"
+        if: "!matrix.cross"
         shell: bash
-        run: dist/pithio-${{ matrix.target }}/pithio${{ matrix.ext }} --version
+        run: |
+          for t in ${{ matrix.targets }}; do
+            [ "$t" = "x86_64-apple-darwin" ] && continue
+            "dist/pithio-$t/pithio${{ matrix.ext }}" --version
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: pithio-${{ matrix.target }}
-          path: dist/pithio-${{ matrix.target }}.*
+          name: pithio-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
 
   publish:

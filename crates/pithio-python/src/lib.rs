@@ -61,6 +61,28 @@ fn compress<'py>(
     as_dict(py, &c)
 }
 
+#[pyfunction(signature = (texts, sources, question, keep=0.5, min_tokens=300, store=true, store_dir=None))]
+#[allow(clippy::too_many_arguments)]
+fn compress_documents<'py>(
+    py: Python<'py>,
+    texts: Vec<String>,
+    sources: Vec<String>,
+    question: String,
+    keep: f64,
+    min_tokens: usize,
+    store: bool,
+    store_dir: Option<String>,
+) -> PyResult<Bound<'py, PyDict>> {
+    if sources.len() != texts.len() {
+        return Err(PyValueError::new_err("sources must have one entry per text"));
+    }
+    let o = options(None, "text", keep, min_tokens, store, store_dir)?;
+    let docs: Vec<api::Document> =
+        texts.into_iter().zip(sources).map(|(text, source)| api::Document { source, text }).collect();
+    let c = py.detach(|| api::compress_documents(&docs, &question, &o));
+    as_dict(py, &c)
+}
+
 #[pyfunction(signature = (texts, queries=None, mode="auto", keep=0.5, min_tokens=300, store=true, store_dir=None))]
 #[allow(clippy::too_many_arguments)]
 fn compress_many<'py>(
@@ -157,6 +179,7 @@ fn record_call(
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compress, module)?)?;
     module.add_function(wrap_pyfunction!(compress_many, module)?)?;
+    module.add_function(wrap_pyfunction!(compress_documents, module)?)?;
     module.add_function(wrap_pyfunction!(more, module)?)?;
     module.add_function(wrap_pyfunction!(grep, module)?)?;
     module.add_function(wrap_pyfunction!(about, module)?)?;

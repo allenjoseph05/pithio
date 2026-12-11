@@ -26,6 +26,13 @@ export interface Compressed {
 
 export function compress(text: string, options?: CompressOptions): Compressed;
 export function compressMany(texts: string[], queries?: (string | null)[] | null, options?: CompressOptions): Compressed[];
+/**
+ * A set of documents for one question (retrieved chunks, search results, files) under one budget: the passages that
+ * best match the question are kept under each document's source, text repeated across documents is shown once, and
+ * the whole set is kept so left-out passages can be fetched. A document is a string or `{ text, source }` (a file
+ * name, URL or id; default "document N"). `options.keep` is the share of the set's tokens to keep.
+ */
+export function compressDocuments(documents: (string | { text: string; source?: string | null })[], question: string, options?: CompressOptions): Compressed;
 export function more(handle: string, startLine?: number, maxLines?: number, storeDir?: string | null): string | null;
 export function grep(handle: string, text: string, storeDir?: string | null): string;
 /** An answer computed over a stored original's tables: SQL or count / find / grep; an empty sql gives the map. */

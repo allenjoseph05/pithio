@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7 (2026-12-11)
+
+- `compress_documents` (Python) and `compressDocuments` (Node): shorten the chunks retrieved for one question under one
+  budget. Passages of every chunk are scored against the question on one scale, kept under their `[source: ...]`
+  label, text repeated between overlapping chunks is shown once, and the whole set is stored, so `more --about`,
+  `--grep` and paging reach whatever was left out. On HotpotQA it keeps every supporting sentence slightly more often
+  than keeping the best whole chunks at about the same number of tokens; it does not replace a reranker.
+- A tree too long to show in full (`npm ls`, `cargo tree`, `pnpm list`, `tree`) is shown as an outline: every
+  top-level item, each with the line range of the items nested under it, fetched with `--start LINE --lines COUNT`.
+  Before, such trees were read as a table or a log.
+- Release builds use one macOS job for both Mac binaries, so a release waits for one macOS machine instead of two.
+
 ## 0.1.6 (2026-12-10)
 
 - Stored originals are kept for 7 days by default (was 1 day); the dashboard's Settings still offer 1, 7 or 30 days.

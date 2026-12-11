@@ -92,3 +92,19 @@ def test_litellm_guardrail(tmp_path):
     assert len(out["messages"][2]["content"]) < len(records()) and out["metadata"]["pithio"]["shortened"] == 1
     untouched = {"model": "x", "prompt": "hello"}
     assert asyncio.run(g.async_pre_call_hook(None, None, untouched, "atext_completion")) == untouched
+
+
+def test_compress_documents_keeps_what_matches_under_each_source(tmp_path):
+    def filler(topic, n):
+        return " ".join(f"The {topic} team met on day {i} to plan the {topic} budget and the {topic} schedule." for i in range(n))
+
+    docs = [
+        {"text": filler("garden", 6) + " Refunds are approved by the billing lead within two working days.", "source": "faq/billing.md"},
+        {"text": filler("catering", 14), "source": "wiki/catering"},
+        filler("parking", 14),
+    ]
+    r = pithio.compress_documents(docs, "Who approves a refund?", keep=0.3, min_tokens=100, store_dir=str(tmp_path))
+    assert r.method == "documents-selected" and r.tokens_out < r.tokens_in
+    assert "[source: faq/billing.md]" in r.text and "approved by the billing lead" in r.text
+    assert "with nothing kept" in r.text and "document 3" in r.text
+    assert r.handle and "[source: wiki/catering]" in pithio.original(r.handle, store_dir=str(tmp_path))

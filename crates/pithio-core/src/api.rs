@@ -131,6 +131,83 @@ pub fn compress(text: &str, opts: &Options) -> Compressed {
     }
 }
 
+pub use crate::select::documents::Document;
+
+/// Shorten a set of documents for one question (retrieved chunks, search results, files) under one budget: the
+/// passages that best match the question are kept under each document's source, text repeated across documents is
+/// shown once, and the whole set is stored so what was left out can be fetched. Never longer than the documents
+/// written out in full (`[source: ...]` before each); on any doubt they come back in full.
+pub fn compress_documents(docs: &[Document], question: &str, opts: &Options) -> Compressed {
+    use crate::formats::tokens::ntok;
+    let keep = if opts.keep > 0.0 && opts.keep <= 1.0 { opts.keep } else { 0.5 };
+    let whole =
+        docs.iter().map(|d| format!("[source: {}]\n{}", d.source, d.text.trim())).collect::<Vec<_>>().join("\n\n");
+    let tokens = ntok(&whole);
+    if docs.is_empty() || tokens < opts.min_tokens || question.trim().is_empty() {
+        return unchanged(&whole, tokens, "passthrough(documents: short or no question)");
+    }
+    let sel = crate::select::documents::select(docs, question, keep, 80);
+    if sel.kept == sel.passages && sel.repeated == 0 {
+        return unchanged(&whole, tokens, "passthrough(documents: everything kept)");
+    }
+    let secret = crate::pipeline::safety::sensitive(&whole).is_some();
+    let home = opts.store_dir.clone().unwrap_or_else(Store::home);
+    let store = if opts.store && !secret { Store::new(&home).ok() } else { None };
+    let handle = store.as_ref().and_then(|s| s.put(&whole).ok());
+    let left = match sel.left_out.len() {
+        0 => String::new(),
+        n => format!(
+            "; {n} document{} with nothing kept: {}{}",
+            if n == 1 { "" } else { "s" },
+            sel.left_out.iter().take(20).cloned().collect::<Vec<_>>().join("; "),
+            if n > 20 { format!("; and {} more", n - 20) } else { String::new() }
+        ),
+    };
+    let repeated = match sel.repeated {
+        0 => String::new(),
+        n => format!("; {n} passage{} repeated in another document shown once", if n == 1 { "" } else { "s" }),
+    };
+    let footer = match &handle {
+        Some(h) => format!("pithio_more(handle='{h}')"),
+        None if opts.store => "no copy kept (the documents look like they hold a secret)".to_string(),
+        None => "no copy kept".to_string(),
+    };
+    let out = format!(
+        "[pithio: NOTE level 3, focused: {} documents: kept the {} of {} passages that best match the question{left}{repeated}; \
+         the other passages are NOT shown here, do not guess them: fetch the left-out ones on a topic with about TEXT]\n{}\n\
+         [pithio: original {tokens} tokens: {footer}]",
+        docs.len(),
+        sel.kept,
+        sel.passages,
+        sel.text
+    );
+    let tokens_out = ntok(&out);
+    if tokens_out >= tokens {
+        return unchanged(&whole, tokens, "passthrough(no gain)");
+    }
+    if let (Some(s), Some(h)) = (&store, &handle) {
+        s.put_shown(h, &out);
+    }
+    if opts.store {
+        crate::usage::meter::Meter::new(&home).record(
+            "sdk",
+            "documents",
+            tokens,
+            tokens_out,
+            "documents-selected",
+            handle.as_deref(),
+        );
+    }
+    Compressed {
+        ratio: tokens as f64 / tokens_out.max(1) as f64,
+        text: out,
+        tokens_in: tokens,
+        tokens_out,
+        method: "documents-selected".into(),
+        handle,
+    }
+}
+
 /// `compress` for many texts; `queries` gives one query per text (or none: `opts.query` for all).
 pub fn compress_many(texts: &[String], queries: Option<&[Option<String>]>, opts: &Options) -> Vec<Compressed> {
     texts
@@ -163,6 +240,68 @@ mod tests {
                 .into(),
         );
         paras.join("\n\n")
+    }
+
+    fn chunk(source: &str, text: &str) -> Document {
+        Document { source: source.into(), text: text.into() }
+    }
+
+    fn filler(topic: &str, n: usize) -> String {
+        (0..n)
+            .map(|i| format!("The {topic} committee met on day {i} and discussed the {topic} budget, the {topic} schedule and the {topic} roster."))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn a_set_of_documents_keeps_what_matches_the_question_under_its_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = "The release train leaves every second Tuesday at noon from platform four.";
+        let docs = vec![
+            chunk(
+                "handbook.md#deploys",
+                &format!(
+                    "{} Rollbacks need the on-call engineer to approve them in the deploy channel. {shared}",
+                    filler("gardening", 6)
+                ),
+            ),
+            chunk("wiki/catering", &filler("catering", 12)),
+            chunk("wiki/parking", &format!("{} {shared}", filler("parking", 12))),
+            chunk("wiki/sports", &filler("sports", 12)),
+        ];
+        let opts =
+            Options { store_dir: Some(dir.path().to_path_buf()), keep: 0.3, min_tokens: 100, ..Options::default() };
+        let r = compress_documents(&docs, "Who has to approve a rollback?", &opts);
+        assert_eq!(r.method, "documents-selected");
+        assert!(r.tokens_out < r.tokens_in, "{} -> {}", r.tokens_in, r.tokens_out);
+        assert!(
+            r.text.contains("[source: handbook.md#deploys]") && r.text.contains("Rollbacks need the on-call engineer"),
+            "{}",
+            r.text
+        );
+        assert!(r.text.contains("with nothing kept:") && r.text.contains("wiki/catering"), "{}", r.text);
+        assert!(r.text.contains("repeated in another document shown once"), "{}", r.text);
+        let h = r.handle.expect("the set is stored");
+        let store = Store::new(dir.path()).unwrap();
+        let about = store.about(&h, "catering committee roster").unwrap();
+        assert!(about.contains("catering"), "{about}");
+        assert!(store.search(&h, "wiki/sports").unwrap().contains("[source: wiki/sports]"));
+    }
+
+    #[test]
+    fn documents_that_hold_a_secret_are_not_stored_and_short_sets_pass_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat();
+        let docs =
+            vec![chunk("notes", &format!("{} {key}", filler("deploy", 12))), chunk("other", &filler("lunch", 12))];
+        let opts =
+            Options { store_dir: Some(dir.path().to_path_buf()), keep: 0.3, min_tokens: 100, ..Options::default() };
+        let r = compress_documents(&docs, "How is the deploy budget set?", &opts);
+        assert!(r.handle.is_none() && !r.text.contains("pithio_more("), "{}", r.text);
+        let short = compress_documents(&[chunk("a", "one line"), chunk("b", "another line")], "what?", &opts);
+        assert_eq!(short.text, "[source: a]\none line\n\n[source: b]\nanother line");
+        let no_question = compress_documents(&docs, "  ", &opts);
+        assert_eq!(no_question.tokens_out, no_question.tokens_in);
     }
 
     #[test]

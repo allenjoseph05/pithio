@@ -275,3 +275,19 @@ test('compressMessages uses the user request, not only the tool call', () => {
   const sent = out[2].content[0].content;
   assert.ok(done.length && sent.length < doc.length / 3 && sent.includes('valve was replaced'), sent.slice(0, 300));
 });
+
+test('compressDocuments keeps what matches the question under each source', () => {
+  const filler = (topic, n) => Array.from({ length: n }, (_, i) => `The ${topic} team met on day ${i} to plan the ${topic} budget and the ${topic} schedule.`).join(' ');
+  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pithio-docs-'));
+  const docs = [
+    { text: `${filler('garden', 6)} Refunds are approved by the billing lead within two working days.`, source: 'faq/billing.md' },
+    { text: filler('catering', 14), source: 'wiki/catering' },
+    filler('parking', 14),
+  ];
+  const r = pithio.compressDocuments(docs, 'Who approves a refund?', { keep: 0.3, minTokens: 100, storeDir });
+  assert.equal(r.method, 'documents-selected');
+  assert.ok(r.tokensOut < r.tokensIn);
+  assert.ok(r.text.includes('[source: faq/billing.md]') && r.text.includes('approved by the billing lead'));
+  assert.ok(r.text.includes('with nothing kept') && r.text.includes('document 3'));
+  assert.ok(r.handle);
+});

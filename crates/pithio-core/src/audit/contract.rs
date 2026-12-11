@@ -473,6 +473,11 @@ mod tests {
         let shown = crate::formats::tabula::encode_reader(&crate::formats::json::loads(source).unwrap());
         assert_eq!(crate::formats::tabula::audit_decode_reader(&shown).as_deref(), Some(source));
         assert_ne!(crate::formats::tabula::audit_decode_reader(&shown.replace("5|5", "5|6")).as_deref(), Some(source));
+        let pairs =
+            r#"[{"q":"a","gold":["x",1]},{"q":"b","gold":["y",2]},{"q":"c","gold":["z",3]},{"q":"d","gold":["w",4]}]"#;
+        let shown = crate::formats::tabula::encode_reader(&crate::formats::json::loads(pairs).unwrap());
+        assert!(shown.contains("gold.0") && shown.contains("gold.1"), "{shown}");
+        assert_eq!(crate::formats::tabula::audit_decode_reader(&shown).as_deref(), Some(pairs));
     }
 
     #[test]

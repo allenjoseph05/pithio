@@ -14,7 +14,7 @@ fn heading() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"\A(#{1,6} |[A-Z][^.!?]{0,80}\n[=\-~^]{3,}\z)").unwrap())
 }
 
-fn split_sentences(p: &str) -> Vec<String> {
+pub(crate) fn split_sentences(p: &str) -> Vec<String> {
     let cs: Vec<char> = p.chars().collect();
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -40,7 +40,7 @@ fn split_sentences(p: &str) -> Vec<String> {
     out
 }
 
-fn split_paragraphs(text: &str) -> Vec<String> {
+pub(crate) fn split_paragraphs(text: &str) -> Vec<String> {
     let cs: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut cur = String::new();

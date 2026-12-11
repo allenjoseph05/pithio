@@ -204,6 +204,46 @@ pub fn tree(text: &str) -> Option<(String, String)> {
     Some((out.join("\n"), format!("tree drawing replaced by indentation on {n} lines (depth kept: one space per level of the original drawing); every item kept verbatim")))
 }
 
+/// A tree too long to show in full: every top-level item verbatim, each followed by the line range of the items nested
+/// under it; lines outside the drawing are kept. Returns the body, the items shown and the nested items left out.
+pub fn tree_outline(text: &str) -> Option<(String, usize, usize)> {
+    let depth = |l: &str| tree_re().captures(l).filter(|m| !m[3].is_empty()).map(|m| m[1].chars().count());
+    let top = text.split('\n').filter_map(depth).min()?;
+    let mut out: Vec<String> = Vec::new();
+    let (mut shown, mut hidden) = (0usize, 0usize);
+    let mut open: Option<(usize, usize, usize, usize)> = None;
+    let close = |out: &mut Vec<String>, open: Option<(usize, usize, usize, usize)>| {
+        if let Some((at, first, last, n)) = open.filter(|o| o.3 > 0) {
+            let at_lines = if first == last { format!("line {first}") } else { format!("lines {first}-{last}") };
+            out[at].push_str(&format!("  ({at_lines}: {n} nested)"));
+        }
+    };
+    for (i, l) in text.split('\n').enumerate() {
+        match (tree_re().captures(l).filter(|m| !m[3].is_empty()), depth(l)) {
+            (Some(m), Some(d)) if d == top => {
+                close(&mut out, open);
+                out.push(format!("- {}", &m[3]));
+                open = Some((out.len() - 1, i + 2, i + 1, 0));
+                shown += 1;
+            }
+            (Some(_), Some(_)) => {
+                hidden += 1;
+                if let Some(o) = open.as_mut() {
+                    o.2 = i + 1;
+                    o.3 += 1;
+                }
+            }
+            _ if open.is_some() && !l.trim().is_empty() && l.trim().chars().all(|c| "│|`".contains(c)) => {}
+            _ => {
+                close(&mut out, open.take());
+                out.push(l.to_string());
+            }
+        }
+    }
+    close(&mut out, open);
+    (hidden > 0).then(|| (out.join("\n"), shown, hidden))
+}
+
 pub(super) fn common_dir(paths: &[&str]) -> String {
     if paths.len() < 2 {
         return String::new();
