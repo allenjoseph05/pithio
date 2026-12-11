@@ -2,6 +2,10 @@
 
 ## 0.1.8 (2026-12-11)
 
+- **Claude Code on Windows: the hook did nothing when pithio's path had no space in it.** The path was written
+  unquoted, and Claude Code runs hooks with Git Bash, which reads the backslashes as escapes. The path is now always
+  quoted. Run `pithio setup claude-code` again. (Found by the new test that sets up every agent and runs each hook the
+  way its agent does.)
 - **Question-aware shortening for Codex** (and any command-hook agent that passes its session file): the hook
   reads the user's last request and the agent's last words from the session, and `pithio run` shortens for them.
 - Long sessions keep the user's request in the question: the session file was read only in its last 512 KB, which in

@@ -324,6 +324,8 @@ fn shell_for_hooks(agent: Agent, line: &str) -> std::process::Command {
                 use std::os::windows::process::CommandExt;
                 c.arg("/C").raw_arg(line);
             }
+            #[cfg(not(windows))]
+            c.args(["/C", line]);
             c
         }
     } else {

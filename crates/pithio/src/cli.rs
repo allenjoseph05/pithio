@@ -683,7 +683,7 @@ fn init_claude_code(args: &[&str]) -> i32 {
 }
 
 fn claude_entries(exe: &str) -> (serde_json::Value, serde_json::Value) {
-    let quoted = |sub: &str| if exe.contains(' ') { format!("\"{exe}\" {sub}") } else { format!("{exe} {sub}") };
+    let quoted = |sub: &str| format!("\"{exe}\" {sub}");
     (
         serde_json::json!({"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": quoted("hook"), "timeout": 30}]}),
         serde_json::json!({"hooks": [{"type": "command", "command": quoted("session-hook"), "timeout": 10}]}),
