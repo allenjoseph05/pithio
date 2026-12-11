@@ -333,7 +333,11 @@ fn serve(mut stream: TcpStream, st: &State) {
                 return;
             };
             let (api, days) = usage_range(&req.query);
-            let mut r = if api { crate::diagnose::run_api(days) } else { crate::diagnose::run(days, None) };
+            let mut r = match api {
+                usage::Source::Api => crate::diagnose::run_api(days),
+                usage::Source::Codex => crate::diagnose::run_codex(days),
+                usage::Source::Sessions => crate::diagnose::run(days, None),
+            };
             if let Some(fields) = r.as_object_mut() {
                 fields.retain(|key, _| matches!(key.as_str(), "parts" | "findings" | "subagents"));
             }
@@ -355,8 +359,12 @@ fn serve(mut stream: TcpStream, st: &State) {
     }
 }
 
-fn usage_range(query: &str) -> (bool, u64) {
-    let api = query_param(query, "source").as_deref() == Some("api");
+fn usage_range(query: &str) -> (usage::Source, u64) {
+    let api = match query_param(query, "source").as_deref() {
+        Some("api") => usage::Source::Api,
+        Some("codex") => usage::Source::Codex,
+        _ => usage::Source::Sessions,
+    };
     let days = query_param(query, "days").and_then(|d| d.parse().ok()).filter(|n| [0, 7, 30].contains(n)).unwrap_or(30);
     (api, days)
 }
@@ -419,7 +427,21 @@ fn state(st: &State, store: &Store) -> Value {
         "paused_apps": cli::paused_apps(),
         "settings": settings_json(),
         "records": recent,
+        "problems": problems(),
     })
+}
+
+fn problems() -> Vec<String> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match cache.as_ref() {
+        Some((at, list)) if at.elapsed() < std::time::Duration::from_secs(300) => list.clone(),
+        _ => {
+            let list = crate::doctor::failures();
+            *cache = Some((std::time::Instant::now(), list.clone()));
+            list
+        }
+    }
 }
 
 fn output(store: &Store, handle: &str) -> Option<Value> {

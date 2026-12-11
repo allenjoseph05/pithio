@@ -10,8 +10,12 @@ import { spawnSync } from "node:child_process";
 
 const PITHIO = __PITHIO__;
 const AGENT = __AGENT__;
+let lastRequest = "";
 
 export default function (pi) {
+  pi.on("input", async (event) => {
+    if (event && event.source !== "extension" && typeof event.text === "string" && event.text.trim()) lastRequest = event.text;
+  });
   pi.on("tool_result", async (event) => {
     if (event.isError || !Array.isArray(event.content) || event.content.length === 0) return;
     if (!event.content.every((b) => b && b.type === "text" && typeof b.text === "string")) return;
@@ -21,6 +25,7 @@ export default function (pi) {
     const input = event.input || {};
     if (typeof input.command === "string") args.push("--command", input.command);
     else if (typeof input.path === "string") args.push("--command", "cat " + input.path);
+    if (lastRequest) args.push("--focus", lastRequest.slice(0, 1000));
     const r = spawnSync(PITHIO, args, { input: text, encoding: "utf8", maxBuffer: 128 * 1024 * 1024, timeout: 30000, windowsHide: true });
     if (r.error || r.status !== 0 || typeof r.stdout !== "string" || r.stdout.length === 0 || r.stdout === text) return;
     return { content: [{ type: "text", text: r.stdout }] };
@@ -149,8 +154,14 @@ pub fn known(agent: &str) -> bool {
     is_plugin(agent) || RULES_FILES.iter().any(|(n, _)| *n == agent)
 }
 
+pub(crate) fn embedded_exe(text: &str) -> Option<String> {
+    let at = text.find("PITHIO = ")? + "PITHIO = ".len();
+    let rest = text[at..].trim_start();
+    serde_json::Deserializer::from_str(rest).into_iter::<String>().next()?.ok()
+}
+
 fn content(agent: &str) -> String {
-    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "pithio".into());
+    let exe = crate::shell_hook::hook_exe().unwrap_or_else(|_| "pithio".into());
     if agent == "hermes" {
         return HERMES_PLUGIN.replace("__PITHIO__", &serde_json::to_string(&exe).unwrap());
     }

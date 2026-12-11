@@ -1,0 +1,180 @@
+[
+ {
+  "id": "chatcmpl-3ddbc903-4556-44f1-856a-0cefd4c545e9",
+  "trace_id": "e272f1ff-cb98-4ce7-ac53-e38534db9a5d",
+  "session_id": "",
+  "call_type": "completion",
+  "status": "success",
+  "stream": null,
+  "model": "claude-sonnet-5-5",
+  "custom_llm_provider": "anthropic",
+  "messages": [
+   {
+    "role": "system",
+    "content": "You are a coding agent."
+   },
+   {
+    "role": "user",
+    "content": "find the handler for checkout"
+   },
+   {
+    "role": "assistant",
+    "content": null,
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "grep",
+       "arguments": "{\"q\":\"handler\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c1",
+    "content": "src/module_0.py:0: def handler_0(request): return compute(request, 0)\nsrc/module_1.py:1: def handler_1(request): return compute(request, 1)\nsrc/module_2.py:2: def handler_2(request): return compute(request, 2)\nsrc/module_3.py:3: def handler_3(request): return compute(request, 3)\nsrc/module_4.py:4: def handler_4(request): return compute(request, 4)\nsrc/module_5.py:5: def handler_5(request): return compute(request, 5)\nsrc/module_6.py:6: def handler_6(request): return compute(request, 6)\nsrc/module_7.py:7: def handler_7(request): return compute(request, 7)\nsrc/module_8.py:8: def handler_8(request): return compute(request, 8)\nsrc/module_9.py:9: def handler_9(request): return compute(request, 9)\nsrc/module_10.py:10: def handler_10(request): return compute(request, 10)\nsrc/module_11.py:11: def handler_11(request): return compute(request, 11)\nsrc/module_12.py:12: def handler_12(request): return compute(request, 12)\nsrc/module_13.py:13: def handler_13(request): return compute(request, 13)\nsrc/module_14.py:14: def handler_14(request): return compute(request, 14)\nsrc/module_15.py:15: def handler_15(request): return compute(request, 15)\nsrc/module_16.py:16: def handler_16(request): return compute(request, 16)\nsrc/module_17.py:17: def handler_17(request): return compute(request, 17)\nsrc/module_18.py:18: def handler_18(request): return compute(request, 18)\nsrc/module_19.py:19: def handler_19(request): return compute(request, 19)\nsrc/module_20.py:20: def handler_20(request): return compute(request, 20)\nsrc/module_21.py:21: def handler_21(request): return compute(request, 21)\nsrc/module_22.py:22: def handler_22(request): return compute(request, 22)\nsrc/module_23.py:23: def handler_23(request): return compute(request, 23)\nsrc/module_24.py:24: def handler_24(request): return compute(request, 24)\nsrc/module_25.py:25: def handler_25(request): return compute(request, 25)\nsrc/module_26.py:26: def handler_26(request): return compute(request, 26)\nsrc/module_27.py:27: def handler_27(request): return compute(request, 27)\nsrc/module_28.py:28: def handler_28(request): return compute(request, 28)\nsrc/module_29.py:29: def handler_29(request): return compute(request, 29)\nsrc/module_30.py:30: def handler_30(request): return compute(request, 30)\nsrc/module_31.py:31: def handler_31(request): return compute(request, 31)\nsrc/module_32.py:32: def handler_32(request): return compute(request, 32)\nsrc/module_33.py:33: def handler_33(request): return compute(request, 33)\nsrc/module_34.py:34: def handler_34(request): return compute(request, 34)\nsrc/module_35.py:35: def handler_35(request): return compute(request, 35)\nsrc/module_36.py:36: def handler_36(request): return compute(request, 36)\nsrc/module_37.py:37: def handler_37(request): return compute(request, 37)\nsrc/module_38.py:38: def handler_38(request): return compute(request, 38)\nsrc/module_39.py:39: def handler_39(request): return compute(request, 39)\nsrc/module_40.py:40: def handler_40(request): return compute(request, 40)\nsrc/module_41.py:41: def handler_41(request): return compute(request, 41)\nsrc/module_42.py:42: def handler_42(request): return compute(request, 42)\nsrc/module_43.py:43: def handler_43(request): return compute(request, 43)\nsrc/module_44.py:44: def handler_44(request): return compute(request, 44)\nsrc/module_45.py:45: def handler_45(request): return compute(request, 45)\nsrc/module_46.py:46: def handler_46(request): return compute(request, 46)\nsrc/module_47.py:47: def handler_47(request): return compute(request, 47)\nsrc/module_48.py:48: def handler_48(request): return compute(request, 48)\nsrc/module_49.py:49: def handler_49(request): return compute(request, 49)\nsrc/module_50.py:50: def handler_50(request): return compute(request, 50)\nsrc/module_51.py:51: def handler_51(request): return compute(request, 51)\nsrc/module_52.py:52: def handler_52(request): return compute(request, 52)\nsrc/module_53.py:53: def handler_53(request): return compute(request, 53)\nsrc/module_54.py:54: def handler_54(request): return compute(request, 54)\nsrc/module_55.py:55: def handler_55(request): return compute(request, 55)\nsrc/module_56.py:56: def handler_56(request): return compute(request, 56)\nsrc/module_57.py:57: def handler_57(request): return compute(request, 57)\nsrc/module_58.py:58: def handler_58(request): return compute(request, 58)\nsrc/module_59.py:59: def handler_59(request): return compute(request, 59)"
+   }
+  ],
+  "model_parameters": {
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "grep",
+      "description": "search code",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "q": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   ]
+  },
+  "response": {
+   "id": "chatcmpl-3ddbc903-4556-44f1-856a-0cefd4c545e9",
+   "created": 1796979899,
+   "model": "claude-sonnet-5-5",
+   "object": "chat.completion",
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "message": {
+      "content": "It is handler_42.",
+      "role": "assistant",
+      "tool_calls": null,
+      "function_call": null
+     }
+    }
+   ],
+   "usage": {
+    "completion_tokens": 20,
+    "prompt_tokens": 10,
+    "total_tokens": 30,
+    "completion_tokens_details": null,
+    "prompt_tokens_details": null
+   }
+  },
+  "prompt_tokens": 10,
+  "completion_tokens": 20,
+  "total_tokens": 30,
+  "startTime": 1796979898.44755,
+  "endTime": 1796979899.495155,
+  "response_cost": 0.00022
+ },
+ {
+  "id": "chatcmpl-daeb6c24-4d48-49aa-a4b6-e8b9f3ee65b5",
+  "trace_id": "32fcb965-4fa1-45d3-b817-3df0e27f2e91",
+  "session_id": "",
+  "call_type": "completion",
+  "status": "success",
+  "stream": null,
+  "model": "gpt-5",
+  "custom_llm_provider": "openai",
+  "messages": [
+   {
+    "role": "system",
+    "content": "You are a coding agent."
+   },
+   {
+    "role": "user",
+    "content": "find the handler for checkout"
+   },
+   {
+    "role": "assistant",
+    "content": null,
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "grep",
+       "arguments": "{\"q\":\"handler\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c1",
+    "content": "src/module_0.py:0: def handler_0(request): return compute(request, 0)\nsrc/module_1.py:1: def handler_1(request): return compute(request, 1)\nsrc/module_2.py:2: def handler_2(request): return compute(request, 2)\nsrc/module_3.py:3: def handler_3(request): return compute(request, 3)\nsrc/module_4.py:4: def handler_4(request): return compute(request, 4)\nsrc/module_5.py:5: def handler_5(request): return compute(request, 5)\nsrc/module_6.py:6: def handler_6(request): return compute(request, 6)\nsrc/module_7.py:7: def handler_7(request): return compute(request, 7)\nsrc/module_8.py:8: def handler_8(request): return compute(request, 8)\nsrc/module_9.py:9: def handler_9(request): return compute(request, 9)\nsrc/module_10.py:10: def handler_10(request): return compute(request, 10)\nsrc/module_11.py:11: def handler_11(request): return compute(request, 11)\nsrc/module_12.py:12: def handler_12(request): return compute(request, 12)\nsrc/module_13.py:13: def handler_13(request): return compute(request, 13)\nsrc/module_14.py:14: def handler_14(request): return compute(request, 14)\nsrc/module_15.py:15: def handler_15(request): return compute(request, 15)\nsrc/module_16.py:16: def handler_16(request): return compute(request, 16)\nsrc/module_17.py:17: def handler_17(request): return compute(request, 17)\nsrc/module_18.py:18: def handler_18(request): return compute(request, 18)\nsrc/module_19.py:19: def handler_19(request): return compute(request, 19)\nsrc/module_20.py:20: def handler_20(request): return compute(request, 20)\nsrc/module_21.py:21: def handler_21(request): return compute(request, 21)\nsrc/module_22.py:22: def handler_22(request): return compute(request, 22)\nsrc/module_23.py:23: def handler_23(request): return compute(request, 23)\nsrc/module_24.py:24: def handler_24(request): return compute(request, 24)\nsrc/module_25.py:25: def handler_25(request): return compute(request, 25)\nsrc/module_26.py:26: def handler_26(request): return compute(request, 26)\nsrc/module_27.py:27: def handler_27(request): return compute(request, 27)\nsrc/module_28.py:28: def handler_28(request): return compute(request, 28)\nsrc/module_29.py:29: def handler_29(request): return compute(request, 29)\nsrc/module_30.py:30: def handler_30(request): return compute(request, 30)\nsrc/module_31.py:31: def handler_31(request): return compute(request, 31)\nsrc/module_32.py:32: def handler_32(request): return compute(request, 32)\nsrc/module_33.py:33: def handler_33(request): return compute(request, 33)\nsrc/module_34.py:34: def handler_34(request): return compute(request, 34)\nsrc/module_35.py:35: def handler_35(request): return compute(request, 35)\nsrc/module_36.py:36: def handler_36(request): return compute(request, 36)\nsrc/module_37.py:37: def handler_37(request): return compute(request, 37)\nsrc/module_38.py:38: def handler_38(request): return compute(request, 38)\nsrc/module_39.py:39: def handler_39(request): return compute(request, 39)\nsrc/module_40.py:40: def handler_40(request): return compute(request, 40)\nsrc/module_41.py:41: def handler_41(request): return compute(request, 41)\nsrc/module_42.py:42: def handler_42(request): return compute(request, 42)\nsrc/module_43.py:43: def handler_43(request): return compute(request, 43)\nsrc/module_44.py:44: def handler_44(request): return compute(request, 44)\nsrc/module_45.py:45: def handler_45(request): return compute(request, 45)\nsrc/module_46.py:46: def handler_46(request): return compute(request, 46)\nsrc/module_47.py:47: def handler_47(request): return compute(request, 47)\nsrc/module_48.py:48: def handler_48(request): return compute(request, 48)\nsrc/module_49.py:49: def handler_49(request): return compute(request, 49)\nsrc/module_50.py:50: def handler_50(request): return compute(request, 50)\nsrc/module_51.py:51: def handler_51(request): return compute(request, 51)\nsrc/module_52.py:52: def handler_52(request): return compute(request, 52)\nsrc/module_53.py:53: def handler_53(request): return compute(request, 53)\nsrc/module_54.py:54: def handler_54(request): return compute(request, 54)\nsrc/module_55.py:55: def handler_55(request): return compute(request, 55)\nsrc/module_56.py:56: def handler_56(request): return compute(request, 56)\nsrc/module_57.py:57: def handler_57(request): return compute(request, 57)\nsrc/module_58.py:58: def handler_58(request): return compute(request, 58)\nsrc/module_59.py:59: def handler_59(request): return compute(request, 59)"
+   }
+  ],
+  "model_parameters": {
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "grep",
+      "description": "search code",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "q": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   ]
+  },
+  "response": {
+   "id": "chatcmpl-daeb6c24-4d48-49aa-a4b6-e8b9f3ee65b5",
+   "created": 1796979899,
+   "model": "gpt-5",
+   "object": "chat.completion",
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "message": {
+      "content": "It is handler_42.",
+      "role": "assistant",
+      "tool_calls": null,
+      "function_call": null
+     }
+    }
+   ],
+   "usage": {
+    "completion_tokens": 20,
+    "prompt_tokens": 10,
+    "total_tokens": 30,
+    "completion_tokens_details": null,
+    "prompt_tokens_details": null
+   }
+  },
+  "prompt_tokens": 10,
+  "completion_tokens": 20,
+  "total_tokens": 30,
+  "startTime": 1796979899.533652,
+  "endTime": 1796979899.537006,
+  "response_cost": 0.00021250000000000002
+ }
+]

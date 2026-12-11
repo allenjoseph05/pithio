@@ -84,9 +84,39 @@ pub fn more_command() -> String {
         return "pithio more".into();
     }
     match std::env::current_exe() {
-        Ok(p) => format!("\"{}\" more", p.display()),
+        Ok(p) => format!("{} more", shell_neutral(&p)),
         Err(_) => "pithio more".into(),
     }
+}
+
+fn shell_neutral(p: &Path) -> String {
+    let path = short_path(p).unwrap_or_else(|| p.to_path_buf());
+    let text = path.display().to_string();
+    if cfg!(windows) && !text.contains(' ') {
+        text.replace('\\', "/")
+    } else if !text.contains([' ', '\'', '"', '$', '`', '(', ')', '&', ';']) {
+        text
+    } else {
+        format!("\"{text}\"")
+    }
+}
+
+#[cfg(windows)]
+fn short_path(p: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32;
+    }
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    (n > 0 && n < buf.len()).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
+}
+
+#[cfg(not(windows))]
+fn short_path(_: &Path) -> Option<PathBuf> {
+    None
 }
 
 pub fn settings() -> Settings {
@@ -161,6 +191,25 @@ pub fn apply_settings<'a>(mut s: Settings, st: impl Iterator<Item = (&'a String,
     s
 }
 
+fn caller_can_recover(raw: &str) -> bool {
+    let Ok(event) = serde_json::from_str::<serde_json::Value>(raw) else { return true };
+    let Some(kind) = event["agent_type"].as_str().filter(|_| event.get("agent_id").is_some()) else { return true };
+    let cwd = event["cwd"].as_str().map(PathBuf::from);
+    let user = crate::setup::user_home().join(".claude").join("agents");
+    let dirs = cwd.map(|c| c.join(".claude").join("agents")).into_iter().chain(std::iter::once(user));
+    for dir in dirs {
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{kind}.md"))) else { continue };
+        let front = text.strip_prefix("---").and_then(|t| t.split("\n---").next()).unwrap_or("");
+        return match front.lines().find_map(|l| l.trim().strip_prefix("tools:")) {
+            None => true,
+            Some(tools) => {
+                tools.split([',', ' ', '[', ']', '"', '\'']).any(|t| matches!(t.trim(), "Bash" | "PowerShell" | "*"))
+            }
+        };
+    }
+    matches!(kind, "general-purpose" | "Explore" | "Plan" | "fork")
+}
+
 fn hook_main() -> i32 {
     let result = std::panic::catch_unwind(|| {
         const MAX_EVENT: u64 = 64 * 1024 * 1024;
@@ -182,7 +231,14 @@ fn hook_main() -> i32 {
         let h = home();
         let Ok(store) = Store::new(&h) else { return };
         let s = settings();
-        let (reply, notes) = hook::run(&raw, &store, &s, &more_command());
+        let (mut reply, mut notes) = hook::run(&raw, &store, &s, &more_command());
+        if reply.as_deref().is_some_and(|r| r.contains("NOTE level 3")) && !caller_can_recover(&raw) {
+            reply = None;
+            notes = notes
+                .iter()
+                .map(|n| hook::Note::unchanged(&n.tool, n.tokens_in, "passthrough(subagent without a shell)"))
+                .collect();
+        }
         if !notes.is_empty() {
             let meter = Meter::new(&h);
             for n in &notes {
@@ -885,7 +941,7 @@ fn status_main() -> i32 {
 
 fn filter_main(args: &[&str]) -> i32 {
     let mut agent = "shell";
-    let (mut tool, mut command) = ("tool".to_string(), None::<String>);
+    let (mut tool, mut command, mut focus) = ("tool".to_string(), None::<String>, None::<String>);
     let mut rest = args;
     while !rest.is_empty() {
         rest = match rest {
@@ -901,8 +957,15 @@ fn filter_main(args: &[&str]) -> i32 {
                 command = Some(c.to_string());
                 tail
             }
+            ["--focus", f, tail @ ..] => {
+                focus = Some(f.chars().take(1000).collect());
+                tail
+            }
             _ => {
-                eprintln!("usage: pithio filter --agent {} [--tool NAME] [--command TEXT] < output", APPS.join("|"));
+                eprintln!(
+                    "usage: pithio filter --agent {} [--tool NAME] [--command TEXT] [--focus TEXT] < output",
+                    APPS.join("|")
+                );
                 return 2;
             }
         };
@@ -925,7 +988,18 @@ fn filter_main(args: &[&str]) -> i32 {
     let result = std::panic::catch_unwind(|| {
         let h = home();
         let store = Store::new(&h).ok()?;
-        let s = settings();
+        let mut s = settings();
+        if let Some(f) = focus.as_deref().filter(|f| !f.trim().is_empty()) {
+            s.question = Some(
+                [command.as_deref().unwrap_or(""), f]
+                    .join(
+                        "
+",
+                    )
+                    .trim()
+                    .to_string(),
+            );
+        }
         let mut ctx = hook::Ctx { store: &store, settings: &s, notes: Vec::new() };
         let shortened = hook::trim_from(text, &tool, command.as_deref(), &mut ctx).ok().flatten();
         let meter = Meter::new(&h);
@@ -1045,6 +1119,7 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
         ["cursor-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Cursor)),
         ["copilot-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Copilot)),
         ["copilot-post-hook"] => Some(crate::post_hook::copilot_main()),
+        ["copilot-prompt-hook"] => Some(crate::post_hook::copilot_prompt_main()),
         ["gemini-post-hook"] => Some(crate::post_hook::gemini_main()),
         ["gemini-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Gemini)),
         ["init", rest @ ..] if rest.windows(2).any(|w| w == ["--agent", "codex"]) => {
@@ -1138,6 +1213,46 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subagents_without_a_shell_are_not_given_cuts_they_cannot_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let agents = dir.path().join(".claude").join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("reader.md"), "---\nname: reader\ntools: WebFetch, Read\n---\nReads.\n").unwrap();
+        std::fs::write(agents.join("builder.md"), "---\nname: builder\ntools: Read, Bash\n---\nBuilds.\n").unwrap();
+        std::fs::write(agents.join("anything.md"), "---\nname: anything\n---\nAll tools.\n").unwrap();
+        let ev = |kind: Option<&str>| {
+            let mut e = serde_json::json!({"cwd": dir.path().to_str().unwrap(), "tool_name": "Bash"});
+            if let Some(k) = kind {
+                e["agent_id"] = serde_json::json!("a1");
+                e["agent_type"] = serde_json::json!(k);
+            }
+            e.to_string()
+        };
+        assert!(caller_can_recover(&ev(None)), "the main agent");
+        assert!(!caller_can_recover(&ev(Some("reader"))));
+        assert!(caller_can_recover(&ev(Some("builder"))));
+        assert!(caller_can_recover(&ev(Some("anything"))), "no tools line: every tool");
+        assert!(caller_can_recover(&ev(Some("Explore"))));
+        assert!(!caller_can_recover(&ev(Some("web-fetch"))));
+        assert!(!caller_can_recover(&ev(Some("unknown-plugin-agent"))));
+    }
+
+    #[test]
+    fn the_recovery_command_runs_in_every_shell_without_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let spaced = dir.path().join("my tools");
+        std::fs::create_dir_all(&spaced).unwrap();
+        let exe = spaced.join("pithio.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let line = shell_neutral(&exe);
+        if cfg!(windows) {
+            assert!(!line.contains(' ') && !line.contains('"') && !line.contains('\\'), "{line}");
+        } else {
+            assert_eq!(line, format!("\"{}\"", exe.display()));
+        }
+    }
 
     fn init_with(existing: Option<&str>) -> (i32, String, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();

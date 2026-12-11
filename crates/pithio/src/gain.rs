@@ -49,6 +49,16 @@ pub fn main() -> i32 {
         );
     }
     println!("Metered tool-result tokens, counted once. Estimate uses {} fresh-input pricing at ${}/million. Week starts Monday UTC.", MODEL, data["usd_per_million"]);
+    let failures = crate::doctor::failures();
+    if !failures.is_empty() {
+        println!(
+            "
+Not working, so not saving anything there:"
+        );
+        for f in failures {
+            println!("  {f}");
+        }
+    }
     0
 }
 

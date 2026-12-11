@@ -109,14 +109,50 @@ impl Call {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(super) enum Source {
+    #[default]
+    Sessions,
+    Api,
+    Codex,
+}
+
 #[derive(Default)]
 struct FileCalls {
     cursor: Cursor,
     calls: Vec<Call>,
+    model: String,
+    session: String,
 }
 
 impl FileCalls {
-    fn update(&mut self, path: &Path, meta: &Metadata, api: bool) -> bool {
+    fn codex(&mut self, line: &[u8]) -> Option<Call> {
+        let r: Value = serde_json::from_slice(line).ok()?;
+        let p = &r["payload"];
+        match r["type"].as_str()? {
+            "session_meta" => self.session = p["id"].as_str().unwrap_or("").to_string(),
+            "turn_context" => {
+                if let Some(m) = p["model"].as_str() {
+                    self.model = m.to_string();
+                }
+            }
+            "event_msg" if p["type"] == "token_count" => {
+                let u = p.pointer("/info/last_token_usage")?;
+                let n = |k: &str| u.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                let cached = n("cached_input_tokens");
+                return Some(Call {
+                    id: format!("{}:{}", self.session, self.calls.len()),
+                    model: self.model.clone(),
+                    time: r["timestamp"].as_str().and_then(parse_ts),
+                    counts: [(n("input_tokens") - cached).max(0.0), 0.0, 0.0, cached, n("output_tokens")],
+                });
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn update(&mut self, path: &Path, meta: &Metadata, source: Source) -> bool {
         if self.cursor.current(meta) {
             return false;
         }
@@ -126,36 +162,58 @@ impl FileCalls {
         let Ok(meta) = file.metadata() else {
             return false;
         };
-        self.cursor.read(file, &meta, |line| match line {
+        let mut cursor = std::mem::take(&mut self.cursor);
+        let changed = cursor.read(file, &meta, |line| match line {
             None => self.calls.clear(),
             Some(line) => {
-                if let Some(call) = if api { Call::api(line) } else { Call::session(line) } {
+                let call = match source {
+                    Source::Api => Call::api(line),
+                    Source::Sessions => Call::session(line),
+                    Source::Codex => self.codex(line),
+                };
+                if let Some(call) = call {
                     self.calls.push(call);
                 }
             }
-        })
+        });
+        self.cursor = cursor;
+        changed
     }
 }
 
 #[derive(Default)]
 pub(super) struct UsageIndex {
     sessions: HashMap<PathBuf, FileCalls>,
+    codex: HashMap<PathBuf, FileCalls>,
     api: FileCalls,
-    reports: HashMap<(bool, u64), Summary>,
+    reports: HashMap<(Source, u64), Summary>,
 }
 
 impl UsageIndex {
-    pub(super) fn page(&mut self, api: bool, days: u64, now: i64, page: usize) -> Value {
-        self.page_from(api, days, now, page, &projects_dir(), &pithio_core::usage::bill::log_path())
+    pub(super) fn page(&mut self, source: Source, days: u64, now: i64, page: usize) -> Value {
+        let projects = match source {
+            Source::Codex => crate::diagnose::codex_sessions_dir(),
+            _ => projects_dir(),
+        };
+        self.page_from(source, days, now, page, &projects, &pithio_core::usage::bill::log_path())
     }
 
-    fn page_from(&mut self, api: bool, days: u64, now: i64, page: usize, projects: &Path, api_path: &Path) -> Value {
+    fn page_from(
+        &mut self,
+        source: Source,
+        days: u64,
+        now: i64,
+        page: usize,
+        projects: &Path,
+        api_path: &Path,
+    ) -> Value {
+        let api = source == Source::Api;
         let duration = days as f64 * 86400.0;
         let since = if days == 0 { 0.0 } else { now as f64 - duration };
         let mut files = Vec::new();
         let changed = if api {
             match fs::metadata(api_path) {
-                Ok(m) => self.api.update(api_path, &m, true),
+                Ok(m) => self.api.update(api_path, &m, Source::Api),
                 Err(_) => {
                     let had_calls = !self.api.calls.is_empty();
                     self.api = FileCalls::default();
@@ -166,9 +224,10 @@ impl UsageIndex {
             let mut paths = Vec::new();
             jsonl_files(projects, &mut paths);
             let seen: HashSet<_> = paths.iter().collect();
-            let count = self.sessions.len();
-            self.sessions.retain(|p, _| seen.contains(p));
-            let mut changed = self.sessions.len() != count;
+            let store = if source == Source::Codex { &mut self.codex } else { &mut self.sessions };
+            let count = store.len();
+            store.retain(|p, _| seen.contains(p));
+            let mut changed = store.len() != count;
             for path in &paths {
                 let Ok(meta) = fs::metadata(path) else {
                     continue;
@@ -179,16 +238,16 @@ impl UsageIndex {
                 {
                     continue;
                 }
-                changed |= self.sessions.entry(path.clone()).or_default().update(path, &meta, false);
+                changed |= store.entry(path.clone()).or_default().update(path, &meta, source);
                 let subagent = path.parent().and_then(Path::file_name).is_some_and(|n| n == "subagents");
                 files.push((subagent, modified, path.clone()));
             }
             changed
         };
         if changed {
-            self.reports.retain(|(source, _), _| *source != api);
+            self.reports.retain(|(s, _), _| *s != source);
         }
-        let entry = self.reports.entry((api, days)).or_default();
+        let entry = self.reports.entry((source, days)).or_default();
         if now >= entry.expires {
             let mut summary = Summary { expires: i64::MAX, ..Summary::default() };
             let in_range = |c: &Call| c.time.is_none_or(|t| t >= since);
@@ -208,7 +267,8 @@ impl UsageIndex {
                         duration,
                     );
                     let mut counted = false;
-                    for c in &self.sessions[path].calls {
+                    let store = if source == Source::Codex { &self.codex } else { &self.sessions };
+                    for c in &store[path].calls {
                         if ids.insert(c.id.as_str()) && c.model != "<synthetic>" && in_range(c) {
                             let cost = summary.add(c);
                             if *subagent {
@@ -312,20 +372,53 @@ mod tests {
         let mut index = UsageIndex::default();
         let api = root.path().join("calls.jsonl");
         let now = crate::gain::now();
-        let page = index.page_from(false, 0, now, 0, root.path(), &api);
+        let page = index.page_from(Source::Sessions, 0, now, 0, root.path(), &api);
         assert_eq!(page["calls"], 15);
         assert_eq!(page["sessions"], 1);
         assert_eq!(page["total"], 60.0);
         assert_eq!(page["subagent_cost"], 48.0);
         assert_eq!(page["models"][0]["model"], "claude-fable-5-2");
         assert_eq!(page["models"].as_array().unwrap().len(), PAGE_SIZE);
-        let next = index.page_from(false, 0, now, 1, root.path(), &api);
+        let next = index.page_from(Source::Sessions, 0, now, 1, root.path(), &api);
         assert_eq!(next["models"].as_array().unwrap().len(), 3);
         assert_eq!(next["models"][0]["priced"], false);
         let mut open = fs::OpenOptions::new().append(true).open(primary).unwrap();
         writeln!(open, "{}", make_call("new", "claude-sonnet-5-5")).unwrap();
-        let new = index.page_from(false, 0, now, 0, root.path(), &api);
+        let new = index.page_from(Source::Sessions, 0, now, 0, root.path(), &api);
         assert_eq!(new["total"], 72.0);
         assert_eq!(new["calls"], 16);
+    }
+
+    #[test]
+    fn codex_sessions_are_counted_from_their_token_events() {
+        let root = tempfile::tempdir().unwrap();
+        let day = root.path().join("2026").join("12").join("11");
+        fs::create_dir_all(&day).unwrap();
+        let lines = [
+            r#"{"timestamp":"2026-12-11T10:00:00Z","type":"session_meta","payload":{"id":"s1"}}"#,
+            r#"{"timestamp":"2026-12-11T10:00:01Z","type":"turn_context","payload":{"model":"gpt-6.2-sol"}}"#,
+            r#"{"timestamp":"2026-12-11T10:00:02Z","type":"event_msg","payload":{"type":"token_count","info":null}}"#,
+            r#"{"timestamp":"2026-12-11T10:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100000,"cached_input_tokens":50000,"output_tokens":10000}}}}"#,
+            r#"{"timestamp":"2026-12-11T10:00:04Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":400000,"cached_input_tokens":400000,"output_tokens":0}}}}"#,
+        ];
+        fs::write(
+            day.join("rollout-a.jsonl"),
+            lines.join(
+                "
+",
+            ) + "
+",
+        )
+        .unwrap();
+        let mut index = UsageIndex::default();
+        let page =
+            index.page_from(Source::Codex, 0, crate::gain::now(), 0, root.path(), &root.path().join("none.jsonl"));
+        assert_eq!(page["calls"], 2);
+        assert_eq!(page["sessions"], 1);
+        assert_eq!(page["models"][0]["model"], "gpt-6.2-sol");
+        let total = page["total"].as_f64().unwrap();
+        let short = 0.05 * 2.0 + 0.05 * 0.10 + 0.01 * 10.0;
+        let long = 0.4 * 0.10 * 2.0;
+        assert!((total - (short + long)).abs() < 1e-9, "{total}");
     }
 }

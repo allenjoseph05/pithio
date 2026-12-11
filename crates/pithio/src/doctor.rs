@@ -44,6 +44,11 @@ pub fn main(args: &[&str]) -> i32 {
     i32::from(r.0.iter().any(|(l, _)| *l == Level::Fail))
 }
 
+/// What `pithio doctor` reports as not working on this computer (the agent hooks run for real), one line each.
+pub fn failures() -> Vec<String> {
+    run(Path::new(".")).0.into_iter().filter(|(l, _)| *l == Level::Fail).map(|(_, t)| t).collect()
+}
+
 fn run(project: &Path) -> Report {
     let mut r = Report(Vec::new());
     binary(&mut r);
@@ -171,6 +176,142 @@ fn hook_binary(command: &str) -> Option<PathBuf> {
     Some(PathBuf::from(bin))
 }
 
+pub(crate) fn codex_trusts(hooks_json: &Path) -> bool {
+    let config = hooks_json.with_file_name("config.toml");
+    let Ok(text) = std::fs::read_to_string(&config) else { return false };
+    let key = format!("{}:pre_tool_use:", hooks_json.display());
+    let escaped = key.replace('\\', "\\\\");
+    let mut in_entry = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_entry = line.starts_with("[hooks.state") && (line.contains(&key) || line.contains(&escaped));
+        } else if (in_entry && line.starts_with("trusted_hash"))
+            || ((line.contains(&key) || line.contains(&escaped)) && line.contains("trusted_hash"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn hermes_enabled() -> bool {
+    let home =
+        std::env::var_os("HERMES_HOME").map(PathBuf::from).unwrap_or_else(|| crate::setup::user_home().join(".hermes"));
+    let Ok(text) = std::fs::read_to_string(home.join("config.yaml")) else { return false };
+    let (mut plugins, mut enabled) = (false, false);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !line.starts_with([' ', '\t', '-']) && !trimmed.is_empty() {
+            plugins = trimmed.starts_with("plugins:");
+            enabled = false;
+            continue;
+        }
+        if plugins && trimmed.starts_with("enabled:") {
+            enabled = true;
+            if trimmed.contains("pithio") {
+                return true;
+            }
+        } else if plugins
+            && enabled
+            && trimmed.starts_with('-')
+            && trimmed.trim_start_matches(['-', ' ']).trim_matches(['"', '\'']) == "pithio"
+        {
+            return true;
+        } else if plugins && !trimmed.starts_with('-') && trimmed.contains(':') {
+            enabled = false;
+        }
+    }
+    false
+}
+
+fn plugin_probe(agent: &str, path: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let exe = crate::plugins::embedded_exe(&text).ok_or("cannot read which pithio the plugin runs")?;
+    if !Path::new(&exe).is_file() {
+        return Err(format!("it runs {exe}, which does not exist"));
+    }
+    let home = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let log: String = (1..=400)
+        .map(|i| {
+            format!(
+                "2026-12-11 10:00:{:02} INFO worker {i} processed batch {i}
+",
+                i % 60
+            )
+        })
+        .collect();
+    let mut child = std::process::Command::new(&exe)
+        .args(["filter", "--agent", agent, "--tool", "bash", "--command", "cat worker.log"])
+        .env("PITHIO_HOME", home.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start {exe}: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut stdin, log.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let shown = String::from_utf8_lossy(&out.stdout);
+    if out.status.success() && shown.len() < log.len() && shown.contains("[pithio:") {
+        Ok(())
+    } else {
+        Err(format!(
+            "{exe} filter returned the output unchanged ({})",
+            String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("no message")
+        ))
+    }
+}
+
+fn claude_shell(line: &str) -> std::process::Command {
+    let bash = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from).or_else(|| {
+        cfg!(windows).then(|| {
+            ["C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Program Files (x86)\\Git\\bin\\bash.exe"]
+                .iter()
+                .map(PathBuf::from)
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("bash.exe"))
+        })
+    });
+    let mut c = std::process::Command::new(bash.unwrap_or_else(|| PathBuf::from("sh")));
+    c.args(["-c", line]);
+    c
+}
+
+fn claude_probe(line: &str) -> Result<(), String> {
+    let home = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let log: String = (1..=400)
+        .map(|i| format!("2026-12-11 10:00:{:02} INFO worker {i} processed batch {i} in {}ms\n", i % 60, i * 7))
+        .collect();
+    let event = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "doctor", "tool_name": "Bash",
+        "tool_input": {"command": "cat worker.log", "description": "read the worker log"},
+        "tool_response": {"stdout": log, "stderr": "", "interrupted": false, "isImage": false}});
+    let mut child = claude_shell(line)
+        .env("PITHIO_HOME", home.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the hook's shell: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut stdin, event.to_string().as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    match reply["hookSpecificOutput"]["updatedToolOutput"]
+        .as_str()
+        .or_else(|| reply["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str())
+    {
+        Some(text) if text.len() < log.len() && text.contains("[pithio:") => Ok(()),
+        _ if !reply["hookSpecificOutput"]["updatedToolOutput"].is_null() => Ok(()),
+        _ => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no reply");
+            Err(format!("a long command output came back unchanged ({first})"))
+        }
+    }
+}
+
 fn claude_code(r: &mut Report, project: &Path) {
     let user =
         PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()))
@@ -197,7 +338,10 @@ fn claude_code(r: &mut Report, project: &Path) {
         found = true;
         for c in &hooks {
             match hook_binary(c) {
-                Some(b) if b.is_file() || b.as_os_str() == "pithio" => r.add(Level::Ok, format!("Claude Code ({scope}): hook registered ({})", b.display())),
+                Some(b) if b.is_file() || b.as_os_str() == "pithio" => match claude_probe(c) {
+                    Ok(()) => r.add(Level::Ok, format!("Claude Code ({scope}): hook works (run the way Claude Code runs it, it shortened a long command output; {})", b.display())),
+                    Err(why) => r.add(Level::Fail, format!("Claude Code ({scope}): hook registered ({}) but it does nothing: {why}", b.display())),
+                },
                 Some(b) => r.add(Level::Fail, format!("Claude Code ({scope}): the hook names {}, which does not exist; rerun `pithio setup claude-code`", b.display())),
                 None => r.add(Level::Warn, format!("Claude Code ({scope}): cannot read the hook command `{c}`")),
             }
@@ -239,7 +383,49 @@ fn other_agents(r: &mut Report, project: &Path) {
             };
             if std::fs::read_to_string(&path).is_ok_and(|t| marked(&t)) {
                 any = true;
-                r.add(Level::Ok, format!("{} ({scope}): pithio set up in {}", s.name, path.display()));
+                match s.via {
+                    Via::Shell(agent) => match crate::shell_hook::probe(agent, &path) {
+                        Ok(()) if agent == crate::shell_hook::Agent::Codex && !codex_trusts(&path) => r.add(
+                            Level::Fail,
+                            format!(
+                                "{} ({scope}): the hook in {} works, but Codex has not approved it, and Codex skips hooks it has not approved: in Codex type /hooks, press Enter on PreToolUse (it shows 1 under Review), select the pithio hook (marked new or modified) and press t; then Esc",
+                                s.name,
+                                path.display()
+                            ),
+                        ),
+                        Ok(()) => r.add(
+                            Level::Ok,
+                            format!(
+                                "{} ({scope}): hook works (run the way {} runs it, it {}); {}",
+                                s.name,
+                                s.name,
+                                if agent == crate::shell_hook::Agent::Copilot { "shortened a long tool result" } else { "rewrote a read-only command" },
+                                path.display()
+                            ),
+                        ),
+                        Err(why) => r.add(
+                            Level::Fail,
+                            format!(
+                                "{} ({scope}): hook set up in {} but it does nothing: {why}",
+                                s.name,
+                                path.display()
+                            ),
+                        ),
+                    },
+                    Via::Hook => match crate::hook_agents::probe(s.id) {
+                        Ok(()) => r.add(Level::Ok, format!("{} ({scope}): hook works (run as {} runs it, it rewrote a read-only command); {}", s.name, s.name, path.display())),
+                        Err(why) => r.add(Level::Fail, format!("{} ({scope}): hook set up in {} but it does nothing: {why}", s.name, path.display())),
+                    },
+                    Via::Plugin => match plugin_probe(s.id, &path) {
+                        Ok(()) if s.id == "hermes" && !hermes_enabled() => r.add(
+                            Level::Fail,
+                            format!("Hermes Agent ({scope}): the plugin works but Hermes has not enabled it, so Hermes does not load it: run `hermes plugins enable pithio`, then restart Hermes"),
+                        ),
+                        Ok(()) => r.add(Level::Ok, format!("{} ({scope}): plugin works (the pithio it runs shortened a long tool result); {}", s.name, path.display())),
+                        Err(why) => r.add(Level::Fail, format!("{} ({scope}): plugin set up in {} but it does nothing: {why}; rerun `pithio setup {}`", s.name, path.display(), s.id)),
+                    },
+                    _ => r.add(Level::Ok, format!("{} ({scope}): pithio set up in {}", s.name, path.display())),
+                }
             }
         }
     }
@@ -295,6 +481,46 @@ fn self_test(r: &mut Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_approval_is_read_from_its_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join("hooks.json");
+        assert!(!codex_trusts(&hooks));
+        let key = format!("{}:pre_tool_use:0:0", hooks.display()).replace('\\', "\\\\");
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!("model = \"x\"\n\n[hooks.state.\"{key}\"]\nenabled = true\n"),
+        )
+        .unwrap();
+        assert!(!codex_trusts(&hooks));
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!("model = \"x\"\n\n[hooks.state.\"{key}\"]\ntrusted_hash = \"sha256:ab\"\n"),
+        )
+        .unwrap();
+        assert!(codex_trusts(&hooks));
+        std::fs::write(
+            dir.path().join("config.toml"),
+            format!(
+                "[hooks.state]
+
+[hooks.state.'{}:pre_tool_use:0:0']
+trusted_hash = \"sha256:21\"
+enabled = true
+",
+                hooks.display()
+            ),
+        )
+        .unwrap();
+        assert!(codex_trusts(&hooks));
+    }
+
+    #[test]
+    fn a_hook_command_that_cannot_run_is_reported() {
+        let err = claude_probe("no-such-program-for-pithio hook").unwrap_err();
+        assert!(err.contains("unchanged"), "{err}");
+    }
 
     #[test]
     fn hook_commands_name_their_binary() {

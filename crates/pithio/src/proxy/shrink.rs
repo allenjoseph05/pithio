@@ -1,34 +1,12 @@
 use pithio_core::{formats::tokens::ntok, pipeline, store::Store};
-use serde::Deserialize;
 use serde_json::value::RawValue;
-
-#[derive(Deserialize)]
-struct Envelope<'a> {
-    #[serde(borrow)]
-    messages: Vec<&'a RawValue>,
-}
-
-#[derive(Deserialize)]
-struct Message<'a> {
-    role: String,
-    #[serde(borrow)]
-    content: Vec<&'a RawValue>,
-}
-
-#[derive(Deserialize)]
-struct Block<'a> {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(borrow)]
-    content: Option<&'a RawValue>,
-    #[serde(borrow)]
-    text: Option<&'a RawValue>,
-}
+use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct Savings {
     pub level1: usize,
     pub level2: usize,
+    pub level3: usize,
     /// Each shortened tool result: tokens before, tokens after, method.
     pub items: Vec<(usize, usize, String)>,
 }
@@ -58,98 +36,231 @@ fn approved_level(out: &pipeline::Outcome) -> Option<u8> {
     }
 }
 
-pub(super) fn request(body: &[u8]) -> Option<(Vec<u8>, Savings)> {
-    rewrite(body, |text| {
-        pipeline::process(
-            text,
-            &Store::unstored(),
-            &pipeline::Settings { complete_max_tokens: 40_000, ..Default::default() },
-            None,
-        )
-        .ok()
-    })
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Format {
+    Anthropic,
+    Chat,
+    Responses,
 }
 
-fn rewrite(body: &[u8], compress: impl Fn(&str) -> Option<pipeline::Outcome>) -> Option<(Vec<u8>, Savings)> {
-    let envelope: Envelope = serde_json::from_slice(body).ok()?;
-    let last: Message = serde_json::from_str(envelope.messages.last()?.get()).ok()?;
-    if last.role != "user" {
-        return None;
+impl Format {
+    pub(super) fn of(path: &str) -> Option<Format> {
+        match path.split('?').next().unwrap_or("") {
+            "/v1/messages" => Some(Format::Anthropic),
+            "/v1/chat/completions" | "/chat/completions" => Some(Format::Chat),
+            "/v1/responses" | "/responses" => Some(Format::Responses),
+            _ => None,
+        }
     }
-    let mut output = Vec::new();
-    let mut copied = 0;
-    let mut savings = Savings::default();
-    let mut edit = |raw: &RawValue| {
-        let Ok(text) = serde_json::from_str::<String>(raw.get()) else {
-            return;
-        };
-        let Some(out) = compress(&text) else { return };
-        if out.tokens_out >= out.tokens_in {
-            return;
-        }
-        let Some(level) = approved_level(&out) else {
-            return;
-        };
-        let marker = "pithio_more(handle='unstored')";
-        if text.contains(marker) {
-            return;
-        }
-        let mut view = out.text;
-        if out.method.contains("ndjson+") {
-            let Some(pos) = view.lines().next().and_then(|line| line.rfind(marker)) else {
-                return;
-            };
-            view.replace_range(pos..pos + marker.len(), "no copy kept");
-        }
-        let Some(pos) = view.rfind(marker) else {
-            return;
-        };
-        view.replace_range(pos..pos + marker.len(), "no copy kept");
-        if view.contains(marker) {
-            return;
-        }
-        let saved = out.tokens_in.saturating_sub(ntok(&view));
-        if saved == 0 {
-            return;
-        }
-        let start = raw.get().as_ptr() as usize - body.as_ptr() as usize;
-        output.extend_from_slice(&body[copied..start]);
-        serde_json::to_writer(&mut output, &view).expect("write string to Vec");
-        copied = start + raw.get().len();
-        if level == 1 {
-            savings.level1 += saved
-        } else {
-            savings.level2 += saved
-        }
-        savings.items.push((out.tokens_in, out.tokens_in - saved, out.method.clone()));
-    };
-    for raw in last.content {
-        let Ok(block) = serde_json::from_str::<Block>(raw.get()) else {
-            continue;
-        };
-        if block.kind != "tool_result" {
-            continue;
-        }
-        let Some(content) = block.content else {
-            continue;
-        };
-        if content.get().starts_with('"') {
-            edit(content);
-        } else if let Ok(parts) = serde_json::from_str::<Vec<&RawValue>>(content.get()) {
-            for part in parts {
-                let Ok(part) = serde_json::from_str::<Block>(part.get()) else {
-                    continue;
-                };
-                if part.kind == "text" {
-                    if let Some(raw) = part.text {
-                        edit(raw)
-                    }
+}
+
+type Obj<'a> = std::collections::HashMap<std::borrow::Cow<'a, str>, &'a RawValue>;
+
+fn obj(raw: &RawValue) -> Option<Obj<'_>> {
+    serde_json::from_str(raw.get()).ok()
+}
+
+fn list<'a>(raw: Option<&&'a RawValue>) -> Vec<&'a RawValue> {
+    raw.and_then(|r| serde_json::from_str::<Vec<&RawValue>>(r.get()).ok()).unwrap_or_default()
+}
+
+fn str_of(o: &Obj, key: &str) -> Option<String> {
+    o.get(key).and_then(|r| serde_json::from_str::<String>(r.get()).ok())
+}
+
+fn texts<'a>(content: &'a RawValue, out: &mut Vec<&'a RawValue>) {
+    if content.get().starts_with('"') {
+        out.push(content);
+        return;
+    }
+    for part in list(Some(&content)) {
+        if let Some(p) = obj(part) {
+            if matches!(str_of(&p, "type").as_deref(), Some("text" | "input_text" | "output_text")) {
+                if let Some(t) = p.get("text") {
+                    out.push(t);
                 }
             }
         }
     }
-    if copied == 0 {
+}
+
+fn targets(body: &[u8], format: Format) -> Option<Vec<&RawValue>> {
+    let top: Obj = serde_json::from_slice(body).ok()?;
+    let mut out = Vec::new();
+    match format {
+        Format::Anthropic => {
+            let last = obj(list(top.get("messages")).last()?)?;
+            if str_of(&last, "role").as_deref() != Some("user") {
+                return None;
+            }
+            for block in list(last.get("content")).into_iter().filter_map(obj) {
+                if str_of(&block, "type").as_deref() == Some("tool_result") {
+                    if let Some(c) = block.get("content") {
+                        texts(c, &mut out);
+                    }
+                }
+            }
+        }
+        Format::Chat => {
+            for m in list(top.get("messages")).into_iter().rev().map(obj) {
+                let Some(m) = m.filter(|m| str_of(m, "role").as_deref() == Some("tool")) else { break };
+                if let Some(c) = m.get("content") {
+                    texts(c, &mut out);
+                }
+            }
+        }
+        Format::Responses => {
+            for item in list(top.get("input")).into_iter().rev().map(obj) {
+                let Some(item) = item.filter(|i| str_of(i, "type").as_deref() == Some("function_call_output")) else {
+                    break;
+                };
+                if let Some(c) = item.get("output") {
+                    texts(c, &mut out);
+                }
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn offers_shell(body: &Value, format: Format) -> bool {
+    body["tools"].as_array().into_iter().flatten().any(|t| {
+        let name = match format {
+            Format::Chat => t["function"]["name"].as_str(),
+            _ => t["name"].as_str().or_else(|| t["type"].as_str()),
+        };
+        name.is_some_and(|n| {
+            let n = n.to_ascii_lowercase();
+            ["bash", "shell", "exec", "terminal", "run_command", "execute", "powershell", "cmd"]
+                .iter()
+                .any(|k| n.contains(k))
+        })
+    })
+}
+
+fn question(body: &Value, format: Format) -> Option<String> {
+    let items = match format {
+        Format::Responses => body["input"].as_array(),
+        _ => body["messages"].as_array(),
+    }?;
+    items.iter().rev().filter(|m| m["role"] == "user").find_map(|m| {
+        let text = match &m["content"] {
+            Value::String(t) => t.clone(),
+            Value::Array(parts) => parts
+                .iter()
+                .filter(|p| matches!(p["type"].as_str(), Some("text" | "input_text")))
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => String::new(),
+        };
+        let text = text.trim();
+        (!text.is_empty() && !text.starts_with('<')).then(|| text.chars().take(1000).collect())
+    })
+}
+
+#[cfg(test)]
+fn request(body: &[u8]) -> Option<(Vec<u8>, Savings)> {
+    request_as(body, Format::Anthropic, None)
+}
+
+pub(super) fn request_as(body: &[u8], format: Format, recover: Option<(&Store, &str)>) -> Option<(Vec<u8>, Savings)> {
+    let targets = targets(body, format)?;
+    let parsed: Value = serde_json::from_slice(body).ok()?;
+    match recover.filter(|_| offers_shell(&parsed, format)) {
+        Some((store, more_cmd)) => {
+            let settings = pipeline::Settings {
+                complete_max_tokens: 40_000,
+                question: question(&parsed, format),
+                ..crate::cli::settings()
+            };
+            rewrite_targets(
+                body,
+                &targets,
+                |text| {
+                    let out = pipeline::process(text, store, &settings, None).ok()?;
+                    let handle = Store::handle(text);
+                    let reference = format!("pithio_more(handle='{handle}')");
+                    let text = out.text.replace(&reference, &format!("{more_cmd} {handle}"));
+                    Some(pipeline::Outcome { tokens_out: ntok(&text), text, ..out })
+                },
+                true,
+            )
+        }
+        None => rewrite_targets(
+            body,
+            &targets,
+            |text| {
+                pipeline::process(
+                    text,
+                    &Store::unstored(),
+                    &pipeline::Settings { complete_max_tokens: 40_000, ..Default::default() },
+                    None,
+                )
+                .ok()
+            },
+            false,
+        ),
+    }
+}
+
+#[cfg(test)]
+fn rewrite(body: &[u8], compress: impl Fn(&str) -> Option<pipeline::Outcome>) -> Option<(Vec<u8>, Savings)> {
+    let targets = targets(body, Format::Anthropic)?;
+    rewrite_targets(body, &targets, compress, false)
+}
+
+fn rewrite_targets(
+    body: &[u8],
+    targets: &[&RawValue],
+    compress: impl Fn(&str) -> Option<pipeline::Outcome>,
+    any_level: bool,
+) -> Option<(Vec<u8>, Savings)> {
+    let mut spans: Vec<(usize, usize, String)> = Vec::new();
+    let mut savings = Savings::default();
+    for raw in targets {
+        let Ok(text) = serde_json::from_str::<String>(raw.get()) else { continue };
+        if text.contains("[pithio:") {
+            continue;
+        }
+        let Some(out) = compress(&text) else { continue };
+        if out.tokens_out >= out.tokens_in {
+            continue;
+        }
+        let view = if any_level {
+            out.text.clone()
+        } else {
+            let Some(_) = approved_level(&out) else { continue };
+            let marker = "pithio_more(handle='unstored')";
+            let mut view = out.text.clone();
+            while let Some(pos) = view.rfind(marker) {
+                view.replace_range(pos..pos + marker.len(), "no copy kept");
+            }
+            view
+        };
+        let saved = out.tokens_in.saturating_sub(ntok(&view));
+        if saved == 0 {
+            continue;
+        }
+        let start = raw.get().as_ptr() as usize - body.as_ptr() as usize;
+        spans.push((start, start + raw.get().len(), serde_json::to_string(&view).ok()?));
+        match approved_level(&out) {
+            Some(1) => savings.level1 += saved,
+            Some(2) => savings.level2 += saved,
+            _ => savings.level3 += saved,
+        }
+        savings.items.push((out.tokens_in, out.tokens_in - saved, out.method.clone()));
+    }
+    if spans.is_empty() {
         return None;
+    }
+    spans.sort_by_key(|s| s.0);
+    let mut output = Vec::with_capacity(body.len());
+    let mut copied = 0;
+    for (start, end, json) in spans {
+        output.extend_from_slice(&body[copied..start]);
+        output.extend_from_slice(json.as_bytes());
+        copied = end;
     }
     output.extend_from_slice(&body[copied..]);
     Some((output, savings))
@@ -193,6 +304,115 @@ mod tests {
         assert_eq!(parsed["messages"][0]["content"][1]["content"], large);
         assert_eq!(saved.level1, 0);
         assert_eq!(saved.level2, ntok(&doc) - ntok(shown));
+    }
+
+    fn prose() -> String {
+        let who =
+            ["Amelia", "Bruno", "Chen", "Dara", "Elif", "Farid", "Greta", "Hiro", "Ines", "Jonas", "Kofi", "Lena"];
+        let did = ["reviewed", "rewrote", "tested", "measured", "explained", "documented", "questioned", "simplified"];
+        let what = [
+            "the invoice export",
+            "the staging login",
+            "the cache policy",
+            "the retry budget",
+            "the audit trail",
+            "the release checklist",
+            "the support rota",
+            "the backup schedule",
+            "the search index",
+            "the theme tokens",
+        ];
+        let mut text = String::new();
+        for i in 0..240 {
+            if i == 131 {
+                text.push_str("Evaluation results: the reranked whole-chunk baseline kept every supporting sentence in 41.9 % of questions.\n\n");
+            }
+            let name = format!(
+                "{}{}",
+                ["Ka", "Lo", "Mi", "Ru", "Sa", "Te", "Vo", "Ze"][i % 8],
+                ["ra", "den", "lin", "mar", "tis"][(i / 8) % 5]
+            );
+            let (a, b, c) = (name.as_str(), did[(i / 40) % 8], what[(i * 7) % 10]);
+            text.push_str(&format!(
+                "{a} {b} {c} on day {} because the team wanted fewer surprises before the next launch. \
+                 The notes mention {} open questions and a follow-up with {} next week.\n\n",
+                i % 28 + 1,
+                i % 5 + 1,
+                who[(i + 5) % 12]
+            ));
+        }
+        text
+    }
+
+    #[test]
+    fn every_format_is_shortened_with_recovery_when_a_shell_is_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let doc = prose();
+        let ask = "what did the reranked whole-chunk baseline show";
+        let bodies = [
+            (
+                Format::Anthropic,
+                json!({"tools": [{"name": "bash"}], "messages": [
+                {"role": "user", "content": ask},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "bash", "input": {"command": "curl -s x"}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": doc}]}]}),
+            ),
+            (
+                Format::Chat,
+                json!({"tools": [{"type": "function", "function": {"name": "run_shell_command"}}], "messages": [
+                {"role": "user", "content": ask},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "run_shell_command", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "c1", "content": doc}]}),
+            ),
+            (
+                Format::Responses,
+                json!({"tools": [{"type": "function", "name": "exec_command"}], "input": [
+                {"role": "user", "content": [{"type": "input_text", "text": ask}]},
+                {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": doc}]}),
+            ),
+        ];
+        for (format, body) in bodies {
+            let raw = body.to_string();
+            let (sent, saved) = request_as(raw.as_bytes(), format, Some((&store, "pithio more"))).unwrap();
+            let text = String::from_utf8(sent.clone()).unwrap();
+            assert!(text.contains("NOTE level 3") && text.contains("most relevant to the focus"), "{format:?}: {text}");
+            assert!(text.contains("41.9 %"), "{format:?}: the asked-for paragraph is kept");
+            assert!(text.contains(&format!("pithio more {}", Store::handle(&doc))), "{format:?}");
+            assert!(store.original_text(&Store::handle(&doc)).is_some(), "{format:?}: the original is stored");
+            assert!(saved.level3 > 0);
+            let cut = raw.find(&serde_json::to_string(&doc).unwrap()).unwrap();
+            assert_eq!(
+                &sent[..cut],
+                &raw.as_bytes()[..cut],
+                "{format:?}: everything before the newest output is unchanged"
+            );
+            let again = request_as(raw.as_bytes(), format, Some((&store, "pithio more"))).unwrap().0;
+            assert_eq!(again, sent, "{format:?}: the same request gives the same bytes");
+            let no_shell = raw
+                .replace("\"bash\"", "\"read_file\"")
+                .replace("run_shell_command", "read_file")
+                .replace("exec_command", "read_file");
+            assert!(
+                request_as(no_shell.as_bytes(), format, Some((&store, "pithio more")))
+                    .is_none_or(|(b, _)| !String::from_utf8(b).unwrap().contains("NOTE level 3")),
+                "{format:?}: without a shell no content is cut"
+            );
+        }
+    }
+
+    #[test]
+    fn earlier_turns_are_never_touched() {
+        let doc = prose();
+        let body = json!({"tools": [{"name": "bash"}], "messages": [
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "old", "content": doc}]},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": "thanks"}]})
+        .to_string();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        assert!(request_as(body.as_bytes(), Format::Anthropic, Some((&store, "pithio more"))).is_none());
     }
 
     #[test]

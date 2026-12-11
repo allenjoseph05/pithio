@@ -21,7 +21,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pushes and pull requests are checked in allenjoseph05/pithio; in forks and other copies the jobs run only when
+  # started by hand, so they do not use the copy owner's Actions minutes.
   checks:
+    if: github.repository == 'allenjoseph05/pithio' || github.event_name == 'workflow_dispatch'
     name: format and dependency advisories
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -38,6 +41,7 @@ jobs:
           command: check advisories
 
   sdks:
+    if: github.repository == 'allenjoseph05/pithio' || github.event_name == 'workflow_dispatch'
     name: SDK tests (Python and Node)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -68,13 +72,14 @@ jobs:
           node --test test/*.cjs
 
   test:
+    if: github.repository == 'allenjoseph05/pithio' || github.event_name == 'workflow_dispatch'
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.all_systems && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.all_systems && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

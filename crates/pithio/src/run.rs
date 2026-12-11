@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 
-const USAGE: &str = "usage: pithio run [--agent NAME] [--focus TEXT] -- COMMAND [ARG ...]
+const USAGE: &str = "usage: pithio run [--agent NAME] [--focus-from SESSION] [--focus TEXT] -- COMMAND [ARG ...]
        pithio run [--agent NAME] --shell KIND --hex COMMAND";
 const BUFFER_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -138,6 +138,7 @@ fn compressed(
         return None;
     }
     let store = Store::new(&cli::home()).ok()?;
+    let focus = focus.or_else(|| FOCUS.get().map(String::as_str));
     let mut result = pipeline::process(text, &store, &settings, focus).ok()?;
     if result.text == text {
         return None;
@@ -147,7 +148,7 @@ fn compressed(
     if !result.text.contains(&reference) {
         return None;
     }
-    result.text = result.text.replace(&reference, &format!("pithio more {handle}"));
+    result.text = result.text.replace(&reference, &format!("{} {handle}", crate::cli::more_command()));
     result.tokens_out = ntok(&result.text);
     if result.tokens_out >= result.tokens_in {
         return None;
@@ -241,6 +242,14 @@ fn shell_main(kind: &str, hexed: &str) -> i32 {
 }
 
 static AGENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static FOCUS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub(crate) fn focus_file(session: &str) -> Option<std::path::PathBuf> {
+    let ok = !session.is_empty()
+        && session.len() <= 80
+        && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then(|| cli::home().join("focus").join(format!("{session}.txt")))
+}
 
 fn agent() -> &'static str {
     AGENT.get().map(String::as_str).unwrap_or("shell")
@@ -254,6 +263,15 @@ pub fn main(args: &[OsString]) -> i32 {
     let args = match args {
         [flag, name, rest @ ..] if flag == "--agent" && name.to_str().is_some_and(|n| cli::APPS.contains(&n)) => {
             let _ = AGENT.set(name.to_string_lossy().into_owned());
+            rest
+        }
+        _ => args,
+    };
+    let args = match args {
+        [flag, id, rest @ ..] if flag == "--focus-from" => {
+            if let Some(text) = id.to_str().and_then(focus_file).and_then(|f| std::fs::read_to_string(f).ok()) {
+                let _ = FOCUS.set(text);
+            }
             rest
         }
         _ => args,

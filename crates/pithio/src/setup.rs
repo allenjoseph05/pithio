@@ -155,9 +155,37 @@ pub fn project_copies(home: &Path, project: &Path) -> Vec<(&'static Spec, PathBu
         .collect()
 }
 
+fn codex_approval(home: &Path) {
+    let hooks = shell_hook::user_config_path(Agent::Codex, home);
+    if crate::doctor::codex_trusts(&hooks) {
+        println!("\n  ok    Codex has approved the pithio hook.");
+        return;
+    }
+    println!(
+        "\nOne more step for Codex: Codex runs only the hooks you approve, and until then it skips pithio silently.\n  \
+         1. Open Codex and type /hooks\n  \
+         2. Press Enter on PreToolUse (it shows 1 under Review)\n  \
+         3. Select the pithio hook (marked new or modified) and press t, then Esc\n\
+         You approve it once; it stays approved until the hook changes."
+    );
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        println!("Check later with: pithio doctor");
+        return;
+    }
+    println!("Waiting for the approval (up to 5 minutes; Ctrl+C to skip)...");
+    for _ in 0..150 {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if crate::doctor::codex_trusts(&hooks) {
+            println!("  ok    approved: Codex now runs pithio's hook.");
+            return;
+        }
+    }
+    println!("  not approved yet: Codex skips pithio until it is. Check any time with: pithio doctor");
+}
+
 fn next_step(s: &Spec) -> Option<&'static str> {
     match s.id {
-        "codex" => Some("open Codex once and approve the pithio hook in /hooks"),
         "hermes" => Some("run `hermes plugins enable pithio` once"),
         _ => None,
     }
@@ -249,6 +277,9 @@ pub fn main(args: &[&str], add: bool) -> i32 {
         }
         if !done.is_empty() {
             println!("\nRestart those agents to start. Check: pithio doctor. Undo: pithio remove (or pithio remove <agent>).");
+        }
+        if done.iter().any(|s| s.id == "codex") && project.is_none() {
+            codex_approval(&home);
         }
         if all {
             println!("Agents that only read project rules (Aider, Cline, Windsurf and others): run `pithio setup <agent>` inside each project.");

@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.1.8 (2026-12-11)
+
+- **Question-aware shortening for Codex** (and any command-hook agent that passes its session file): the hook
+  reads the user's last request and the agent's last words from the session, and `pithio run` shortens for them.
+- Long sessions keep the user's request in the question: the session file was read only in its last 512 KB, which in
+  long Claude Code or Codex sessions could leave the request out.
+- **Copilot CLI: no more before-command hook.** Copilot denies a command when a `preToolUse` hook fails, so a missing
+  pithio could have blocked every shell command; the after-tool hook already shortens shell, file, search and web
+  results. Setup now installs only the after-tool hook and a prompt hook (so results are shortened for the user's
+  request) and removes the old one. Run `pithio setup copilot` again.
+- Pi gets question-aware shortening; `pithio doctor` checks that Hermes has enabled the plugin.
+- **Subagents that cannot run a shell get the full output.** A shortened view is only safe when the agent can
+  fetch the rest with `pithio more`; a Claude Code subagent without Bash (by its definition's `tools:` line, or a
+  built-in such as `web-fetch`) could not, and lost the content. Such subagents now get the output whole when the
+  view would cut content (lossless and repeats-only views still apply); unknown subagent types are treated the same.
+- **`pithio proxy --shrink` for every agent that lets you set its API address.** It now reads OpenAI Chat
+  Completions and Responses requests as well as Anthropic Messages, and when the model is offered a shell tool it
+  shortens the newest tool outputs like the hooks do (focused on the user's last request, the original kept,
+  `pithio more` to fetch the rest). Without a shell tool it still only writes outputs more compactly, losing nothing.
+- **Codex in the token report.** `pithio diagnose` adds a Codex section when Codex sessions exist (or
+  `--agent codex`), and the dashboard's Usage tab has a "Codex sessions" source: cost by part, cache rebuilds (also
+  for providers that report only cache reads), large outputs carried after use, repeats, and cost by model, priced at
+  OpenAI's list prices (long prompts over 272K tokens at OpenAI's long-context rates).
+- `pithio diagnose --from FILE`: the same report from a gateway's or tracing tool's log, read locally (LiteLLM
+  payloads, OpenTelemetry GenAI spans in OTLP JSON, or JSON Lines of `{"request", "response"}`). Models without a
+  known price are priced from the cost the log records. LiteLLM's Anthropic cache writes are priced as writes.
+- **Codex on Windows: pithio's hook never ran.** It was written in PowerShell syntax, and Codex runs hook commands with
+  `cmd.exe` on Windows, where it failed every time without a message. Run `pithio setup codex` again, then approve
+  the hook in Codex (below).
+- **Codex: approve the hook once.** Codex skips hooks the user has not approved, silently. In Codex type `/hooks`,
+  press Enter on PreToolUse, select the pithio hook and press `t`. `pithio setup` now shows these steps and waits for
+  the approval.
+- **Two installed copies no longer switch the hooks off.** The Codex, Cursor, Copilot and Gemini hooks rewrite a
+  command to `pithio run` and only do so when they are the `pithio` first on PATH; setup registered the copy that ran
+  setup, so with two copies installed the hooks did nothing. Setup now registers the copy first on PATH.
+- When `pithio` is not on PATH, the recovery command in each note (`.../pithio.exe more HANDLE`) runs in PowerShell,
+  cmd and bash alike; before, it failed in PowerShell, and `pithio run` printed `pithio more`, which could not run.
+- `pithio doctor` runs each installed hook the way its agent runs it (Claude Code: Git Bash on Windows; Codex:
+  `cmd.exe`; Cursor: PowerShell; Copilot: directly) and fails with the reason when it does nothing, including a Codex
+  hook that is not approved. `pithio gain` and the dashboard list the same problems.
+
 ## 0.1.7 (2026-12-11)
 
 - `compress_documents` (Python) and `compressDocuments` (Node): shorten the chunks retrieved for one question under one

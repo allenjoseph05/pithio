@@ -19,14 +19,17 @@ pub fn log_path() -> PathBuf {
 
 /// Which bucket a tool's outputs go in (Claude Code's tool names, and common names used elsewhere).
 pub fn tool_group(name: &str) -> &'static str {
-    match name {
-        "Read" | "NotebookRead" | "read_file" | "view" => "file reads",
-        "Bash" | "PowerShell" | "BashOutput" | "shell" | "exec" | "run_command" | "terminal" => "shell commands",
-        "Grep" | "Glob" | "LS" | "grep" | "glob" | "search" | "list_files" => "search",
-        "WebFetch" | "WebSearch" | "web_fetch" | "web_search" | "fetch" => "web",
-        "Task" | "Agent" => "subagent results",
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "edit" | "write_file" => "edit confirmations",
-        n if n.starts_with("mcp__") => "MCP connectors",
+    if name.starts_with("mcp__") {
+        return "MCP connectors";
+    }
+    match name.to_ascii_lowercase().as_str() {
+        "read" | "notebookread" | "read_file" | "view" | "view_image" => "file reads",
+        "bash" | "powershell" | "bashoutput" | "shell" | "exec" | "run_command" | "terminal" | "execute_command"
+        | "run_shell_command" | "shell_command" | "exec_command" | "write_stdin" | "wait" => "shell commands",
+        "grep" | "glob" | "ls" | "search" | "list_files" | "list_dir" => "search",
+        "webfetch" | "websearch" | "web_fetch" | "web_search" | "fetch" => "web",
+        "task" | "agent" | "spawn_agent" | "wait_agent" | "send_message" => "subagent results",
+        "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "apply_patch" => "edit confirmations",
         _ => "other tools",
     }
 }
@@ -75,7 +78,7 @@ fn text_of(v: Option<&Value>) -> String {
 }
 
 /// What a request is made of, in prompt order.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Clone)]
 pub struct Composition {
     /// (part, tokens), neighbouring equal parts merged. Parts: `fixed` (tools, system), `user`, `own` (the
     /// model's earlier turns), `tool:<group>`.
@@ -86,6 +89,13 @@ pub struct Composition {
     pub old: u64,
     /// The conversation: a hash of its first message.
     pub conv: String,
+    /// Tokens pithio's engine would remove from the tool results in this request (only from `Incremental` with
+    /// estimates on).
+    pub shorten: u64,
+    /// Tool results pithio's engine would shorten, counted once each, in this conversation so far.
+    pub shorten_items: usize,
+    /// The model was just given the same tool call and result for the third time within ten tool calls.
+    pub looping: bool,
 }
 
 struct Builder {
@@ -169,6 +179,128 @@ fn responses(body: &Value, b: &mut Builder) {
         }
     }
     b.c.conv = items.first().map(|m| format!("{:016x}", hash(&m.to_string()))).unwrap_or_default();
+}
+
+/// The make-up of a growing OpenAI Responses conversation, item by item: each item is counted once, and
+/// `snapshot` gives what `composition` would give for the request made of every item so far.
+#[derive(Default)]
+pub struct Incremental {
+    fixed: u64,
+    entries: Vec<(String, u64, bool, Option<usize>, u64)>,
+    estimate: bool,
+    shorten_items: usize,
+    recent: Vec<u64>,
+    looping: bool,
+    call_keys: HashMap<String, u64>,
+    names: HashMap<String, String>,
+    seen: HashSet<u64>,
+    turns: usize,
+    conv: String,
+}
+
+impl Incremental {
+    /// Also estimate what pithio's engine would remove from each tool result (runs the engine once per result).
+    pub fn with_estimates() -> Self {
+        Incremental { estimate: true, ..Incremental::default() }
+    }
+
+    /// Tokens sent before the conversation on every call (instructions, tool definitions).
+    pub fn set_fixed(&mut self, text: &str) {
+        self.fixed = tokens(text);
+    }
+
+    /// Adds one Responses input item (`message`, `function_call`, `function_call_output`).
+    pub fn push(&mut self, x: &Value) {
+        if self.entries.is_empty() && self.conv.is_empty() {
+            self.conv = format!("{:016x}", hash(&x.to_string()));
+        }
+        match x.get("type").and_then(Value::as_str) {
+            Some("function_call") => {
+                let name = x.get("name").and_then(Value::as_str).unwrap_or("");
+                if let Some(id) = x.get("call_id").and_then(Value::as_str) {
+                    self.names.insert(id.to_string(), name.to_string());
+                }
+                let call = format!("{name} {}", x.get("arguments").and_then(Value::as_str).unwrap_or(""));
+                if let Some(id) = x.get("call_id").and_then(Value::as_str) {
+                    self.call_keys.insert(id.to_string(), hash(&call));
+                }
+                let n = tokens(&call);
+                self.entries.push(("own".into(), n, false, None, 0));
+                self.turns += 1;
+            }
+            Some("function_call_output") => {
+                let name = x
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| self.names.get(id))
+                    .cloned()
+                    .unwrap_or_default();
+                let text = text_of(x.get("output"));
+                let n = tokens(&text);
+                let dup = text.len() > 200 && !self.seen.insert(hash(&text));
+                let removable = if self.estimate && n >= 300 && !dup && !text.contains("[pithio:") {
+                    let r = crate::api::compress(
+                        &text,
+                        &crate::api::Options {
+                            mode: crate::api::Mode::Auto,
+                            store: false,
+                            ..crate::api::Options::default()
+                        },
+                    );
+                    (r.tokens_in.saturating_sub(r.tokens_out) as f64 / r.tokens_in.max(1) as f64 * n as f64) as u64
+                } else {
+                    0
+                };
+                self.shorten_items += usize::from(removable > 0);
+                let key = hash(&(
+                    self.call_keys.get(x.get("call_id").and_then(Value::as_str).unwrap_or("")).copied().unwrap_or(0),
+                    hash(&text),
+                ));
+                let start = self.recent.len().saturating_sub(9);
+                self.looping = self.recent[start..].iter().filter(|k| **k == key).count() >= 2;
+                self.recent.push(key);
+                self.entries.push((
+                    format!("tool:{}", tool_group(&name)),
+                    n,
+                    dup,
+                    (n >= 500).then_some(self.turns),
+                    removable,
+                ));
+            }
+            _ => {
+                let role = x.get("role").and_then(Value::as_str);
+                let part = match role {
+                    Some("assistant") => "own",
+                    Some("system") | Some("developer") => "fixed",
+                    _ => "user",
+                };
+                self.entries.push((part.into(), tokens(&text_of(x.get("content"))), false, None, 0));
+                if role == Some("assistant") {
+                    self.turns += 1;
+                }
+            }
+        }
+    }
+
+    /// The request made of every item pushed so far.
+    pub fn snapshot(&self) -> Composition {
+        let mut b = Builder { c: Composition::default(), seen: HashSet::new() };
+        b.push("fixed", self.fixed);
+        for (part, n, dup, big_at, removable) in &self.entries {
+            b.c.shorten += removable;
+            if *dup {
+                b.c.dup += n;
+            }
+            if big_at.is_some_and(|at| self.turns - at >= 10) {
+                b.c.old += n;
+            }
+            b.push(part, *n);
+        }
+        b.c.conv = self.conv.clone();
+        b.c.shorten_items = self.shorten_items;
+        b.c.looping = self.looping;
+        b.c
+    }
 }
 
 /// Read a request body: Anthropic Messages, OpenAI Chat Completions or OpenAI Responses.
@@ -280,7 +412,11 @@ pub fn usage(u: &Value) -> Value {
     let f = |p: &str| u.pointer(p).and_then(Value::as_f64);
     if let Some(prompt) = f("/prompt_tokens") {
         let cached = f("/prompt_tokens_details/cached_tokens").unwrap_or(0.0);
-        return json!({"input": prompt - cached, "w5": 0.0, "w1": 0.0, "read": cached, "output": f("/completion_tokens").unwrap_or(0.0)});
+        let written = f("/cache_creation_input_tokens")
+            .or_else(|| f("/prompt_tokens_details/cache_creation_tokens"))
+            .unwrap_or(0.0);
+        return json!({"input": (prompt - cached - written).max(0.0), "w5": written, "w1": 0.0, "read": cached,
+                      "output": f("/completion_tokens").unwrap_or(0.0)});
     }
     if let Some(cached) = f("/input_tokens_details/cached_tokens") {
         let input = f("/input_tokens").unwrap_or(0.0);
@@ -304,7 +440,11 @@ pub struct CallInfo<'a> {
 
 /// The record for one call. `reply` holds at least the provider's `usage`, and its `id` and `model` when known.
 pub fn record(request: &Value, reply: &Value, info: &CallInfo) -> Value {
-    let c = composition(request);
+    record_composed(composition(request), request, reply, info)
+}
+
+/// `record` for a request whose make-up is already known (see `Incremental`).
+pub fn record_composed(c: Composition, request: &Value, reply: &Value, info: &CallInfo) -> Value {
     let model = reply
         .get("model")
         .and_then(Value::as_str)
@@ -317,7 +457,8 @@ pub fn record(request: &Value, reply: &Value, info: &CallInfo) -> Value {
         "ts": now, "ms": info.ms, "status": info.status, "stream": info.stream, "model": model,
         "id": reply.get("id").and_then(Value::as_str).unwrap_or(""), "conv": c.conv, "client": info.client,
         "usage": usage(reply.get("usage").unwrap_or(&Value::Null)),
-        "parts": c.parts, "dup": c.dup, "old": c.old,
+        "parts": c.parts, "dup": c.dup, "old": c.old, "shorten": c.shorten, "shorten_items": c.shorten_items,
+        "looping": c.looping,
         "context_management": request.get("context_management").is_some(), "betas": info.betas,
     })
 }
@@ -336,6 +477,57 @@ pub fn append(path: &Path, rec: &Value) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_make_up_equals_reading_the_whole_request() {
+        let big = "line of a long tool output ".repeat(120);
+        let mut items = vec![
+            json!({"type": "message", "role": "developer", "content": "rules"}),
+            json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "fix the build"}]}),
+        ];
+        for k in 0..14 {
+            items.push(json!({"type": "function_call", "name": if k % 2 == 0 { "exec_command" } else { "grep" }, "call_id": format!("c{k}"), "arguments": "{}"}));
+            let out = if k == 3 || k == 7 { big.clone() } else { format!("{big} {k}") };
+            items.push(json!({"type": "function_call_output", "call_id": format!("c{k}"), "output": if k % 3 == 0 { json!(out) } else { json!([{"type": "input_text", "text": out}]) }}));
+            items.push(
+                json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "next"}]}),
+            );
+        }
+        let mut inc = Incremental::default();
+        inc.set_fixed("You are an agent.");
+        for (i, item) in items.iter().enumerate() {
+            inc.push(item);
+            let whole = composition(&json!({"instructions": "You are an agent.", "input": items[..=i]}));
+            assert_eq!(inc.snapshot(), whole, "after item {i}");
+        }
+        assert!(inc.snapshot().dup > 0 && inc.snapshot().old > 0);
+    }
+
+    #[test]
+    fn incremental_estimates_and_loops() {
+        let log: String = (1..=300)
+            .map(|i| {
+                format!(
+                    "2026-12-11 10:00:{:02} INFO worker {i} done batch {i}
+",
+                    i % 60
+                )
+            })
+            .collect();
+        let mut inc = Incremental::with_estimates();
+        for k in 0..3 {
+            inc.push(&json!({"type": "function_call", "name": "shell_command", "call_id": format!("c{k}"), "arguments": "{\"command\":\"cat worker.log\"}"}));
+            assert!(!inc.snapshot().looping || k == 2);
+            inc.push(&json!({"type": "function_call_output", "call_id": format!("c{k}"), "output": log.clone()}));
+        }
+        let c = inc.snapshot();
+        assert!(c.looping, "the same call and result a third time within ten calls");
+        assert_eq!(c.shorten_items, 1, "a repeated result is estimated once");
+        assert!(c.shorten > 0);
+        let mut plain = Incremental::default();
+        plain.push(&json!({"type": "function_call_output", "call_id": "x", "output": log}));
+        assert_eq!(plain.snapshot().shorten, 0);
+    }
 
     #[test]
     fn both_formats_are_read_without_keeping_text() {

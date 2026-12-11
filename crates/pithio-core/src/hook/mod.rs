@@ -360,15 +360,25 @@ fn clip(s: &str, n: usize) -> String {
     s.trim().chars().take(n).collect()
 }
 
+fn user_query(t: &str) -> &str {
+    match (t.find("<user_query>"), t.rfind("</user_query>")) {
+        (Some(a), Some(b)) if a + 12 <= b => t[a + 12..b].trim(),
+        _ => t,
+    }
+}
+
 fn texts_of(content: Option<&serde_json::Value>, skip_tags: bool) -> Option<String> {
     let keep = |t: &str| !t.trim().is_empty() && !(skip_tags && t.trim_start().starts_with('<'));
     match content? {
-        serde_json::Value::String(t) if keep(t) => Some(t.clone()),
+        serde_json::Value::String(t) if keep(user_query(t)) => Some(user_query(t).to_string()),
         serde_json::Value::Array(items) => {
             let parts: Vec<&str> = items
                 .iter()
-                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter(|b| {
+                    matches!(b.get("type").and_then(|t| t.as_str()), Some("text" | "input_text" | "output_text"))
+                })
                 .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                .map(user_query)
                 .filter(|t| keep(t))
                 .collect();
             if parts.is_empty() {
@@ -385,18 +395,35 @@ fn turn_from_transcript(path: &str) -> (Option<String>, Option<String>) {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return (None, None) };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let mut buf = Vec::new();
-    if f.seek(SeekFrom::Start(len.saturating_sub(512 * 1024))).is_err() || f.read_to_end(&mut buf).is_err() {
-        return (None, None);
+    let mut found = (None, None);
+    for window in [512u64 << 10, 2 << 20, 8 << 20, 32 << 20] {
+        let mut buf = Vec::new();
+        if f.seek(SeekFrom::Start(len.saturating_sub(window))).is_err() || f.read_to_end(&mut buf).is_err() {
+            return (None, None);
+        }
+        found = last_turn(&buf);
+        if found.1.is_some() || window >= len {
+            break;
+        }
     }
-    let text = String::from_utf8_lossy(&buf);
+    found
+}
+
+fn last_turn(buf: &[u8]) -> (Option<String>, Option<String>) {
+    let text = String::from_utf8_lossy(buf);
     let mut agent = None;
     for line in text.lines().rev() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        match v.get("type").and_then(|t| t.as_str()) {
-            Some("assistant") if agent.is_none() => agent = texts_of(v.pointer("/message/content"), false),
+        let (kind, content) = match v.get("type").and_then(|t| t.as_str()) {
+            Some("response_item") if v.pointer("/payload/type").and_then(|t| t.as_str()) == Some("message") => {
+                (v.pointer("/payload/role").and_then(|r| r.as_str()), v.pointer("/payload/content"))
+            }
+            kind => (kind.or_else(|| v.get("role").and_then(|r| r.as_str())), v.pointer("/message/content")),
+        };
+        match kind {
+            Some("assistant") if agent.is_none() => agent = texts_of(content, false),
             Some("user") => {
-                if let Some(u) = texts_of(v.pointer("/message/content"), true) {
+                if let Some(u) = texts_of(content, true) {
                     return (agent, Some(u));
                 }
             }
@@ -413,14 +440,18 @@ fn question(payload: &Val) -> Option<String> {
         .and_then(Val::as_dict)
         .map(|a| a.values().filter_map(Val::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    let (agent, user) =
-        p.get("transcript_path").and_then(Val::as_str).map(turn_from_transcript).unwrap_or((None, None));
-    let parts: Vec<String> =
-        [agent.map(|a| clip(&a, 800)), Some(clip(&args.join(" "), 1000)), user.map(|u| clip(&u, 1000))]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect();
+    question_for(p.get("transcript_path").and_then(Val::as_str), &args.join(" "))
+}
+
+/// The question a tool output is shortened for: the agent's last words, the tool call's arguments and the user's last
+/// request, read from the agent's session file (Claude Code's or Codex's format).
+pub fn question_for(transcript: Option<&str>, args: &str) -> Option<String> {
+    let (agent, user) = transcript.map(turn_from_transcript).unwrap_or((None, None));
+    let parts: Vec<String> = [agent.map(|a| clip(&a, 800)), Some(clip(args, 1000)), user.map(|u| clip(&u, 1000))]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
     if parts.is_empty() {
         None
     } else {
@@ -669,6 +700,62 @@ pub fn run(raw: &str, store: &Store, settings: &Settings, more_cmd: &str) -> (Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_is_read_from_a_cursor_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let lines = [
+            serde_json::json!({"role": "user", "message": {"content": [{"type": "text",
+                "text": "<timestamp>Sunday</timestamp>
+<user_query>
+why does login fail on Safari
+</user_query>"}]}}),
+            serde_json::json!({"role": "assistant", "message": {"content": [{"type": "text", "text": "Checking the auth logs."},
+                {"type": "tool_use", "name": "Shell", "input": {"command": "rg auth"}}]}}),
+        ];
+        std::fs::write(
+            &path,
+            lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(
+                "
+",
+            ),
+        )
+        .unwrap();
+        let q = question_for(path.to_str(), "rg auth").unwrap();
+        assert!(q.contains("why does login fail on Safari") && q.contains("Checking the auth logs."), "{q}");
+        assert!(!q.contains("user_query") && !q.contains("timestamp"));
+    }
+
+    #[test]
+    fn the_question_is_read_from_a_codex_session_far_back_in_a_long_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let user = |text: &str| {
+            serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": text}]}})
+            .to_string()
+        };
+        let mut lines = vec![
+            user("<environment_context>\n  <cwd>/work</cwd>\n</environment_context>"),
+            user("find why the checkout test fails"),
+            user("<turn_aborted> interrupted </turn_aborted>"),
+        ];
+        let filler = serde_json::json!({"type": "response_item", "payload": {"type": "function_call_output",
+            "call_id": "c", "output": "x".repeat(100_000)}})
+        .to_string();
+        lines.extend(std::iter::repeat_n(filler, 12));
+        lines.push(
+            serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "Running the test suite now."}]}})
+            .to_string(),
+        );
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let q = question_for(path.to_str(), "npm test").unwrap();
+        assert!(q.contains("find why the checkout test fails"), "{q}");
+        assert!(q.contains("Running the test suite now.") && q.contains("npm test"));
+        assert!(!q.contains("environment_context") && !q.contains("turn_aborted"));
+    }
 
     fn fetched(doc: &str, transcript: Option<&Path>) -> String {
         let mut p = IndexMap::new();

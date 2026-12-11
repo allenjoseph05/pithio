@@ -20,7 +20,8 @@ macro_rules! outln {
 }
 
 const USAGE: &str =
-    "usage: pithio diagnose [--days N (default 30; 0 = all)] [--project DIR] [--source sessions|api] [--json]";
+    "usage: pithio diagnose [--days N (default 30; 0 = all)] [--project DIR] [--source sessions|api] [--agent claude-code|codex] [--json]
+       pithio diagnose --from FILE [--days N] [--json]   (a gateway or tracing log: LiteLLM, or JSON Lines of {\"request\", \"response\"}; read locally)";
 const OLD_AFTER: usize = 10;
 const LARGE: f64 = 500.0;
 
@@ -46,11 +47,32 @@ pub(crate) fn usage_price(model: &str, [input, w5, w1, read, output]: [f64; 5]) 
 
 fn price(model: &str, prompt_tokens: f64) -> (Price, bool) {
     let p = |input: f64, output: f64, read: f64| Price { input, output, read, w5: input * 1.25, w1: input * 2.0 };
+    let model = model.rsplit('/').next().unwrap_or(model);
+    let model =
+        ["global.", "us.", "eu.", "apac.", "jp.", "au."].iter().find_map(|r| model.strip_prefix(r)).unwrap_or(model);
+    let model = model.strip_prefix("anthropic.").unwrap_or(model);
     match model {
         m if m.starts_with("claude-opus-5-5") => (p(4.0, 20.0, 0.20), true),
         m if m.starts_with("claude-sonnet-5-5") => (p(2.0, 10.0, 0.10), true),
         m if m.starts_with("claude-fable-5-2") || m.starts_with("claude-mythos-5-2") => {
             (Price { input: 8.0, output: 40.0, read: 0.20, w5: 10.0, w1: 16.0 }, true)
+        }
+        m if m.starts_with("gpt-") && openai_price(m).is_some() => {
+            let (input, output, read) = openai_price(m).unwrap_or_default();
+            if prompt_tokens > 272_000.0 {
+                (
+                    Price {
+                        input: input * 2.0,
+                        output: output * 1.5,
+                        read: read * 2.0,
+                        w5: input * 2.0,
+                        w1: input * 2.0,
+                    },
+                    true,
+                )
+            } else {
+                (Price { input, output, read, w5: input, w1: input }, true)
+            }
         }
         m if m.starts_with("claude-haiku-5-5") => {
             if prompt_tokens > 100_000.0 {
@@ -61,6 +83,23 @@ fn price(model: &str, prompt_tokens: f64) -> (Price, bool) {
         }
         _ => (Price { input: 0.0, output: 0.0, read: 0.0, w5: 0.0, w1: 0.0 }, false),
     }
+}
+
+fn openai_price(model: &str) -> Option<(f64, f64, f64)> {
+    const LIST: [(&str, f64, f64, f64); 9] = [
+        ("gpt-6.2-astra", 8.0, 40.0, 0.40),
+        ("gpt-6.2-sol", 2.0, 10.0, 0.10),
+        ("gpt-6-astra", 10.0, 50.0, 1.00),
+        ("gpt-6-luna", 0.10, 0.50, 0.01),
+        ("gpt-5.6-sol", 5.0, 30.0, 0.50),
+        ("gpt-5.6-luna", 0.20, 1.20, 0.02),
+        ("gpt-5.5", 5.0, 30.0, 0.50),
+        ("gpt-5.4-mini", 0.75, 4.50, 0.075),
+        ("gpt-5.4", 2.50, 15.0, 0.25),
+    ];
+    LIST.iter()
+        .find(|(name, ..)| model == *name || model.strip_prefix(name).is_some_and(|rest| rest.starts_with('-')))
+        .map(|(_, i, o, r)| (*i, *o, *r))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -136,6 +175,7 @@ struct Totals {
     cost_input: f64,
     cost_output: f64,
     cost_fixed: f64,
+    cost_unlogged: f64,
     by_part: HashMap<Part, f64>,
     rebuild: HashMap<&'static str, (usize, f64)>,
     repeats: (usize, f64),
@@ -144,6 +184,7 @@ struct Totals {
     loops: (usize, f64),
     by_model: HashMap<String, (usize, f64)>,
     unknown_models: HashSet<String>,
+    logged_price_models: HashSet<String>,
     by_project: HashMap<String, f64>,
     tokens: (f64, f64, f64, f64, f64),
 }
@@ -500,6 +541,7 @@ fn cost_session(mut items: Vec<Item>, calls: Vec<Call>, project: &str, subagent:
 }
 
 fn money(x: f64) -> String {
+    let x = x.max(0.0) + 0.0;
     if x >= 100.0 {
         format!("${:.0}", x)
     } else if x >= 1.0 {
@@ -580,26 +622,131 @@ impl Biller {
 
 /// The diagnosis from the call records of the proxy and the libraries: the provider's usage per call and the request's exact make-up.
 pub fn run_api(days: u64) -> Value {
+    let text = std::fs::read_to_string(pithio_core::usage::bill::log_path()).unwrap_or_default();
+    let recs: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect();
+    analyse(recs, days, "api")
+}
+
+/// The report over a log kept by a gateway or tracing tool (`--from FILE`); see `usage::logs`.
+pub fn run_log(path: &Path, days: u64) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let read = pithio_core::usage::logs::read(&text);
+    let (recs, formats, unlogged) = records(&read.calls);
+    let latest = recs.iter().filter_map(|r| r["ts"].as_f64()).fold(0.0, f64::max);
+    let mut r = analyse_since(recs, days, latest, "log");
+    r["log"] = json!({"file": path.display().to_string(), "formats": formats, "calls": read.calls.len(),
+                      "without_content": unlogged, "failed_calls": read.failed, "other_records": read.skipped});
+    Ok(r)
+}
+
+/// Where Codex keeps its sessions: `$CODEX_HOME/sessions`, by default `~/.codex/sessions`.
+pub fn codex_sessions_dir() -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::setup::user_home().join(".codex"))
+        .join("sessions")
+}
+
+/// The report over Codex's own session files, for the last `days` days (0: all).
+pub fn run_codex(days: u64) -> Value {
     let now =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let since = if days == 0 { 0.0 } else { now - days as f64 * 86_400.0 };
-    let text = std::fs::read_to_string(pithio_core::usage::bill::log_path()).unwrap_or_default();
-    let mut recs: Vec<Value> = text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    let mut files = Vec::new();
+    let mut stack = vec![codex_sessions_dir()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "jsonl")
+                && e.metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .is_some_and(|t| t.as_secs_f64() >= since)
+            {
+                files.push(path);
+            }
+        }
+    }
+    let calls: Vec<_> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .flat_map(|t| pithio_core::usage::logs::codex_session(&t))
+        .collect();
+    let (recs, _, _) = records(&calls);
+    let mut r = analyse(recs, days, "codex");
+    r["agent"] = json!("Codex");
+    r
+}
+
+fn records(calls: &[pithio_core::usage::logs::Call]) -> (Vec<Value>, Vec<&'static str>, usize) {
+    let mut formats: Vec<&str> = Vec::new();
+    let mut unlogged = 0usize;
+    let recs = calls
+        .iter()
+        .map(|c| {
+            if !formats.contains(&c.format) {
+                formats.push(c.format)
+            }
+            unlogged += usize::from(!c.content);
+            let info =
+                pithio_core::usage::bill::CallInfo { client: c.format, status: 200, ms: 0, stream: false, betas: "" };
+            let mut rec = match &c.composed {
+                Some(composed) => {
+                    pithio_core::usage::bill::record_composed(composed.clone(), &c.request, &c.reply, &info)
+                }
+                None => pithio_core::usage::bill::record(&c.request, &c.reply, &info),
+            };
+            rec["ts"] = json!(c.ts);
+            rec["content"] = json!(c.content);
+            if let Some(cost) = c.cost {
+                rec["logged_cost"] = json!(cost);
+            }
+            if let Some(conv) = &c.conv {
+                rec["conv"] = json!(conv);
+            }
+            rec
+        })
+        .collect();
+    (recs, formats, unlogged)
+}
+
+fn analyse(recs: Vec<Value>, days: u64, source: &str) -> Value {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    analyse_since(recs, days, now, source)
+}
+
+fn analyse_since(recs: Vec<Value>, days: u64, now: f64, source: &str) -> Value {
+    let since = if days == 0 { 0.0 } else { now - days as f64 * 86_400.0 };
+    let mut recs: Vec<Value> = recs
+        .into_iter()
         .filter(|r| r["ts"].as_f64().unwrap_or(0.0) >= since && r["status"].as_u64() == Some(200))
         .collect();
     recs.sort_by(|a, b| a["ts"].as_f64().unwrap_or(0.0).total_cmp(&b["ts"].as_f64().unwrap_or(0.0)));
     let mut t = Totals::default();
     let mut tools: Vec<String> = Vec::new();
-    let mut prev: HashMap<String, (f64, String)> = HashMap::new();
+    let mut prev: HashMap<String, (f64, String, f64)> = HashMap::new();
+    let mut shorten_items: HashMap<String, usize> = HashMap::new();
     for r in &recs {
         let g = |k: &str| r["usage"][k].as_f64().unwrap_or(0.0);
         let (input, w5, w1, read, output) = (g("input"), g("w5"), g("w1"), g("read"), g("output"));
         let model = r["model"].as_str().unwrap_or("").to_string();
         let ts = r["ts"].as_f64().unwrap_or(0.0);
         let ctx = input + w5 + w1 + read;
-        let (pr, known) = price(&model, ctx);
+        let (mut pr, mut known) = price(&model, ctx);
+        let logged = r["logged_cost"].as_f64().filter(|c| *c > 0.0);
+        if let (false, Some(cost)) = (known, logged) {
+            let weight = input + 1.25 * w5 + 2.0 * w1 + 0.1 * read + 5.0 * output;
+            if weight > 0.0 {
+                let unit = cost / weight * 1e6;
+                pr = Price { input: unit, w5: 1.25 * unit, w1: 2.0 * unit, read: 0.1 * unit, output: 5.0 * unit };
+                known = true;
+                t.logged_price_models.insert(model.clone());
+            }
+        }
         let cin = (input * pr.input + w5 * pr.w5 + w1 * pr.w1 + read * pr.read) / 1e6;
         let cout = output * pr.output / 1e6;
         t.calls += 1;
@@ -618,10 +765,14 @@ pub fn run_api(days: u64) -> Value {
         }
         *t.by_project.entry(r["client"].as_str().unwrap_or("").to_string()).or_default() += cin + cout;
         let conv = r["conv"].as_str().unwrap_or("").to_string();
+        let conv_key = conv.clone();
         let blended = (w5 * pr.w5 + w1 * pr.w1) / (w5 + w1).max(1.0);
-        let cold = prev.contains_key(&conv) && (w5 + w1) > 0.5 * ctx;
+        let reads_only = w5 + w1 == 0.0;
+        let missed = prev.get(&conv).map_or(0.0, |p| (p.2.min(ctx) - read).max(0.0));
+        let cold = prev.contains_key(&conv)
+            && if reads_only { prev[&conv].2 >= 1024.0 && read < 0.5 * ctx } else { (w5 + w1) > 0.5 * ctx };
         if cold {
-            let (t0, m0) = &prev[&conv];
+            let (t0, m0, _) = &prev[&conv];
             let cause = if *m0 != model {
                 "model switch"
             } else if ts - t0 > if w1 > 0.0 { 3600.0 } else { 300.0 } {
@@ -631,12 +782,12 @@ pub fn run_api(days: u64) -> Value {
             };
             let e = t.rebuild.entry(cause).or_default();
             e.0 += 1;
-            e.1 += (w5 + w1) * (blended - pr.read) / 1e6;
+            e.1 += if reads_only { missed * (pr.input - pr.read) } else { (w5 + w1) * (blended - pr.read) } / 1e6;
         }
         if !prev.contains_key(&conv) {
             t.sessions += 1
         }
-        prev.insert(conv, (ts, model));
+        prev.insert(conv, (ts, model, ctx));
         let parts: Vec<(String, f64)> = r["parts"]
             .as_array()
             .into_iter()
@@ -646,7 +797,9 @@ pub fn run_api(days: u64) -> Value {
         let counted: f64 = parts.iter().map(|p| p.1).sum();
         let scale = if counted > 0.0 { ctx / counted } else { 0.0 };
         let mut bill = Biller::new((read, pr.read), (w5 + w1, blended), (input, pr.input));
-        if counted == 0.0 {
+        if r["content"] == json!(false) {
+            t.cost_unlogged += bill.take(ctx)
+        } else if counted == 0.0 {
             t.cost_fixed += bill.take(ctx)
         }
         for (name, n) in &parts {
@@ -685,8 +838,21 @@ pub fn run_api(days: u64) -> Value {
                 t.old.2 += old * avg
             }
         }
+        let shorten = r["shorten"].as_f64().unwrap_or(0.0) * scale;
+        if shorten > 0.0 {
+            t.shorten.1 += shorten * avg;
+        }
+        if let Some(n) = r["shorten_items"].as_u64() {
+            let seen = shorten_items.entry(conv_key.clone()).or_insert(0);
+            *seen = (*seen).max(n as usize);
+        }
+        if r["looping"] == json!(true) {
+            t.loops.0 += 1;
+            t.loops.1 += cin + cout;
+        }
     }
-    report(t, &tools, days, "api")
+    t.shorten.0 += shorten_items.values().sum::<usize>();
+    report(t, &tools, days, source)
 }
 
 fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
@@ -700,6 +866,10 @@ fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
         json!({"part": "your messages", "cost": t.by_part.get(&Part::User).copied().unwrap_or(0.0),
                "pct": pct(t.by_part.get(&Part::User).copied().unwrap_or(0.0))}),
     ];
+    if t.cost_unlogged > 0.0 {
+        parts.push(json!({"part": "input of calls logged without their content (not split by part)",
+                          "cost": t.cost_unlogged, "pct": pct(t.cost_unlogged)}));
+    }
     for g in GROUPS {
         if let Some(i) = tools.iter().position(|x| x == g) {
             let c = t.by_part.get(&Part::Tool(i)).copied().unwrap_or(0.0);
@@ -720,7 +890,7 @@ fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
                "fix": "pauses: nothing to fix cheaply; prompt changes near the top and model switches: keep the start of the prompt stable"}),
         json!({"id": "shorten", "title": "Long tool outputs pithio would shorten", "count": t.shorten.0, "cost": t.shorten.1, "pct": pct(t.shorten.1),
                "what": "cost of the parts pithio's engine would remove from tool outputs not already shortened (with recovery)",
-               "fix": "run pithio init to connect this agent"}),
+               "fix": "connect this agent with pithio setup, then check with pithio doctor"}),
         json!({"id": "old", "title": "Large tool outputs carried long after use", "count": t.old.0, "cost": t.old.1, "pct": pct(t.old.1),
                "safe_cost": t.old.2, "safe_pct": pct(t.old.2),
                "what": format!("cost of tool outputs of {LARGE:.0}+ tokens while more than {OLD_AFTER} calls old; removable without a cache penalty: the part after a cache rebuild"),
@@ -732,8 +902,10 @@ fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
                "what": "model calls that repeated the same tool call with the same result 3+ times within 10 calls",
                "fix": "check these sessions; an agent stuck repeating itself"}),
     ];
-    let findings: Vec<Value> =
-        findings.into_iter().filter(|f| source != "api" || (f["id"] != "shorten" && f["id"] != "loops")).collect();
+    let findings: Vec<Value> = findings
+        .into_iter()
+        .filter(|f| matches!(source, "sessions" | "codex") || (f["id"] != "shorten" && f["id"] != "loops"))
+        .collect();
     let mut models: Vec<Value> =
         t.by_model.iter().map(|(m, (n, c))| json!({"model": m, "calls": n, "cost": c, "pct": pct(*c)})).collect();
     models.sort_by(|a, b| b["cost"].as_f64().unwrap_or(0.0).total_cmp(&a["cost"].as_f64().unwrap_or(0.0)));
@@ -748,13 +920,15 @@ fn report(t: Totals, tools: &[String], days: u64, source: &str) -> Value {
         "bill": {"input": t.cost_input, "output": t.cost_output},
         "parts": parts, "findings": findings, "models": models, "projects": projects,
         "unknown_models": t.unknown_models.iter().collect::<Vec<_>>(),
+        "logged_price_models": t.logged_price_models.iter().collect::<Vec<_>>(),
         "notes": ["The bill is exact (the provider's usage per call) at list prices; with a subscription it is the API-equivalent value.",
                   "The split by part and the findings are estimates; findings overlap and do not add up."],
     })
 }
 
 pub fn main(args: &[&str]) -> i32 {
-    let mut days = 30u64;
+    let mut days: Option<u64> = None;
+    let mut from: Option<PathBuf> = None;
     let mut project: Option<PathBuf> = None;
     let mut as_json = false;
     let mut source = "sessions".to_string();
@@ -766,7 +940,7 @@ pub fn main(args: &[&str]) -> i32 {
                     eprintln!("{USAGE}");
                     return 2;
                 };
-                days = n;
+                days = Some(n);
                 i += 1
             }
             "--project" => {
@@ -778,8 +952,18 @@ pub fn main(args: &[&str]) -> i32 {
                 i += 1
             }
             "--json" => as_json = true,
-            "--source" => {
-                let Some(s) = args.get(i + 1).filter(|s| matches!(**s, "sessions" | "api" | "proxy")) else {
+            "--from" => {
+                let Some(p) = args.get(i + 1) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                from = Some(PathBuf::from(p));
+                i += 1
+            }
+            "--source" | "--agent" => {
+                let Some(s) =
+                    args.get(i + 1).filter(|s| matches!(**s, "sessions" | "api" | "proxy" | "codex" | "claude-code"))
+                else {
                     eprintln!("{USAGE}");
                     return 2;
                 };
@@ -797,15 +981,67 @@ pub fn main(args: &[&str]) -> i32 {
         }
         i += 1;
     }
-    let r = if source == "sessions" { run(days, project.as_deref()) } else { run_api(days) };
+    let r = match &from {
+        Some(path) => match run_log(path, days.unwrap_or(0)) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("pithio diagnose: {e}");
+                return 1;
+            }
+        },
+        None if source == "codex" => run_codex(days.unwrap_or(30)),
+        None if source == "sessions" || source == "claude-code" => run(days.unwrap_or(30), project.as_deref()),
+        None => run_api(days.unwrap_or(30)),
+    };
+    let days = days.unwrap_or(if from.is_some() { 0 } else { 30 });
     if as_json {
         outln!("{}", r);
         return 0;
     }
+    let total_status = print_report(&r, days, from.is_some());
+    if from.is_none() && source == "sessions" && project.is_none() && codex_sessions_dir().is_dir() {
+        let rc = run_codex(days);
+        if rc["calls"].as_u64().unwrap_or(0) > 0 {
+            outln!(
+                "
+{}
+Codex
+",
+                "-".repeat(60)
+            );
+            print_report(&rc, days, false);
+        }
+    }
+    total_status
+}
+
+fn print_report(r: &Value, days: u64, from: bool) -> i32 {
     let total = r["total"].as_f64().unwrap_or(0.0);
+    if let Some(log) = r.get("log") {
+        outln!(
+            "Read {}: {} model calls ({}){}{}{}",
+            log["file"].as_str().unwrap_or(""),
+            log["calls"],
+            log["formats"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+            match log["without_content"].as_u64().unwrap_or(0) {
+                0 => String::new(),
+                n => format!("; {n} logged without their messages, so their input is not split by part"),
+            },
+            match log["failed_calls"].as_u64().unwrap_or(0) {
+                0 => String::new(),
+                n => format!("; {n} failed calls left out"),
+            },
+            match log["other_records"].as_u64().unwrap_or(0) {
+                0 => String::new(),
+                n => format!("; {n} records that are not model calls skipped"),
+            },
+        );
+        outln!("");
+    }
     if r["calls"].as_u64().unwrap_or(0) == 0 {
         outln!(
-            "No Claude Code model calls found{}.",
+            "No {} model calls found{}.",
+            if from { "logged" } else { r["agent"].as_str().unwrap_or("Claude Code") },
             if days > 0 { format!(" in the last {days} days") } else { String::new() }
         );
         return 0;
@@ -821,7 +1057,7 @@ pub fn main(args: &[&str]) -> i32 {
     for p in r["parts"].as_array().into_iter().flatten() {
         outln!(
             "  {:>5.1} %  {:>9}  {}",
-            p["pct"].as_f64().unwrap_or(0.0),
+            p["pct"].as_f64().unwrap_or(0.0).max(0.0) + 0.0,
             money(p["cost"].as_f64().unwrap_or(0.0)),
             p["part"].as_str().unwrap_or("")
         );
@@ -829,7 +1065,7 @@ pub fn main(args: &[&str]) -> i32 {
     outln!("");
     outln!("Waste found (estimates; they overlap):");
     for f in r["findings"].as_array().into_iter().flatten() {
-        let (c, pc) = (f["cost"].as_f64().unwrap_or(0.0), f["pct"].as_f64().unwrap_or(0.0));
+        let (c, pc) = (f["cost"].as_f64().unwrap_or(0.0), f["pct"].as_f64().unwrap_or(0.0).max(0.0) + 0.0);
         outln!(
             "  {:>5.1} %  {:>9}  {} ({}): {}",
             pc,
@@ -869,6 +1105,20 @@ pub fn main(args: &[&str]) -> i32 {
     if let Some(u) = r["unknown_models"].as_array().filter(|u| !u.is_empty()) {
         outln!(
             "Not priced (no list price known to pithio; tokens counted): {}",
+            u.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        );
+        let k = |key: &str| r["tokens"][key].as_f64().unwrap_or(0.0);
+        outln!(
+            "Tokens over all calls: {:.0} input, {:.0} written to the cache, {:.0} read from the cache, {:.0} output",
+            k("input"),
+            k("cache_write_5m") + k("cache_write_1h"),
+            k("cache_read"),
+            k("output")
+        );
+    }
+    if let Some(u) = r["logged_price_models"].as_array().filter(|u| !u.is_empty()) {
+        outln!(
+            "Priced from the cost the log records for each call (split between input and output with typical price ratios): {}",
             u.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         );
     }

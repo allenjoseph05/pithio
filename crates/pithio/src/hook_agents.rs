@@ -96,6 +96,47 @@ pub fn hook(agent: &str) -> i32 {
     0
 }
 
+pub(crate) fn probe(agent: &str) -> Result<(), String> {
+    let (tool, event) = match agent {
+        "droid" => ("Execute", "PreToolUse"),
+        "devin" => ("exec", "PreToolUse"),
+        _ => ("bash", "pre_tool"),
+    };
+    let input = json!({"hook_event_name": event, "tool_name": tool, "tool_input": {"command": "git status"}});
+    let line = format!("pithio {agent}-hook");
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
+        c.args(["/C", &line]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", &line]);
+        c
+    };
+    let mut child = cmd
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the hook's shell: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut stdin, input.to_string().as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if String::from_utf8_lossy(&out.stdout).contains(" run --agent ") {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let first = err.lines().map(str::trim).find(|l| !l.is_empty());
+    Err(match first {
+        Some(e) => format!("`{line}` fails: {e}"),
+        None if !on_path() => {
+            "the pithio first on PATH is another copy, so the hook rewrites nothing; rerun `pithio setup`".into()
+        }
+        None => "the hook ran but did not rewrite a read-only command".into(),
+    })
+}
+
 fn is_ours(h: &Value) -> bool {
     h["command"].as_str().is_some_and(|c| c.contains("pithio") && c.trim_end().ends_with("-hook"))
 }

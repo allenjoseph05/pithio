@@ -20,6 +20,32 @@ fn shell_command(event: &Value) -> Option<String> {
     args.get("command").and_then(Value::as_str).map(str::to_string)
 }
 
+fn asked(
+    event: &Value,
+    command: Option<&str>,
+    settings: &pithio_core::pipeline::Settings,
+) -> Option<pithio_core::pipeline::Settings> {
+    let q = event
+        .get("sessionId")
+        .or_else(|| event.get("session_id"))
+        .and_then(Value::as_str)
+        .and_then(crate::run::focus_file)
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .filter(|q| !q.trim().is_empty())?;
+    Some(pithio_core::pipeline::Settings {
+        question: Some(
+            [command.unwrap_or(""), &q]
+                .join(
+                    "
+",
+                )
+                .trim()
+                .to_string(),
+        ),
+        ..settings.clone()
+    })
+}
+
 const READ_TOOLS: &[&str] = &["bash", "powershell", "view", "grep", "glob", "web_fetch", "web_search"];
 const MAX_INPUT: usize = 9 * 1024 * 1024;
 
@@ -46,14 +72,34 @@ pub fn copilot_reply(
     if text.len() < settings.min_tokens {
         return (None, vec![]);
     }
-    let mut ctx = Ctx { store, settings, notes: Vec::new() };
     let command = shell_command(event);
+    let asked = asked(event, command.as_deref(), settings);
+    let settings = asked.as_ref().unwrap_or(settings);
+    let mut ctx = Ctx { store, settings, notes: Vec::new() };
     let Ok(Some(out)) = hook::trim_from(&text, &tool, command.as_deref(), &mut ctx) else { return (None, ctx.notes) };
     let mut reply = json!({"modifiedResult": {"resultType": "success", "textResultForLlm": out}});
     if ctx.notes.iter().any(hook::Note::shortened) {
         reply["additionalContext"] = json!(hook::context_note(&ctx.notes, more_cmd));
     }
     (Some(reply), ctx.notes)
+}
+
+/// `pithio copilot-prompt-hook`: keeps the user's prompt by session for the post-tool hook; prints `{}`, exits 0.
+pub fn copilot_prompt_main() -> i32 {
+    let mut raw = String::new();
+    if io::stdin().take(1 << 20).read_to_string(&mut raw).is_ok() {
+        if let Ok(event) = serde_json::from_str::<Value>(&raw) {
+            let session = event.get("sessionId").or_else(|| event.get("session_id")).and_then(Value::as_str);
+            let prompt = event.get("prompt").and_then(Value::as_str).filter(|p| !p.trim().is_empty());
+            if let (Some(file), Some(prompt)) = (session.and_then(crate::run::focus_file), prompt) {
+                if file.parent().and_then(|d| std::fs::create_dir_all(d).ok()).is_some() {
+                    let _ = std::fs::write(file, prompt.chars().take(1000).collect::<String>());
+                }
+            }
+        }
+    }
+    println!("{{}}");
+    0
 }
 
 /// `pithio copilot-post-hook`: fail open (print `{}` and exit 0 on anything unexpected).
@@ -111,8 +157,10 @@ pub fn gemini_reply(
     if text.len() < settings.min_tokens {
         return (None, vec![]);
     }
-    let mut ctx = Ctx { store, settings, notes: Vec::new() };
     let command = shell_command(event);
+    let asked = asked(event, command.as_deref(), settings);
+    let settings = asked.as_ref().unwrap_or(settings);
+    let mut ctx = Ctx { store, settings, notes: Vec::new() };
     let Ok(Some(out)) = hook::trim_from(&text, &tool, command.as_deref(), &mut ctx) else { return (None, ctx.notes) };
     let mut reply = json!({"decision": "deny", "reason": out});
     if ctx.notes.iter().any(hook::Note::shortened) {

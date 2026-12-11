@@ -233,6 +233,9 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--hover); pa
     <span>pithio is paused: your agents get their tools' full output and nothing is shortened.</span>
     <button class="btn" id="resume" type="button">Turn shortening back on</button>
   </div>
+  <div class="paused" id="problembar" role="alert" hidden>
+    <div><strong>Not working, so not saving anything there:</strong><ul id="problems"></ul><span>Run <code>pithio doctor</code> after fixing it.</span></div>
+  </div>
   <div class="sample" id="sample" hidden>
     <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.5"/></svg>
     <span>These are example numbers. Run <code>pithio dashboard</code> to see your own.</span>
@@ -252,7 +255,7 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--hover); pa
             <button type="button" data-days="30" aria-pressed="true">30 days</button>
             <button type="button" data-days="0" aria-pressed="false">All time</button>
           </div>
-          <select id="dsource" aria-label="Usage source"><option value="sessions">Claude Code sessions</option><option value="api">Apps using the pithio SDK or proxy</option></select>
+          <select id="dsource" aria-label="Usage source"><option value="sessions">Claude Code sessions</option><option value="codex">Codex sessions</option><option value="api">Apps using the pithio SDK or proxy</option></select>
         </div>
     </div>
     <p class="hint usage-scope">Model usage and cost come from Claude Code's session files, or from apps that use the pithio SDK or proxy. Other agents, the MCP gateway and Terminal do not expose model usage to pithio; their token savings are on Overview.</p>
@@ -636,6 +639,9 @@ const dashboardActions = {
 function renderDashboard() {
   window.renderPithioDashboard(DATA, activeTab, dashboardActions, connectionLost);
   $("#pausedbar").hidden = !DATA?.paused;
+  const problems = DATA?.problems || [];
+  $("#problembar").hidden = !problems.length;
+  $("#problems").replaceChildren(...problems.map(t => el("li", {}, t)));
 }
 function render() {
   renderDashboard();
@@ -770,7 +776,7 @@ async function loadUsage(page = 0) {
     if (!r?.calls) {
       $("#dsum").textContent = !r ? "Run pithio dashboard to see your model usage." : dsource === "api"
         ? "No model calls recorded in this period. Calls appear here when an app uses pithio.wrap (Python or Node) or the pithio proxy."
-        : "No Claude Code model calls found in this period. Usage and cost are read from Claude Code's own session files.";
+        : dsource === "codex" ? "No Codex model calls found in this period. Usage and cost are read from Codex's own session files." : "No Claude Code model calls found in this period. Usage and cost are read from Claude Code's own session files.";
       $("#dmodels").replaceChildren();
       $("#dpages").hidden = $("#danalysis").hidden = true;
       usageKey = key;

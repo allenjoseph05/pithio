@@ -60,6 +60,10 @@ pithio setup            # every coding agent on this computer, for all projects
 pithio doctor           # checks the setup
 ```
 
+**Codex only:** Codex skips hooks you have not approved, so approve pithio's once: in Codex type `/hooks`, press Enter
+on PreToolUse, select the pithio hook and press `t`. `pithio setup` shows these steps and waits for it; `pithio doctor`
+runs each installed hook the way its agent does and says if one does nothing.
+
 From each agent's next session, its tool outputs are shortened. `pithio setup codex` (or `claude-code`, `cursor`,
 `copilot`, `gemini`, ...) connects one agent; `pithio remove` disconnects; `pithio dashboard` shows what was saved.
 
@@ -127,8 +131,10 @@ const client = pithio.wrap(new Anthropic());
 ```
 
 MCP: list your servers in the config and connect your client to `pithio serve --config PATH`. Any shell command:
-`pithio run -- COMMAND`. Local proxy: point an Anthropic client at `http://127.0.0.1:8788` (`pithio proxy`); it keeps no stored
-original, so it only writes repetitive and structured data more compactly and never cuts content.
+`pithio run -- COMMAND`. Local proxy, for agents whose hooks cannot replace a result: point the agent's API address
+at `http://127.0.0.1:8788` (`pithio proxy --shrink`; Anthropic Messages, OpenAI Chat Completions and Responses).
+Only the newest tool results change; when the model has a shell tool they are shortened with recovery, otherwise only
+written more compactly.
 
 ## How it works
 
