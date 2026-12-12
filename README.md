@@ -136,6 +136,10 @@ at `http://127.0.0.1:8788` (`pithio proxy --shrink`; Anthropic Messages, OpenAI 
 Only the newest tool results change; when the model has a shell tool they are shortened with recovery, otherwise only
 written more compactly.
 
+The MCP gateway is also listed on Glama, where you can browse its tools, check its quality score and try it in the MCP Inspector:
+
+<a href="https://glama.ai/mcp/servers/allenjoseph05/pithio"><img width="380" src="https://glama.ai/mcp/servers/allenjoseph05/pithio/badges/card.svg" alt="pithio MCP server"></a>
+
 ## How it works
 
 <picture>
