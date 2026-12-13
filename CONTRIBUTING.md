@@ -13,8 +13,7 @@ New to open source, or to Rust? You're welcome here.
 3. Fork the repository, make the change on a branch, and run the checks below.
 4. Open a pull request that links the issue (`Fixes #12`). A draft pull request early on is fine if you'd like
    feedback before you finish.
-5. The first time, the CLA check asks you to post one sentence on the pull request (see
-   [below](#contributor-license-agreement)). It takes a few seconds.
+5. That's it. There is nothing to sign.
 
 Stuck, or unsure about an approach? Ask in the issue or in
 [Discussions](https://github.com/allenjoseph05/pithio/discussions). There are no silly questions.
@@ -55,12 +54,15 @@ Add a test for the case you change.
   adds comment lines (`python tools/comments/comments.py check`; policy in `tools/comments/README.md`).
 - **Commit messages and pull requests** describe the change and its reason, in plain words.
 
-## Contributor License Agreement
+## Licence of contributions
 
-Before your first pull request can be merged, you accept the [Contributor License Agreement](CLA.md) once, by posting
-the sentence the CLA check asks for on the pull request. You keep the copyright in your work; the agreement lets the
-project's owner use and license contributions under any terms, including commercial ones.
+There is no agreement to sign. The project is licensed under the [Apache License 2.0](LICENSE.md), and by sending a
+pull request you agree that your contribution is licensed under it too, as section 5 of that licence says. You keep
+the copyright in your work.
+
+The engine, hooks, SDKs, gateway and command line stay open source under Apache 2.0. Any paid features for teams are
+separate code, not part of this repository.
 
 ## Licence
 
-The project is licensed under the [Apache License 2.0](LICENSE.md).
+Apache License 2.0, see [LICENSE.md](LICENSE.md).
