@@ -728,6 +728,208 @@ fn search_results_are_grouped_exactly_or_indexed_by_file() {
 }
 
 #[test]
+fn a_level_2_shaped_view_verifies_its_rows_removals_and_counts() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let items: Vec<String> = (0..40)
+        .map(|i| format!(r#"{{"id":{i},"name":"item-{i}","status":"{}"}}"#, if i % 2 == 0 { "open" } else { "closed" }))
+        .collect();
+    let text = format!(r#"{{"data":[{}],"next":null}}"#, items.join(","));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings::default(), None).unwrap();
+    assert_eq!(out.method, "shaped+summary", "{}", out.text);
+    assert!(
+        out.text.starts_with(
+            "[pithio: NOTE level 2, every item shown: all 40 items are shown below (no item left out); \
+             value counts over all 40 items: status: closed 20, open 20]"
+        ),
+        "{}",
+        &out.text[..out.text.find('\n').unwrap()]
+    );
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    let pass = check(&out.text);
+    assert!(pass.failure.is_none(), "{:?}", pass.failure);
+    assert!(!pass.declared_formatting);
+
+    let lines: Vec<&str> = out.text.split('\n').collect();
+    assert!(check(&lines.join("\n")).failure.is_none(), "the view reassembled without a change must pass");
+    let table = lines.iter().position(|l| l.contains(" = table ")).unwrap();
+    let footer = lines.iter().position(|l| l.starts_with("[pithio: removed")).unwrap();
+    assert!(lines[footer - 1].starts_with("40|"));
+    let mut missing: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    missing.remove(footer - 1);
+    missing[table] = missing[table].replacen("table 40 rows", "table 39 rows", 1);
+    let missing = check(&missing.join("\n"));
+    assert!(missing.failure.is_some(), "a missing row must still fail");
+
+    let wrong_items = out.text.replace("all 40 items are shown below", "all 39 items are shown below");
+    assert!(check(&wrong_items).failure.is_some(), "a wrong item count must still fail");
+    let wrong_values = out.text.replace("status: closed 20, open 20", "status: closed 19, open 21");
+    assert!(check(&wrong_values).failure.is_some(), "a wrong value count must still fail");
+    let wrong_removal = out
+        .text
+        .replace(r#"empty field (null, "", [] or {}) 1 (next)"#, r#"empty field (null, "", [] or {}) 2 (next)"#);
+    assert!(check(&wrong_removal).failure.is_some(), "a wrong removal count must still fail");
+}
+
+fn people_input(rows: usize, authors: usize) -> String {
+    let items: Vec<String> = (0..rows)
+        .map(|i| {
+            format!(
+                r#"{{"id":{i},"name":"item-{i}","author":{{"login":"writer-{}","id":{},"type":"User","site_admin":false}}}}"#,
+                i % authors,
+                100 + i % authors
+            )
+        })
+        .collect();
+    format!(r#"{{"data":[{}],"next":null}}"#, items.join(","))
+}
+
+#[test]
+fn a_level_2_person_appendix_must_match_the_original() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let text = people_input(30, 6);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings::default(), None).unwrap();
+    assert_eq!(out.method, "shaped+summary", "{}", out.text);
+    let separator = "[pithio: every person reduced to a name above, in full (every field), once each:]";
+    assert!(out.text.contains(separator), "{}", out.text);
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    assert!(check(&out.text).failure.is_none(), "{:?}", check(&out.text).failure);
+
+    let people = out.text.split(separator).nth(1).unwrap();
+    assert!(people.contains("6|writer-5|105"), "{people}");
+    let gone = out.text.replace("\n6|writer-5|105\n", "\n");
+    assert!(check(&gone).failure.is_some(), "a missing person row must still fail");
+    let gone_consistent = gone.replace("table 6 rows", "table 5 rows");
+    assert!(check(&gone_consistent).failure.is_some(), "a missing row and a matching row count must still fail");
+    assert!(
+        check(&out.text.replace("table 6 rows", "table 9 rows")).failure.is_some(),
+        "a wrong person count must fail"
+    );
+    assert!(check(&out.text.replace("6|writer-5|105", "6|writer-5|999")).failure.is_some(), "a changed id must fail");
+    let garbage = out.text.replace("\"§1\"\n\n§1 = table 6 rows", "the people, somewhere");
+    assert!(check(&garbage).failure.is_some(), "an appendix that does not parse must fail");
+    let extra = out.text.replace(&format!("{separator}\n"), &format!("an extra paragraph\n{separator}\n"));
+    assert!(check(&extra).failure.is_some(), "an extra paragraph before the appendix must fail");
+    let extra_after = out.text.replace("\n[pithio: removed", "\n[pithio: another note here]\n[pithio: removed");
+    assert!(check(&extra_after).failure.is_some(), "an extra paragraph after the appendix must fail");
+    assert!(check(&out.text.replace("\n30|29|item-29|writer-5\n", "\n")).failure.is_some());
+}
+
+#[test]
+fn a_level_2_person_appendix_written_as_json_must_match_the_original() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let text = people_input(30, 3);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings::default(), None).unwrap();
+    assert_eq!(out.method, "shaped+summary", "{}", out.text);
+    let person = |i: usize| format!(r#"{{"login":"writer-{i}","id":{},"type":"User","site_admin":false}}"#, 100 + i);
+    let people = format!("[{},{},{}]", person(0), person(1), person(2));
+    assert!(out.text.contains(&format!("\n{people}\n[pithio: removed or simplified")), "{}", out.text);
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    assert!(check(&out.text).failure.is_none(), "{:?}", check(&out.text).failure);
+    let one_less = out.text.replace(",{\"login\":\"writer-2\",\"id\":102,\"type\":\"User\",\"site_admin\":false}", "");
+    assert!(check(&one_less).failure.is_some(), "a missing person must still fail");
+    assert!(check(&out.text.replace("\"id\":102", "\"id\":999")).failure.is_some(), "a changed id must fail");
+}
+
+#[test]
+fn a_level_2_view_without_a_summary_verifies_every_row() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let items: Vec<String> = (0..60).map(|i| format!(r#"{{"id":{i},"name":"item-{i}"}}"#)).collect();
+    let text = format!(r#"{{"data":[{}],"next":null}}"#, items.join(","));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings { min_tokens: 0, ..Settings::default() }, None).unwrap();
+    assert_eq!(out.method, "shaped", "{}", out.text);
+    assert!(out.text.starts_with("[pithio: NOTE level 2, every item shown]\n"), "{}", out.text);
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    assert!(check(&out.text).failure.is_none(), "{:?}", check(&out.text).failure);
+    let lines: Vec<&str> = out.text.split('\n').collect();
+    assert!(check(&lines.join("\n")).failure.is_none());
+    let table = lines.iter().position(|l| l.contains(" = table ")).unwrap();
+    let footer = lines.iter().position(|l| l.starts_with("[pithio: removed")).unwrap();
+    let mut missing: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    missing.remove(footer - 1);
+    missing[table] = missing[table].replacen("table 60 rows", "table 59 rows", 1);
+    assert!(check(&missing.join("\n")).failure.is_some(), "a missing row must still fail");
+    assert!(check(&out.text.replace("item-16", "item-x")).failure.is_some(), "a changed value must fail");
+}
+
+#[test]
+fn a_level_2_summary_with_a_line_break_still_verifies() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let items: Vec<String> = (0..40)
+        .map(|i| {
+            format!(r#"{{"id":{i},"name":"item-{i}","note":"{}"}}"#, if i % 2 == 0 { "in\\nprogress" } else { "done" })
+        })
+        .collect();
+    let text = format!(r#"{{"data":[{}],"next":null}}"#, items.join(","));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings { min_tokens: 0, ..Settings::default() }, None).unwrap();
+    assert_eq!(out.method, "shaped+summary", "{}", out.text);
+    assert!(out.text.contains("note: done 20, in\nprogress 20]"), "{}", out.text);
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    assert!(check(&out.text).failure.is_none(), "{:?}", check(&out.text).failure);
+    let wrong_values = out.text.replace("note: done 20, in\nprogress 20", "note: done 19, in\nprogress 21");
+    assert!(check(&wrong_values).failure.is_some(), "a wrong value count must still fail");
+    let wrong_items = out.text.replace("all 40 items are shown below", "all 39 items are shown below");
+    assert!(check(&wrong_items).failure.is_some(), "a wrong item count must still fail");
+    let body = &out.text[out.text.find("\n{\"data\":").unwrap() + 1..];
+    let no_summary = format!("[pithio: NOTE level 2, every item shown]\n{body}");
+    assert!(check(&no_summary).failure.is_none(), "the same rows without the summary must pass");
+}
+
+#[test]
+fn a_level_2_view_without_the_person_appendix_still_verifies() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let login = |i: usize| format!("{}-{i}", "w".repeat(150));
+    let items: Vec<String> = (0..30)
+        .map(|i| {
+            format!(
+                r#"{{"id":{i},"name":"item-{i}","author":{{"login":"{}","id":{},"type":"User","site_admin":false}}}}"#,
+                login(i),
+                100 + i
+            )
+        })
+        .collect();
+    let text = format!(r#"{{"data":[{}],"next":null}}"#, items.join(","));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings::default(), None).unwrap();
+    assert_eq!(out.method, "shaped", "{}", out.text);
+    assert!(!out.text.contains("every person reduced"), "the budget leaves the appendix out");
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    assert!(check(&out.text).failure.is_none(), "{:?}", check(&out.text).failure);
+    assert!(check(&out.text.replace("item-16", "item-x")).failure.is_some(), "a changed value must fail");
+}
+
+#[test]
+fn a_level_1_shaped_view_verifies_every_value() {
+    use super::{process, Settings};
+    use crate::store::Store;
+    let items: Vec<String> = (0..40).map(|i| format!(r#"{{"id":{i},"name":"item-{i}"}}"#)).collect();
+    let text = format!(r#"{{"data":[{}]}}"#, items.join(","));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let out = process(&text, &store, &Settings::default(), None).unwrap();
+    assert!(out.text.starts_with("[pithio: NOTE level 1, lossless"), "{}", out.text);
+    let check = |view: &str| crate::audit::contract::check(&text, view, &out.method, &Store::handle(&text));
+    assert!(check(&out.text).failure.is_none());
+    assert!(check(&out.text.replace("item-7", "item-x")).failure.is_some());
+}
+
+#[test]
 fn shaping_keeps_what_the_next_call_needs() {
     use super::{Settings, Store};
     let issue = |i: usize| {

@@ -1,5 +1,9 @@
 //! Verify the actual stored view. An unsupported or ambiguous representation cannot pass.
-use crate::{formats::csv, select::prose, store::Store};
+use crate::formats::json::{self, Val};
+use crate::formats::{csv, tabula};
+use crate::pipeline::shape::{self, Removed};
+use crate::pipeline::{facets, view_rows};
+use crate::{select::prose, store::Store};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -381,6 +385,7 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
                 false
             }
         }
+        (2, "shaped" | "shaped+summary") => shaped_level2(original, shown),
         _ => {
             return fail(if level == 2 { "distinct kinds and counts unverified" } else { "exact decoding unverified" })
         }
@@ -394,6 +399,88 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
             "kind or count mismatch"
         }),
     }
+}
+
+const PEOPLE_NOTE: &str = "[pithio: every person reduced to a name above, in full (every field), once each:]";
+const LEVEL2_NOTE: &str = "[pithio: NOTE level 2, every item shown";
+
+fn shaped_level2(original: &str, shown: &str) -> bool {
+    let Some(source) = json::loads(crate::formats::text::strip(original)).ok() else { return false };
+    let mut removed = Removed::default();
+    let Ok(shaped) = shape::shape(&source, &mut removed) else { return false };
+    let declared = removed.note();
+    if declared.is_empty() {
+        return false;
+    }
+    let Some((head, footer)) = shown.rsplit_once("\n[pithio: ") else { return false };
+    let Some(rest) = footer.strip_prefix(&declared) else { return false };
+    if !(rest.starts_with("; original ") && rest.ends_with(']')) {
+        return false;
+    }
+    let head = match head.rsplit_once(&format!("\n{PEOPLE_NOTE}\n")) {
+        Some((head, people)) => {
+            let full = Val::List(removed.people().to_vec());
+            if removed.people().is_empty()
+                || removed.people().len() > shape::MAX_PEOPLE
+                || people != tabula::encode_reader(&full)
+            {
+                return false;
+            }
+            head
+        }
+        None => head,
+    };
+    let Some(note) = head.strip_suffix(&tabula::encode_reader(&shaped)).and_then(|h| h.strip_suffix('\n')) else {
+        return false;
+    };
+    let Some(summary) = note.strip_prefix(LEVEL2_NOTE).and_then(|s| s.strip_suffix(']')).and_then(|s| {
+        if s.is_empty() {
+            Some("")
+        } else {
+            s.strip_prefix(": ")
+        }
+    }) else {
+        return false;
+    };
+    match view_rows(&shaped) {
+        Some(rows) => counts_declared(summary, &rows),
+        None => summary.is_empty(),
+    }
+}
+
+fn counts_declared(summary: &str, rows: &[Val]) -> bool {
+    if summary.is_empty() {
+        return true;
+    }
+    let all = format!("all {} items are shown below (no item left out)", rows.len());
+    if summary == all {
+        return true;
+    }
+    summary.strip_prefix(&format!("{all}; ")).is_some_and(|reported| facets_reported(reported, rows))
+}
+
+fn facets_reported(declared: &str, rows: &[Val]) -> bool {
+    let prefix = format!("value counts over all {} items: ", rows.len());
+    let Some(declared) = declared.strip_prefix(&prefix) else { return false };
+    let Ok(full) = facets(rows, 400) else { return false };
+    let Some(full) = full.strip_prefix(&prefix) else { return false };
+    if declared == full {
+        return true;
+    }
+    if !full.starts_with(declared) {
+        return false;
+    }
+    let part = |f: String| f.strip_prefix(&prefix).map(str::len);
+    let (mut lo, mut hi) = (1usize, full.matches("; ").count() + 1);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match facets(rows, mid).ok().and_then(part) {
+            Some(len) if len < declared.len() => lo = mid + 1,
+            Some(_) => hi = mid,
+            None => return false,
+        }
+    }
+    facets(rows, lo).is_ok_and(|f| f.strip_prefix(&prefix) == Some(declared))
 }
 
 fn declares_omission(note: &str) -> bool {
