@@ -133,6 +133,31 @@ fn rspec_passing(text: &str) -> HashSet<String> {
     }
 }
 
+fn numbered_line(line: &str) -> Option<(&str, &str)> {
+    let (number, text) = line.split_once(": ")?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((number, text))
+}
+
+fn line_evidence(shown: &str, original: &[&str], numbered: bool) -> (HashSet<String>, HashSet<String>) {
+    let mut verbatim = HashSet::new();
+    let mut checked = HashSet::new();
+    for line in shown.split('\n').map(|l| l.trim_end()) {
+        let prefix = if numbered { numbered_line(line) } else { None };
+        let Some((number, text)) = prefix else {
+            verbatim.insert(repeated().replace(line, "").into_owned());
+            continue;
+        };
+        let at = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+        if at.and_then(|i| original.get(i).copied()) == Some(text) {
+            checked.insert(text.to_string());
+        }
+    }
+    (verbatim, checked)
+}
+
 /// The answer-line check of one output.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lines {
@@ -185,9 +210,9 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
         return None;
     }
     let shown = ansi().replace_all(shown, "");
-    let out_lines: HashSet<String> =
-        shown.split('\n').map(|l| repeated().replace(l.trim_end(), "").into_owned()).collect();
     let plain = ansi().replace_all(&text, "").into_owned();
+    let original: Vec<&str> = plain.split('\n').map(|l| l.trim_end()).collect();
+    let (out_lines, numbered) = line_evidence(&shown, &original, route == "logs-digest");
     let mut must: Vec<String> = plain
         .split('\n')
         .filter(|l| !l.trim().is_empty() && l.chars().count() <= LONG && must().is_match(l))
@@ -196,8 +221,11 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
     must.sort();
     must.dedup();
     let allowed = declared(&route);
-    let mut missing: Vec<String> =
-        must.iter().filter(|l| !out_lines.contains(*l) && !allowed.is_some_and(|a| a.is_match(l))).cloned().collect();
+    let mut missing: Vec<String> = must
+        .iter()
+        .filter(|l| !out_lines.contains(*l) && !numbered.contains(*l) && !allowed.is_some_and(|a| a.is_match(l)))
+        .cloned()
+        .collect();
     if build {
         missing.retain(|l| !build_declared().is_match(l));
     }
@@ -349,6 +377,68 @@ FAIL";
     a_test.go:9: version 14
 FAIL";
         assert!(!answer_lines(original, dropped, "command(tests)").unwrap().missing.is_empty());
+    }
+
+    #[test]
+    fn a_log_digest_line_counts_only_when_its_number_matches_the_original_line() {
+        let original = "start\nERROR read a1/a2/a3.py\nINFO ok\n2: ERROR old style\nERROR tail";
+        let shown = "1: start\n2: ERROR read a1/a2/a3.py\n4: 2: ERROR old style\n5: ERROR tail";
+        let l = answer_lines(original, shown, "logs-digest").unwrap();
+        assert_eq!(l.checked, 3);
+        assert!(l.missing.is_empty(), "{l:?}");
+        let wrong = "1: start\n3: ERROR read a1/a2/a3.py\n4: 2: ERROR old style\n5: ERROR tail";
+        assert_eq!(answer_lines(original, wrong, "logs-digest").unwrap().missing, ["ERROR read a1/a2/a3.py"]);
+        let beyond = "1: start\n2: ERROR read a1/a2/a3.py\n4: 2: ERROR old style\n9: ERROR tail";
+        assert_eq!(answer_lines(original, beyond, "logs-digest").unwrap().missing, ["ERROR tail"]);
+        let dropped = "1: start\n2: ERROR read a1/a2/a3.py\n4: 2: ERROR old style";
+        assert_eq!(answer_lines(original, dropped, "logs-digest").unwrap().missing, ["ERROR tail"]);
+    }
+
+    #[test]
+    fn a_numbered_display_line_is_not_evidence_for_another_original_line() {
+        let original = "Agent: scan fixtures\nERROR alpha\n7: ERROR alpha\n2: ERROR alpha\nINFO done";
+        let shown =
+            "1: Agent: scan fixtures\n2: ERROR alpha\n3: 7: ERROR alpha\n[… lines 4-5 NOT shown: 2 lines, 1 of them naming a problem]";
+        let l = answer_lines(original, shown, "logs-digest").unwrap();
+        assert_eq!(l.checked, 3);
+        assert_eq!(l.missing, ["2: ERROR alpha"]);
+        let eight = "Agent: scan fixtures\nERROR alpha\n7: ERROR alpha\n8: ERROR alpha\nINFO done";
+        assert_eq!(answer_lines(eight, shown, "logs-digest").unwrap().missing, ["8: ERROR alpha"]);
+        let covered = "1: Agent: scan fixtures\n2: ERROR alpha\n3: 7: ERROR alpha\n4: 2: ERROR alpha\n5: INFO done";
+        let l = answer_lines(original, covered, "logs-digest").unwrap();
+        assert_eq!(l.checked, 3);
+        assert!(l.missing.is_empty(), "{l:?}");
+        let misnumbered = "1: Agent: scan fixtures\n2: ERROR alpha\n3: 7: ERROR alpha\n5: 2: ERROR alpha\n4: INFO done";
+        assert_eq!(answer_lines(original, misnumbered, "logs-digest").unwrap().missing, ["2: ERROR alpha"]);
+        let plain = "Agent: scan fixtures\nERROR beta\nINFO ok";
+        let l = answer_lines(plain, "Agent: scan fixtures\nERROR beta", "logs-digest").unwrap();
+        assert_eq!(l.checked, 1);
+        assert!(l.missing.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn an_audit_of_a_numbered_log_digest_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut log: Vec<String> = vec!["Agent: scan fixtures".into()];
+        for i in 0..598 {
+            let level = if i < 46 { "ERROR" } else { "INFO" };
+            let a = char::from(b'a' + (i / 676 % 26) as u8);
+            let b = char::from(b'a' + (i / 26 % 26) as u8);
+            let c = char::from(b'a' + (i % 26) as u8);
+            log.push(format!("{level} read {a}1/{b}2/{c}3.py"));
+        }
+        let text = log.join("\n");
+        let settings = Settings { full_view_tokens: 4000, ..Settings::default() };
+        let o = pipeline::process(&text, &store, &settings, None).unwrap();
+        assert_eq!(o.method, "logs-digest");
+        let h = Store::handle(&text);
+        store.put_shown(&h, &o.text);
+        let r = audit(&store, &h, &o.method, &settings).unwrap();
+        assert!(r.passed(), "{r:?}");
+        let l = r.lines.unwrap();
+        assert_eq!(l.checked, 46);
+        assert!(l.missing.is_empty(), "{l:?}");
     }
 
     #[test]
