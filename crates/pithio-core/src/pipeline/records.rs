@@ -120,6 +120,14 @@ pub(crate) fn view_list(original: &Val) -> Option<(String, Vec<Val>)> {
     Some((at, entries))
 }
 
+pub(crate) fn view_rows(obj: &Val) -> Option<Vec<Val>> {
+    let (_, path) = main_list(obj, &mut Vec::new());
+    match find_at(obj, &path?)? {
+        Val::List(l) => Some(l.clone()),
+        _ => None,
+    }
+}
+
 fn get_at<'a>(obj: &'a Val, path: &[String]) -> &'a Val {
     let mut o = obj;
     for k in path {
