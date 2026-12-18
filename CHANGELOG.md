@@ -28,6 +28,9 @@
   that one folder to Codex's `writable_roots` and changes nothing else in Codex's config; settings such as
   `config.json` stay read-only to the sandbox. `pithio doctor` fails while Codex's sandbox cannot keep what pithio
   shortens. Run `pithio setup codex` again.
+- **Cursor on Windows: any read-only command is shortened, not only a few exact ones.** Cursor runs commands in
+  Windows PowerShell; pithio now runs each read-only command there through `pithio run`, as it does for Codex, and
+  `pithio doctor` checks Cursor with a command outside the old fixed list.
 - **`pithio doctor` and the dashboard no longer report the same hook twice.** Run from your home folder, the
   "this project" hook file is the same file as the one for all projects, and Codex stores its approval under one of
   them, so the second report said "not approved" for a hook that was approved.

@@ -130,6 +130,7 @@ fn agent_shell(agent: Agent) -> Option<crate::shell_wrap::Shell> {
         (Agent::Codex, false) => Some(Shell::BashLogin),
         (Agent::Gemini, true) => Some(Shell::PowerShellNoProfile),
         (Agent::Gemini, false) => Some(Shell::Bash),
+        (Agent::Cursor, true) => Some(Shell::PowerShell),
         (Agent::Copilot | Agent::Cursor, _) => None,
     }
 }
@@ -227,7 +228,7 @@ pub(crate) fn probe(agent: Agent, path: &Path) -> Result<(), String> {
         Agent::Copilot => json!({"toolName": "bash", "toolArgs": json!({"command": "git status"}).to_string()}),
         _ => json!({"hook_event_name": agent.event(), "tool_name": match agent {
             Agent::Codex => "Bash", Agent::Cursor => "Shell", _ => "run_shell_command" },
-            "tool_input": {"command": "git status"}}),
+            "tool_input": {"command": if agent_shell(agent).is_some() { "git log --oneline -n 5" } else { "git status" }}}),
     };
     let launchers = if let Some(exe) = entry["exec"].as_str() {
         let mut c = std::process::Command::new(exe);
@@ -863,5 +864,19 @@ mod tests {
         let cmd = shells_for_hooks(Agent::Codex, &line).into_iter().find(|(n, _)| *n == "cmd.exe").unwrap().1;
         let err = run_probe(cmd, "cmd.exe", &event, &entry).unwrap_err();
         assert!(!err.contains("fails in the agent's shell"), "{err}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cursor_runs_any_read_only_command_through_pithio_in_powershell() {
+        let event = json!({"hook_event_name": "preToolUse", "tool_name": "Shell",
+            "tool_input": {"command": "git log --oneline -n 5", "cwd": "", "timeout": 30000}});
+        let reply = rewrite(Agent::Cursor, &event).unwrap();
+        let command = reply["updated_input"]["command"].as_str().unwrap();
+        assert!(command.contains(" run --agent cursor") && command.contains("--shell powershell --hex"), "{command}");
+        assert_eq!(reply["updated_input"]["timeout"], 30000);
+        let write = json!({"hook_event_name": "preToolUse", "tool_name": "Shell",
+            "tool_input": {"command": "Remove-Item notes.txt"}});
+        assert!(rewrite(Agent::Cursor, &write).is_none());
     }
 }
