@@ -59,8 +59,24 @@ fn run(project: &Path) -> Report {
     engine_failures(&mut r, &pithio_core::usage::meter::Meter::new(&cli::home()).records());
     claude_code(&mut r, project);
     other_agents(&mut r, project);
+    codex_sandbox(&mut r);
     self_test(&mut r);
     r
+}
+
+fn codex_sandbox(r: &mut Report) {
+    let home = crate::setup::user_home();
+    let hooks = crate::shell_hook::user_config_path(crate::shell_hook::Agent::Codex, &home);
+    if !std::fs::read_to_string(hooks).is_ok_and(|t| t.contains("pithio")) {
+        return;
+    }
+    match crate::codex_sandbox::problem(&home) {
+        Some(why) => r.add(Level::Fail, why),
+        None => r.add(
+            Level::Ok,
+            "Codex: its sandbox can keep what pithio shortens (pithio's data folder is writable there)",
+        ),
+    }
 }
 
 fn binary(r: &mut Report) {

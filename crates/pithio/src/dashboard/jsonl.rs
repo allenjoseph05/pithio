@@ -13,6 +13,10 @@ pub(super) struct Cursor {
 }
 
 impl Cursor {
+    pub(super) fn current_missing(&self) -> bool {
+        self.stamp.is_none()
+    }
+
     pub(super) fn current(&self, meta: &Metadata) -> bool {
         meta.modified().is_ok_and(|t| self.stamp == Some((meta.len(), t)))
     }

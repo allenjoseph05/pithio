@@ -39,9 +39,34 @@ impl Meter {
         Meter { path: root.join("savings.jsonl") }
     }
 
+    fn text(&self) -> String {
+        [self.path.clone(), self.sandbox_path()]
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The log a process that cannot write the main one (an agent's sandbox) appends to instead.
+    pub fn sandbox_path(&self) -> PathBuf {
+        let root = self.path.parent().unwrap_or(Path::new("."));
+        root.join(crate::store::SANDBOX).join("savings.jsonl")
+    }
+
     fn write(&self, rec: IndexMap<String, Val>) {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
-            let _ = f.write_all(format!("{}\n", json::dumps(&Val::Dict(rec), false)).as_bytes());
+        let line = format!("{}\n", json::dumps(&Val::Dict(rec), false));
+        let append = |path: &Path| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .and_then(|mut f| f.write_all(line.as_bytes()))
+        };
+        if append(&self.path).is_err() {
+            let side = self.sandbox_path();
+            if side.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) {
+                let _ = append(&side);
+            }
         }
     }
 
@@ -75,7 +100,7 @@ impl Meter {
 
     /// Every recorded trim, oldest first, with whether the agent later fetched its original back.
     pub fn records(&self) -> Vec<Record> {
-        let Ok(text) = std::fs::read_to_string(&self.path) else { return Vec::new() };
+        let text = self.text();
         let mut out = Vec::new();
         let mut recovered = std::collections::HashSet::new();
         for line in text.lines() {
@@ -105,12 +130,16 @@ impl Meter {
         for r in &mut out {
             r.recovered = r.handle.as_ref().is_some_and(|h| recovered.contains(h));
         }
+        out.sort_by_key(|r| r.t);
         out
     }
 
     /// The `stats` table.
     pub fn summary(&self) -> String {
-        let Ok(text) = std::fs::read_to_string(&self.path) else { return "no tool calls recorded yet".into() };
+        let text = self.text();
+        if text.is_empty() {
+            return "no tool calls recorded yet".into();
+        }
         let mut by: IndexMap<String, [i64; 5]> = IndexMap::new();
         let mut owner: IndexMap<String, String> = IndexMap::new();
         let mut recovered: Vec<String> = Vec::new();
@@ -182,5 +211,31 @@ impl Meter {
                 .into(),
         );
         rows.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::*;
+
+    #[test]
+    fn a_log_that_cannot_be_written_falls_back_to_the_sandbox_log_and_both_are_read_in_time_order() {
+        let root = tempfile::tempdir().unwrap();
+        let meter = Meter::new(root.path());
+        meter.record("claude-code", "Bash", 100, 40, "m", None);
+        let main = root.path().join("savings.jsonl");
+        let kept = std::fs::read_to_string(&main).unwrap();
+        std::fs::remove_file(&main).unwrap();
+        std::fs::create_dir(&main).unwrap();
+        meter.record("codex", "git", 500, 50, "m", Some("abc"));
+        assert!(meter.sandbox_path().is_file());
+        std::fs::remove_dir(&main).unwrap();
+        std::fs::write(&main, kept).unwrap();
+        let servers: Vec<String> = Meter::new(root.path()).records().into_iter().map(|r| r.server).collect();
+        assert_eq!(servers, ["claude-code", "codex"]);
+        meter.recovery("abc");
+        let summary = Meter::new(root.path()).summary();
+        let codex = summary.lines().find(|l| l.starts_with("codex")).unwrap_or_default().to_string();
+        assert!(codex.contains("1/1"), "{summary}");
     }
 }

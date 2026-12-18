@@ -6,8 +6,13 @@ use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+/// The folder under the pithio home where a process that cannot write the home (an agent's sandbox) keeps its
+/// originals and log. Nothing in it is read as settings, so an agent may be allowed to write it alone.
+pub const SANDBOX: &str = "sandbox";
+
 pub struct Store {
     pub dir: PathBuf,
+    also: Option<PathBuf>,
     pub retention_secs: f64,
     /// Above this many bytes the hourly cleanup deletes the originals closest to expiry first.
     pub max_bytes: u64,
@@ -24,8 +29,23 @@ impl Store {
     }
 
     pub fn new(root: &Path) -> std::io::Result<Store> {
-        let dir = root.join("originals");
-        std::fs::create_dir_all(&dir)?;
+        Store::open(root, writable)
+    }
+
+    fn open(root: &Path, can_write: impl Fn(&Path) -> bool) -> std::io::Result<Store> {
+        let main = root.join("originals");
+        let side = root.join(SANDBOX).join("originals");
+        let (dir, also) = match std::fs::create_dir_all(&main) {
+            Ok(()) if can_write(&main) => (main, Some(side).filter(|d| d.is_dir())),
+            first => {
+                if std::fs::create_dir_all(&side).is_ok() && can_write(&side) {
+                    (side, Some(main).filter(|d| d.is_dir()))
+                } else {
+                    first?;
+                    (main, None)
+                }
+            }
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -33,6 +53,7 @@ impl Store {
         }
         let store = Store {
             dir,
+            also,
             retention_secs: retention_days(root) as f64 * 86400.0,
             max_bytes: store_max_mb(root) * 1_000_000,
             keep: true,
@@ -48,11 +69,11 @@ impl Store {
             return None;
         }
         if let Some(t) =
-            std::fs::read_to_string(self.dir.join(format!("{handle}.exp"))).ok().and_then(|s| s.trim().parse().ok())
+            std::fs::read_to_string(self.find(&format!("{handle}.exp"))).ok().and_then(|s| s.trim().parse().ok())
         {
             return Some(t);
         }
-        let m = std::fs::metadata(self.dir.join(format!("{handle}.txt"))).and_then(|m| m.modified()).ok()?;
+        let m = std::fs::metadata(self.find(&format!("{handle}.txt"))).and_then(|m| m.modified()).ok()?;
         Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() + 86400)
     }
 
@@ -72,7 +93,15 @@ impl Store {
 
     /// Stands in for the store when an output looks like it holds a secret: `put` writes nothing.
     pub fn unstored() -> Store {
-        Store { dir: PathBuf::new(), retention_secs: 0.0, max_bytes: 0, keep: false }
+        Store { dir: PathBuf::new(), also: None, retention_secs: 0.0, max_bytes: 0, keep: false }
+    }
+
+    fn find(&self, name: &str) -> PathBuf {
+        let here = self.dir.join(name);
+        match &self.also {
+            Some(other) if !here.exists() && other.join(name).exists() => other.join(name),
+            _ => here,
+        }
     }
 
     pub fn keeps(&self) -> bool {
@@ -82,9 +111,10 @@ impl Store {
     /// Delete every stored original now (`pithio forget`), with the shortened text kept next to it; returns how many
     /// originals were removed.
     pub fn forget(&self) -> usize {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return 0 };
-        entries
-            .flatten()
+        std::iter::once(&self.dir)
+            .chain(&self.also)
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten())
             .filter(|e| {
                 e.path().extension().is_some_and(|x| x == "txt" || x == "exp") && std::fs::remove_file(e.path()).is_ok()
             })
@@ -97,9 +127,13 @@ impl Store {
         if !valid_handle(handle) {
             return false;
         }
-        let _ = std::fs::remove_file(self.dir.join(format!("{handle}.shown.txt")));
-        let _ = std::fs::remove_file(self.dir.join(format!("{handle}.exp")));
-        std::fs::remove_file(self.dir.join(format!("{handle}.txt"))).is_ok()
+        let mut removed = false;
+        for dir in std::iter::once(&self.dir).chain(&self.also) {
+            let _ = std::fs::remove_file(dir.join(format!("{handle}.shown.txt")));
+            let _ = std::fs::remove_file(dir.join(format!("{handle}.exp")));
+            removed |= std::fs::remove_file(dir.join(format!("{handle}.txt"))).is_ok();
+        }
+        removed
     }
 
     /// Keep the text the agent was given in place of the original `handle` (`<handle>.shown.txt`, removed with it),
@@ -108,7 +142,7 @@ impl Store {
     pub fn put_shown(&self, handle: &str, shown: &str) {
         if !self.keep
             || !valid_handle(handle)
-            || !self.dir.join(format!("{handle}.txt")).exists()
+            || !self.find(&format!("{handle}.txt")).exists()
             || crate::pipeline::safety::sensitive(shown).is_some()
         {
             return;
@@ -125,7 +159,7 @@ impl Store {
         if !valid_handle(handle) {
             return None;
         }
-        std::fs::read_to_string(self.dir.join(format!("{handle}.shown.txt"))).ok()
+        std::fs::read_to_string(self.find(&format!("{handle}.shown.txt"))).ok()
     }
 
     /// An answer computed over the stored original's tables: `sql` empty gives the map (tables, columns,
@@ -147,9 +181,10 @@ impl Store {
 
     /// Every stored original: handle, size in bytes, last change.
     pub fn originals(&self) -> Vec<(String, u64, std::time::SystemTime)> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        let mut out: Vec<_> = entries
-            .flatten()
+        let mut out: Vec<_> = std::iter::once(&self.dir)
+            .chain(&self.also)
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten())
             .filter(|e| is_original(&e.path()))
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
@@ -215,7 +250,7 @@ Run the command or fetch the page again to see its output.",
         if !valid_handle(handle) {
             return None;
         }
-        std::fs::read_to_string(self.dir.join(format!("{handle}.txt"))).ok()
+        std::fs::read_to_string(self.find(&format!("{handle}.txt"))).ok()
     }
 
     /// Search lists within JSON envelopes. Stop at each list so an embedded
@@ -590,6 +625,10 @@ fn setting(root: &Path, key: &str) -> Option<u64> {
             crate::formats::json::Val::Int(n) => n.parse::<u64>().ok(),
             _ => None,
         })
+}
+
+fn writable(dir: &Path) -> bool {
+    tempfile::NamedTempFile::new_in(dir).is_ok()
 }
 
 fn valid_handle(handle: &str) -> bool {
@@ -1104,5 +1143,33 @@ The valve gasket was replaced with a new oil seal.
         let v = json::loads(&deep).unwrap();
         let _ = fit(&v, 200);
         let _ = matching_records(&v, "x");
+    }
+
+    #[test]
+    fn a_process_that_cannot_write_the_home_keeps_originals_in_the_sandbox_folder_and_the_home_reads_them() {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("originals");
+        let sandboxed = Store::open(root.path(), |d| d != main.as_path()).unwrap();
+        assert_eq!(sandboxed.dir, root.path().join(SANDBOX).join("originals"));
+        let text = "line one\nline two\n";
+        let h = sandboxed.put(text).unwrap();
+        assert!(sandboxed.dir.join(format!("{h}.txt")).is_file());
+        assert!(!main.join(format!("{h}.txt")).exists());
+        let home = Store::new(root.path()).unwrap();
+        assert_eq!(home.dir, main);
+        assert_eq!(home.original_text(&h).as_deref(), Some(text));
+        assert!(home.get(&h, 1, 10).is_some_and(|t| t.contains("line two")));
+        assert!(home.originals().iter().any(|(x, _, _)| *x == h));
+        assert!(home.expires(&h).is_some());
+        assert!(home.forget_one(&h));
+        assert!(home.original_text(&h).is_none());
+    }
+
+    #[test]
+    fn a_writable_home_is_used_as_before() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path()).unwrap();
+        assert_eq!(store.dir, root.path().join("originals"));
+        assert!(!root.path().join(SANDBOX).exists());
     }
 }

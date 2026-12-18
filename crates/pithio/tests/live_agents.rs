@@ -36,7 +36,12 @@ fn every_agent_hook_and_plugin_works_the_way_its_agent_runs_it() {
     args.extend(agents);
     let setup = pithio(home.path(), &args);
     assert_eq!(setup.matches("  done  ").count(), agents.len(), "{setup}");
+    assert!(setup.contains("Codex: its sandbox may now write pithio's data folder"), "{setup}");
     let report = pithio(home.path(), &["doctor"]);
+    assert!(
+        report.lines().any(|l| l.trim_start().starts_with("ok") && l.contains("Codex: its sandbox can keep")),
+        "Codex's sandbox cannot keep what pithio shortens:\n{report}"
+    );
     for name in
         ["Claude Code", "Cursor", "GitHub Copilot CLI", "Gemini CLI", "Factory Droid", "Devin CLI", "Mistral Vibe"]
     {

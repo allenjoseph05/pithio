@@ -1,7 +1,7 @@
 //! Incremental meter totals and cursor-paged activity for the local dashboard.
 
 use super::jsonl::Cursor;
-use pithio_core::store::Store;
+use pithio_core::store::{Store, SANDBOX};
 use pithio_core::usage::meter::Record;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -10,6 +10,12 @@ use std::fs::{self, File};
 use std::path::Path;
 
 const DAY: i64 = 86400;
+
+#[derive(PartialEq)]
+enum Follow {
+    Same,
+    Restart,
+}
 const PAGE_SIZE: usize = 40;
 const RECENT_PER_SOURCE: usize = 4;
 type Counts = [u64; 6];
@@ -130,7 +136,7 @@ impl Rows {
 
 #[derive(Default)]
 pub(super) struct MeterIndex {
-    cursor: Cursor,
+    cursors: [Cursor; 2],
     rows: Rows,
     totals: Option<(Value, Value)>,
 }
@@ -140,33 +146,49 @@ impl MeterIndex {
         if self.rows.advance(now) {
             self.totals = None;
         }
-        let path = root.join("savings.jsonl");
-        let meta = match fs::metadata(&path) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.cursor = Cursor::default();
+        let logs = [root.join("savings.jsonl"), root.join(SANDBOX).join("savings.jsonl")];
+        for i in 0..logs.len() {
+            if self.follow(i, &logs[i], now) == Follow::Restart {
+                self.cursors = Default::default();
                 self.reset(now);
+                for (j, log) in logs.iter().enumerate() {
+                    self.follow(j, log, now);
+                }
                 return;
             }
-            Err(_) => return,
+        }
+    }
+
+    fn follow(&mut self, i: usize, path: &Path, now: i64) -> Follow {
+        let meta = match fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return if self.cursors[i].current_missing() { Follow::Same } else { Follow::Restart };
+            }
+            Err(_) => return Follow::Same,
         };
-        if self.cursor.current(&meta) {
-            return;
+        if self.cursors[i].current(&meta) {
+            return Follow::Same;
         }
         let Ok(file) = File::open(path) else {
-            return;
+            return Follow::Same;
         };
         let Ok(meta) = file.metadata() else {
-            return;
+            return Follow::Same;
         };
         let rows = &mut self.rows;
-        let changed = self.cursor.read(file, &meta, |line| match line {
+        let mut rewritten = false;
+        let changed = self.cursors[i].read(file, &meta, |line| match line {
             Some(line) => rows.line(line, now),
-            None => *rows = Rows { generation: rows.generation.wrapping_add(1), today: rows.today, ..Rows::default() },
+            None => rewritten = true,
         });
+        if rewritten {
+            return Follow::Restart;
+        }
         if changed {
             self.totals = None;
         }
+        Follow::Same
     }
 
     fn reset(&mut self, now: i64) {

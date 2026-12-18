@@ -2,6 +2,7 @@
 //! setup (`setup`, `remove`) and savings (`stats`).
 
 mod cli;
+mod codex_sandbox;
 mod dashboard;
 #[cfg(feature = "dev")]
 mod dev;

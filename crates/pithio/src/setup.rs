@@ -279,6 +279,9 @@ pub fn main(args: &[&str], add: bool) -> i32 {
             println!("\nRestart those agents to start. Check: pithio doctor. Undo: pithio remove (or pithio remove <agent>).");
         }
         if done.iter().any(|s| s.id == "codex") && project.is_none() {
+            if let Some(line) = crate::codex_sandbox::grant(&home) {
+                println!("{line}");
+            }
             codex_approval(&home);
         }
         if all {
@@ -315,6 +318,11 @@ pub fn main(args: &[&str], add: bool) -> i32 {
                     path.display(),
                     s.id
                 );
+            }
+        }
+        if project.is_none() && chosen_ids.contains(&"codex") {
+            if let Some(line) = crate::codex_sandbox::revoke(&home) {
+                println!("{line}");
             }
         }
         if removed > 0 {

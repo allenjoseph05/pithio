@@ -21,6 +21,13 @@
   `pithio setup codex` again and approve the new hook in Codex with `/hooks`.
 - **`pithio doctor` notices a Codex approval made stale by a hook change.** `pithio setup` records the approval it
   replaced, and doctor fails until you approve the new hook in Codex.
+- **Codex: pithio now works inside Codex's sandbox.** Codex can run commands in a sandbox that may not write
+  pithio's folder; pithio then passed every output through unchanged and saved nothing, silently. A pithio process
+  that cannot write its folder now keeps its originals and log in `~/.pithio/sandbox`, which holds data only, and
+  everything that reads them (recovery, stats, audit, the dashboard) reads both places. `pithio setup codex` adds
+  that one folder to Codex's `writable_roots` and changes nothing else in Codex's config; settings such as
+  `config.json` stay read-only to the sandbox. `pithio doctor` fails while Codex's sandbox cannot keep what pithio
+  shortens. Run `pithio setup codex` again.
 - **`pithio doctor` and the dashboard no longer report the same hook twice.** Run from your home folder, the
   "this project" hook file is the same file as the one for all projects, and Codex stores its approval under one of
   them, so the second report said "not approved" for a hook that was approved.
