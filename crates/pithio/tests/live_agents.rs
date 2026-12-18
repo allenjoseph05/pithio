@@ -30,8 +30,20 @@ fn pithio(home: &Path, args: &[&str]) -> String {
 #[test]
 fn every_agent_hook_and_plugin_works_the_way_its_agent_runs_it() {
     let home = tempfile::tempdir().unwrap();
-    let agents =
-        ["claude-code", "codex", "cursor", "copilot", "gemini", "droid", "devin", "vibe", "pi", "opencode", "hermes"];
+    let agents = [
+        "claude-code",
+        "codex",
+        "cursor",
+        "copilot",
+        "gemini",
+        "droid",
+        "devin",
+        "vibe",
+        "pi",
+        "opencode",
+        "hermes",
+        "antigravity",
+    ];
     let mut args = vec!["setup"];
     args.extend(agents);
     let setup = pithio(home.path(), &args);
@@ -42,9 +54,16 @@ fn every_agent_hook_and_plugin_works_the_way_its_agent_runs_it() {
         report.lines().any(|l| l.trim_start().starts_with("ok") && l.contains("Codex: its sandbox can keep")),
         "Codex's sandbox cannot keep what pithio shortens:\n{report}"
     );
-    for name in
-        ["Claude Code", "Cursor", "GitHub Copilot CLI", "Gemini CLI", "Factory Droid", "Devin CLI", "Mistral Vibe"]
-    {
+    for name in [
+        "Claude Code",
+        "Cursor",
+        "GitHub Copilot CLI",
+        "Gemini CLI",
+        "Factory Droid",
+        "Devin CLI",
+        "Mistral Vibe",
+        "Antigravity",
+    ] {
         assert!(
             report.lines().any(|l| l.trim_start().starts_with("ok") && l.contains(name) && l.contains("hook works")),
             "{name} hook does not work:\n{report}"

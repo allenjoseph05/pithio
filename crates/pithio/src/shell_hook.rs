@@ -173,7 +173,7 @@ pub fn hook(agent: Agent) -> i32 {
     0
 }
 
-fn runs_by_name(exe: &str) -> bool {
+pub(crate) fn runs_by_name(exe: &str) -> bool {
     match (std::fs::canonicalize(exe), crate::doctor::first_on_path().and_then(|p| p.canonicalize().ok())) {
         (Ok(a), Some(b)) => a == b,
         _ => false,

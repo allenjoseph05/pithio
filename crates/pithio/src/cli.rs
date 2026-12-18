@@ -26,6 +26,7 @@ pub const APPS: &[&str] = &[
     "pi",
     "opencode",
     "hermes",
+    "antigravity",
     "mcp",
     "shell",
 ];
@@ -1119,6 +1120,7 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
         ["cursor-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Cursor)),
         ["copilot-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Copilot)),
         ["copilot-post-hook"] => Some(crate::post_hook::copilot_main()),
+        ["antigravity-hook"] => Some(crate::post_hook::antigravity_main()),
         ["copilot-prompt-hook"] => Some(crate::post_hook::copilot_prompt_main()),
         ["gemini-post-hook"] => Some(crate::post_hook::gemini_main()),
         ["gemini-hook"] => Some(crate::shell_hook::hook(crate::shell_hook::Agent::Gemini)),

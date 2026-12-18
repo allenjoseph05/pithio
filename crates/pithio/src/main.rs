@@ -1,6 +1,7 @@
 //! pithio command line: the hook, the shell entry point (`run`), the MCP gateway (`serve`), recovery (`more`),
 //! setup (`setup`, `remove`) and savings (`stats`).
 
+mod antigravity;
 mod cli;
 mod codex_sandbox;
 mod dashboard;

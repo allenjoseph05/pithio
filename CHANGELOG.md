@@ -21,6 +21,10 @@
   `pithio setup codex` again and approve the new hook in Codex with `/hooks`.
 - **`pithio doctor` notices a Codex approval made stale by a hook change.** `pithio setup` records the approval it
   replaced, and doctor fails until you approve the new hook in Codex.
+- **Antigravity.** `pithio setup antigravity` adds a hook to `~/.gemini/config/hooks.json` (or the project's
+  `.agents/hooks.json` with `--project`). After each shell command, pithio shortens the output for the user's
+  request before the model reads it and keeps the original for `pithio more`; `pithio doctor` runs the hook the way
+  Antigravity does.
 - **Codex: pithio now works inside Codex's sandbox.** Codex can run commands in a sandbox that may not write
   pithio's folder; pithio then passed every output through unchanged and saved nothing, silently. A pithio process
   that cannot write its folder now keeps its originals and log in `~/.pithio/sandbox`, which holds data only, and

@@ -19,6 +19,7 @@ pub enum Via {
     Hook,
     Plugin,
     Rules,
+    Antigravity,
 }
 
 pub struct Spec {
@@ -53,8 +54,8 @@ pub const SPECS: &[Spec] = &[
     spec("omp", "Oh My Pi", Via::Plugin, &[".omp"], &["omp"]),
     spec("opencode", "OpenCode", Via::Plugin, &[".config/opencode"], &["opencode"]),
     spec("hermes", "Hermes Agent", Via::Plugin, &[".hermes"], &["hermes"]),
+    spec("antigravity", "Antigravity", Via::Antigravity, &[".gemini/antigravity-cli", ".gemini/config"], &["agy"]),
     spec("aider", "Aider", Via::Rules, &[], &[]),
-    spec("antigravity", "Antigravity", Via::Rules, &[], &[]),
     spec("cline", "Cline", Via::Rules, &[], &[]),
     spec("continue", "Continue", Via::Rules, &[], &[]),
     spec("goose", "Goose", Via::Rules, &[], &[]),
@@ -115,6 +116,8 @@ pub fn file(s: &Spec, home: &Path, project: Option<&Path>) -> PathBuf {
         (Via::Shell(a), Some(p)) => shell_hook::config_path(a, p),
         (Via::Hook, None) => hook_agents::user_config(s.id, home),
         (Via::Hook, Some(p)) => hook_agents::config(s.id, p),
+        (Via::Antigravity, None) => crate::antigravity::user_config(home),
+        (Via::Antigravity, Some(p)) => crate::antigravity::project_config(p),
         (Via::Plugin | Via::Rules, p) => plugins::path_for(s.id, p).unwrap_or_default(),
     }
 }
@@ -125,6 +128,7 @@ fn install(s: &Spec, home: &Path, project: Option<&Path>) -> Result<PathBuf, Str
         Via::Claude => cli::claude_install(&path).map(|_| ()),
         Via::Shell(a) => shell_hook::register(a, &path, true),
         Via::Hook => hook_agents::install_at(s.id, &path),
+        Via::Antigravity => crate::antigravity::register(&path),
         Via::Plugin | Via::Rules => plugins::install_at(s.id, project).map(|_| ()),
     }?;
     Ok(path)
@@ -136,6 +140,7 @@ fn uninstall(s: &Spec, home: &Path, project: Option<&Path>) -> Result<Option<Pat
         Via::Claude => cli::claude_remove(&path)?.is_some(),
         Via::Shell(a) => shell_hook::remove_at(a, &path, project.unwrap_or(home))?,
         Via::Hook => hook_agents::remove_at(s.id, &path)?,
+        Via::Antigravity => crate::antigravity::remove(&path)?,
         Via::Plugin | Via::Rules => return plugins::remove_at(s.id, project),
     };
     Ok(removed.then_some(path))

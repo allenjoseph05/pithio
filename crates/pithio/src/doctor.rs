@@ -454,6 +454,10 @@ fn other_agents(r: &mut Report, project: &Path) {
                         Ok(()) => r.add(Level::Ok, format!("{} ({scope}): hook works (run as {} runs it, it rewrote a read-only command); {}", s.name, s.name, path.display())),
                         Err(why) => r.add(Level::Fail, format!("{} ({scope}): hook set up in {} but it does nothing: {why}", s.name, path.display())),
                     },
+                    Via::Antigravity => match crate::antigravity::probe(&path) {
+                        Ok(()) => r.add(Level::Ok, format!("{} ({scope}): hook works (run the way Antigravity runs it, it shortened a long command output); {}", s.name, path.display())),
+                        Err(why) => r.add(Level::Fail, format!("{} ({scope}): hook set up in {} but it does nothing: {why}", s.name, path.display())),
+                    },
                     Via::Plugin => match plugin_probe(s.id, &path) {
                         Ok(()) if s.id == "hermes" && !hermes_enabled() => r.add(
                             Level::Fail,

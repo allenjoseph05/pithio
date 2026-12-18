@@ -203,6 +203,53 @@ fn main_with(agent: &str, reply_for: ReplyFn) -> i32 {
     0
 }
 
+fn antigravity_result(event: &Value) -> Option<(String, Option<String>)> {
+    if event.get("hookEventName").and_then(Value::as_str) != Some("PostToolUse") {
+        return None;
+    }
+    let call = event.get("toolCall")?;
+    if call.get("name").and_then(Value::as_str) != Some("run_command") {
+        return None;
+    }
+    if event.get("error").and_then(Value::as_str).is_some_and(|e| !e.is_empty()) {
+        return None;
+    }
+    let text = event.get("result")?.as_str()?;
+    if text.contains("[pithio:") {
+        return None;
+    }
+    let command = call.get("args").and_then(|a| a.get("CommandLine")).and_then(Value::as_str).map(str::to_string);
+    Some((text.to_string(), command))
+}
+
+/// Antigravity's `PostToolUse` receives a command's output in `result` and the user's request in `lastUserInput`, and
+/// replaces the output the model sees with `overwriteResult`.
+pub fn antigravity_reply(
+    event: &Value,
+    store: &Store,
+    settings: &pithio_core::pipeline::Settings,
+    _more_cmd: &str,
+) -> (Option<Value>, Vec<hook::Note>) {
+    let Some((text, command)) = antigravity_result(event) else { return (None, vec![]) };
+    if text.len() < settings.min_tokens {
+        return (None, vec![]);
+    }
+    let request = event.get("lastUserInput").and_then(Value::as_str).filter(|q| !q.trim().is_empty());
+    let asked = request.map(|q| pithio_core::pipeline::Settings {
+        question: Some([command.as_deref().unwrap_or(""), q].join("\n").trim().to_string()),
+        ..settings.clone()
+    });
+    let settings = asked.as_ref().unwrap_or(settings);
+    let mut ctx = Ctx { store, settings, notes: Vec::new() };
+    let Ok(Some(out)) = hook::trim_from(&text, "Bash", command.as_deref(), &mut ctx) else { return (None, ctx.notes) };
+    (Some(json!({"overwriteResult": out})), ctx.notes)
+}
+
+/// `pithio antigravity-hook`: fail open (print `{}` and exit 0 on anything unexpected).
+pub fn antigravity_main() -> i32 {
+    main_with("antigravity", antigravity_reply)
+}
+
 /// `pithio gemini-post-hook`.
 pub fn gemini_main() -> i32 {
     main_with("gemini-cli", gemini_reply)
