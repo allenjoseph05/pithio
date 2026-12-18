@@ -176,11 +176,15 @@ fn hook_binary(command: &str) -> Option<PathBuf> {
     Some(PathBuf::from(bin))
 }
 
-pub(crate) fn codex_trusts(hooks_json: &Path) -> bool {
+pub(crate) fn codex_trusted_hash(hooks_json: &Path) -> Option<String> {
     let config = hooks_json.with_file_name("config.toml");
-    let Ok(text) = std::fs::read_to_string(&config) else { return false };
+    let text = std::fs::read_to_string(&config).ok()?;
     let key = format!("{}:pre_tool_use:", hooks_json.display());
     let escaped = key.replace('\\', "\\\\");
+    let value = |line: &str| {
+        line.split_once("trusted_hash")
+            .map(|(_, v)| v.trim_start_matches([' ', '=']).trim_matches(['"', '\'', ' ', '}', ',']).to_string())
+    };
     let mut in_entry = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -188,10 +192,19 @@ pub(crate) fn codex_trusts(hooks_json: &Path) -> bool {
         } else if (in_entry && line.starts_with("trusted_hash"))
             || ((line.contains(&key) || line.contains(&escaped)) && line.contains("trusted_hash"))
         {
-            return true;
+            return value(line);
         }
     }
-    false
+    None
+}
+
+pub(crate) fn codex_stale_approval_file() -> PathBuf {
+    crate::cli::home().join("codex-approval-before-change.txt")
+}
+
+pub(crate) fn codex_trusts(hooks_json: &Path) -> bool {
+    let Some(hash) = codex_trusted_hash(hooks_json) else { return false };
+    std::fs::read_to_string(codex_stale_approval_file()).map_or(true, |stale| stale.trim() != hash)
 }
 
 fn hermes_enabled() -> bool {
@@ -363,17 +376,26 @@ fn claude_code(r: &mut Report, project: &Path) {
     }
 }
 
+fn agent_scopes(s: &crate::setup::Spec, home: &Path, project: &Path) -> Vec<(&'static str, PathBuf)> {
+    use crate::setup::{self, Via};
+    let user = (s.via != Via::Rules).then(|| setup::file(s, home, None));
+    let here = setup::file(s, home, Some(project));
+    let mut scopes = Vec::new();
+    if let Some(user) = &user {
+        scopes.push(("all projects", user.clone()));
+    }
+    if !user.as_ref().is_some_and(|user| same_file(user, &here)) {
+        scopes.push(("this project", here));
+    }
+    scopes
+}
+
 fn other_agents(r: &mut Report, project: &Path) {
     use crate::setup::{self, Via};
     let home = setup::user_home();
     let mut any = false;
     for s in setup::SPECS.iter().filter(|s| s.via != Via::Claude) {
-        let mut scopes = Vec::new();
-        if s.via != Via::Rules {
-            scopes.push(("all projects", setup::file(s, &home, None)));
-        }
-        scopes.push(("this project", setup::file(s, &home, Some(project))));
-        for (scope, path) in scopes {
+        for (scope, path) in agent_scopes(s, &home, project) {
             let marked = |t: &str| {
                 if s.via == Via::Rules {
                     t.contains("pithio:begin") || path.ends_with("pithio.md")
@@ -514,6 +536,7 @@ enabled = true
         )
         .unwrap();
         assert!(codex_trusts(&hooks));
+        assert_eq!(codex_trusted_hash(&hooks).as_deref(), Some("sha256:21"));
     }
 
     #[test]
@@ -569,5 +592,19 @@ enabled = true
         let mut r = Report(Vec::new());
         self_test(&mut r);
         assert!(r.0.iter().all(|(l, _)| *l == Level::Ok), "{:?}", r.0.iter().map(|x| &x.1).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_project_that_is_the_home_folder_is_not_reported_twice() {
+        let home = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let codex = crate::setup::SPECS.iter().find(|s| s.id == "codex").unwrap();
+        let user = crate::setup::file(codex, home.path(), None);
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        std::fs::write(&user, "{}").unwrap();
+        let scopes =
+            |project: &Path| agent_scopes(codex, home.path(), project).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(scopes(home.path()), ["all projects"]);
+        assert_eq!(scopes(other.path()), ["all projects", "this project"]);
     }
 }

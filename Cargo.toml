@@ -4,9 +4,11 @@ members = ["crates/pithio-core", "crates/pithio", "crates/pithio-python", "crate
 default-members = ["crates/pithio-core", "crates/pithio"]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 license = "Apache-2.0"
+repository = "https://github.com/allenjoseph05/pithio"
+homepage = "https://pithio.dev"
 
 [profile.release]
 opt-level = 3

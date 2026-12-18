@@ -8,7 +8,7 @@ description = "Shorter tool output for AI coding agents, without losing the answ
 readme = "../../README.md"
 requires-python = ">=3.8"
 license = { file = "../../LICENSE.md" }
-keywords = ["ai", "agents", "llm", "tokens", "claude-code", "mcp"]
+keywords = ["ai", "agents", "llm", "tokens", "claude-code", "mcp", "context-compression", "token-compression", "context-compressor", "llm-tokens", "codex", "cursor", "ai-agents", "context-engineering", "prompt-compression"]
 classifiers = [
   "License :: OSI Approved :: Apache Software License",
   "Environment :: Console",
@@ -18,6 +18,12 @@ classifiers = [
   "Topic :: Software Development",
 ]
 dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://pithio.dev"
+Documentation = "https://pithio.dev/docs"
+Source = "https://github.com/allenjoseph05/pithio"
+Changelog = "https://github.com/allenjoseph05/pithio/blob/main/CHANGELOG.md"
 
 [tool.maturin]
 # The wheel carries the `pithio` command (the Rust binary), installed on PATH by pip.

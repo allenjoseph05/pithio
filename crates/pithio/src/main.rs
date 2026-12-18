@@ -6,6 +6,7 @@ mod dashboard;
 #[cfg(feature = "dev")]
 mod dev;
 mod diagnose;
+mod diagnose_html;
 mod doctor;
 mod gain;
 mod gateway;
@@ -20,7 +21,7 @@ mod shell_hook;
 mod shell_wrap;
 mod trust;
 
-const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
+const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] [--html FILE [--hide-projects]] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
 
 fn main() {
     let mut os_args = std::env::args_os().skip(1).peekable();

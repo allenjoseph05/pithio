@@ -172,8 +172,21 @@ pub fn hook(agent: Agent) -> i32 {
     0
 }
 
+fn runs_by_name(exe: &str) -> bool {
+    match (std::fs::canonicalize(exe), crate::doctor::first_on_path().and_then(|p| p.canonicalize().ok())) {
+        (Ok(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 pub(crate) fn hook_command(agent: Agent, exe: &str) -> String {
-    if cfg!(windows) && agent == Agent::Codex {
+    command_line(agent, exe, cfg!(windows) && agent == Agent::Codex && runs_by_name(exe))
+}
+
+fn command_line(agent: Agent, exe: &str, by_name: bool) -> String {
+    if by_name {
+        format!("pithio {}-hook", agent.name())
+    } else if cfg!(windows) && agent == Agent::Codex {
         format!("\"{exe}\" {}-hook", agent.name())
     } else if cfg!(windows) {
         format!("& '{}' {}-hook", exe.replace('\'', "''"), agent.name())
@@ -216,20 +229,28 @@ pub(crate) fn probe(agent: Agent, path: &Path) -> Result<(), String> {
             Agent::Codex => "Bash", Agent::Cursor => "Shell", _ => "run_shell_command" },
             "tool_input": {"command": "git status"}}),
     };
-    let mut cmd = if let Some(exe) = entry["exec"].as_str() {
+    let launchers = if let Some(exe) = entry["exec"].as_str() {
         let mut c = std::process::Command::new(exe);
         c.args(entry["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
-        c
+        vec![("", c)]
     } else {
         let line = entry["command"].as_str().ok_or("the hook has no command")?;
-        shell_for_hooks(agent, line)
+        shells_for_hooks(agent, line)
     };
+    for (shell, cmd) in launchers {
+        run_probe(cmd, shell, &event, entry)?;
+    }
+    Ok(())
+}
+
+fn run_probe(mut cmd: std::process::Command, shell: &str, event: &Value, entry: &Value) -> Result<(), String> {
+    let at = if shell.is_empty() { String::new() } else { format!(" under {shell}") };
     let mut child = cmd
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot start the hook: {e}"))?;
+        .map_err(|e| format!("cannot start the hook{at}: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = std::io::Write::write_all(&mut stdin, event.to_string().as_bytes());
     }
@@ -241,7 +262,7 @@ pub(crate) fn probe(agent: Agent, path: &Path) -> Result<(), String> {
     let stderr = String::from_utf8_lossy(&out.stderr);
     let first = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     if !first.is_empty() {
-        return Err(format!("the hook command fails in the agent's shell: {first}"));
+        return Err(format!("the hook command fails in the agent's shell{at}: {first}"));
     }
     if !on_path_from(&entry_exe(entry)) {
         return Err(
@@ -249,7 +270,7 @@ pub(crate) fn probe(agent: Agent, path: &Path) -> Result<(), String> {
                 .into(),
         );
     }
-    Err("the hook ran but did not rewrite a read-only command".into())
+    Err(format!("the hook ran{at} but did not rewrite a read-only command"))
 }
 
 fn probe_copilot(config: &Value) -> Result<(), String> {
@@ -311,27 +332,30 @@ fn on_path_from(exe: &Option<std::path::PathBuf>) -> bool {
     }
 }
 
-fn shell_for_hooks(agent: Agent, line: &str) -> std::process::Command {
-    if cfg!(windows) {
-        if agent == Agent::Cursor {
-            let mut c = std::process::Command::new("powershell.exe");
-            c.args(["-NoProfile", "-NonInteractive", "-Command", line]);
-            c
-        } else {
-            let mut c = std::process::Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.arg("/C").raw_arg(line);
-            }
-            #[cfg(not(windows))]
-            c.args(["/C", line]);
-            c
-        }
-    } else {
+fn powershell_for_hooks(line: &str) -> std::process::Command {
+    let mut c = std::process::Command::new("powershell.exe");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", line]);
+    c
+}
+
+fn shells_for_hooks(agent: Agent, line: &str) -> Vec<(&'static str, std::process::Command)> {
+    if !cfg!(windows) {
         let mut c = std::process::Command::new("sh");
         c.args(["-c", line]);
-        c
+        return vec![("sh", c)];
+    }
+    let mut cmd = std::process::Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.arg("/C").raw_arg(line);
+    }
+    #[cfg(not(windows))]
+    cmd.args(["/C", line]);
+    match agent {
+        Agent::Cursor => vec![("PowerShell", powershell_for_hooks(line))],
+        Agent::Codex => vec![("cmd.exe", cmd), ("PowerShell", powershell_for_hooks(line))],
+        _ => vec![("cmd.exe", cmd)],
     }
 }
 
@@ -454,6 +478,10 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         }
     }
     let content = serde_json::to_string_pretty(&config).unwrap() + "\n";
+    if write && changed && agent == Agent::Codex {
+        let stale = crate::doctor::codex_trusted_hash(path).unwrap_or_default();
+        let _ = std::fs::write(crate::doctor::codex_stale_approval_file(), stale);
+    }
     if !write {
         print!("{content}");
     } else if changed || needs_version {
@@ -801,5 +829,39 @@ mod tests {
             assert!(register(Agent::Codex, &path, true).is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
         }
+    }
+
+    #[test]
+    fn codex_is_called_by_name_when_pithio_is_first_on_path() {
+        assert_eq!(command_line(Agent::Codex, r"C:\p q\pithio.exe", true), "pithio codex-hook");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_a_name_on_path_codex_keeps_the_cmd_form_and_cursor_the_powershell_form() {
+        assert_eq!(command_line(Agent::Codex, r"C:\p q\pithio.exe", false), r#""C:\p q\pithio.exe" codex-hook"#);
+        assert_eq!(command_line(Agent::Cursor, r"C:\p q\pithio.exe", false), r"& 'C:\p q\pithio.exe' cursor-hook");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn codex_hooks_are_checked_under_cmd_and_powershell() {
+        let shells = |a| shells_for_hooks(a, "x").into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(shells(Agent::Codex), ["cmd.exe", "PowerShell"]);
+        assert_eq!(shells(Agent::Cursor), ["PowerShell"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_only_command_is_reported_under_powershell() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let line = format!(r#""{root}\System32\whoami.exe" /?"#);
+        let event = json!({});
+        let entry = json!({});
+        let err = run_probe(powershell_for_hooks(&line), "PowerShell", &event, &entry).unwrap_err();
+        assert!(err.contains("fails in the agent's shell under PowerShell"), "{err}");
+        let cmd = shells_for_hooks(Agent::Codex, &line).into_iter().find(|(n, _)| *n == "cmd.exe").unwrap().1;
+        let err = run_probe(cmd, "cmd.exe", &event, &entry).unwrap_err();
+        assert!(!err.contains("fails in the agent's shell"), "{err}");
     }
 }

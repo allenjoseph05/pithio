@@ -3,14 +3,19 @@ name = "pithio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "pithio command line: Claude Code hook, recovery, stats"
+description = "Open-source context compressor for AI coding agents: fewer tokens from tool output in Claude Code, Codex, Cursor, Copilot, Gemini CLI and MCP, with originals recoverable"
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["context-compression", "claude-code", "llm", "tokens", "mcp"]
+categories = ["command-line-utilities", "compression", "development-tools"]
 
 [features]
 # development entry points for the benchmarks (`pithio debug`, `pithio q --batch` ...); not in release builds
 dev = ["pithio-core/measurement"]
 
 [dependencies]
-pithio-core = { path = "../pithio-core" }
+pithio-core = { path = "../pithio-core", version = "0.1.9" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 regex = "1"

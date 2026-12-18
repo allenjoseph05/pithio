@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.1.9 (2026-12-14)
+
+- **`pithio audit` no longer fails a correct level 2 JSON view.** When pithio removed empty fields (null, "", [] or {})
+  from a JSON list and showed every item, the audit failed the view with "distinct kinds and counts unverified". It
+  now checks the rows, the removal note, the item count and the value counts against the original, and still rejects
+  a missing, added or changed row and a wrong count. Reported with an exact reproduction (#8) and fixed by
+  [stan270](https://github.com/stan270) (#9).
+- **`pithio audit` counts numbered log lines.** A level 3 log digest shows kept lines as `N: text`, and the audit
+  reported every error line in it as missing. It now credits a numbered line only when the text matches line N of
+  the original, so a wrong number, or a numbered display line standing in for a different original line, still fails.
+  Reported with a reproduction (#10) and fixed by [stan270](https://github.com/stan270) (#11).
+- **`pithio diagnose --html FILE`** writes the token report as one self-contained page (no script, font or network
+  request) that prints to PDF, to send to a manager. `--hide-projects` leaves project folder names out. With the default
+  source it adds a Codex section when Codex sessions exist.
+- **Codex on Windows: the hook works under both `cmd.exe` and PowerShell.** The hook command was written for
+  `cmd.exe`, and the same command is a syntax error in PowerShell, so Codex reported "hook exited with code 1" and
+  pithio did nothing in that session. `pithio setup codex` now writes `pithio codex-hook`, which both shells run when
+  pithio is the first `pithio` on PATH, and `pithio doctor` checks a Codex hook under both shells. Run
+  `pithio setup codex` again and approve the new hook in Codex with `/hooks`.
+- **`pithio doctor` notices a Codex approval made stale by a hook change.** `pithio setup` records the approval it
+  replaced, and doctor fails until you approve the new hook in Codex.
+- **`pithio doctor` and the dashboard no longer report the same hook twice.** Run from your home folder, the
+  "this project" hook file is the same file as the one for all projects, and Codex stores its approval under one of
+  them, so the second report said "not approved" for a hook that was approved.
+- Package keywords and homepage links on PyPI, npm and crates.io; `mcpName` in the npm package and a `server.json` so
+  `pithio serve` can be listed in the Official MCP Registry.
+- Contributing: there is nothing to sign. Contributions are licensed under Apache 2.0, and the contributor license
+  agreement is removed.
+
 ## 0.1.8 (2026-12-11)
 
 - **Claude Code on Windows: the hook did nothing when pithio's path had no space in it.** The path was written

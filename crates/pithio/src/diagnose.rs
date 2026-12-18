@@ -20,7 +20,7 @@ macro_rules! outln {
 }
 
 const USAGE: &str =
-    "usage: pithio diagnose [--days N (default 30; 0 = all)] [--project DIR] [--source sessions|api] [--agent claude-code|codex] [--json]
+    "usage: pithio diagnose [--days N (default 30; 0 = all)] [--project DIR] [--source sessions|api] [--agent claude-code|codex] [--json] [--html FILE [--hide-projects]]
        pithio diagnose --from FILE [--days N] [--json]   (a gateway or tracing log: LiteLLM, or JSON Lines of {\"request\", \"response\"}; read locally)";
 const OLD_AFTER: usize = 10;
 const LARGE: f64 = 500.0;
@@ -931,6 +931,8 @@ pub fn main(args: &[&str]) -> i32 {
     let mut from: Option<PathBuf> = None;
     let mut project: Option<PathBuf> = None;
     let mut as_json = false;
+    let mut html: Option<PathBuf> = None;
+    let mut hide_projects = false;
     let mut source = "sessions".to_string();
     let mut i = 0;
     while i < args.len() {
@@ -952,6 +954,15 @@ pub fn main(args: &[&str]) -> i32 {
                 i += 1
             }
             "--json" => as_json = true,
+            "--hide-projects" => hide_projects = true,
+            "--html" => {
+                let Some(p) = args.get(i + 1) else {
+                    eprintln!("{USAGE}");
+                    return 2;
+                };
+                html = Some(PathBuf::from(p));
+                i += 1
+            }
             "--from" => {
                 let Some(p) = args.get(i + 1) else {
                     eprintln!("{USAGE}");
@@ -994,6 +1005,23 @@ pub fn main(args: &[&str]) -> i32 {
         None => run_api(days.unwrap_or(30)),
     };
     let days = days.unwrap_or(if from.is_some() { 0 } else { 30 });
+    if let Some(path) = &html {
+        let codex = (from.is_none() && source == "sessions" && project.is_none() && codex_sessions_dir().is_dir())
+            .then(|| run_codex(days))
+            .filter(|c| c["calls"].as_u64().unwrap_or(0) > 0);
+        let first = if source == "codex" { "Codex" } else { "Claude Code" };
+        let mut reports = vec![(if from.is_some() { "Logs" } else { first }, &r)];
+        if let Some(c) = &codex {
+            reports.push(("Codex", c));
+        }
+        let page = crate::diagnose_html::render(&reports, days, hide_projects);
+        if let Err(e) = std::fs::write(path, page) {
+            eprintln!("pithio diagnose: cannot write {}: {e}", path.display());
+            return 1;
+        }
+        outln!("Wrote {} (one self-contained page; open it in a browser or print it to PDF).", path.display());
+        return 0;
+    }
     if as_json {
         outln!("{}", r);
         return 0;

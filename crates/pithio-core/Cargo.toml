@@ -3,7 +3,13 @@ name = "pithio-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "pithio engine: trims what coding agents read without losing answers"
+description = "Engine of pithio, a context compressor for AI coding agents: shortens tool output without losing answers"
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["context-compression", "llm", "tokens", "ai-agents", "mcp"]
+categories = ["compression", "text-processing", "development-tools"]
+exclude = ["tests/data/", "benches/"]
 
 [features]
 # a switch that turns safe mode off, for measuring the compressor alone; never in release builds

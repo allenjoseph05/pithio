@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.allenjoseph05/pithio",
+  "title": "pithio",
+  "description": "Local MCP gateway that shortens other MCP servers' results and tool descriptions to cut tokens.",
+  "repository": {
+    "url": "https://github.com/allenjoseph05/pithio",
+    "source": "github"
+  },
+  "version": "0.1.9",
+  "websiteUrl": "https://pithio.dev",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "pithio",
+      "version": "0.1.9",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        },
+        {
+          "type": "named",
+          "name": "--config",
+          "description": "Path to the pithio config file that lists the MCP servers to put behind the gateway",
+          "isRequired": true,
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}
