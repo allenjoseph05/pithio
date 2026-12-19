@@ -4,14 +4,39 @@ $ErrorActionPreference = "Stop"
 $repo = "allenjoseph05/pithio"
 $name = "pithio-x86_64-pc-windows-msvc"
 $dest = if ($env:PITHIO_INSTALL_DIR) { $env:PITHIO_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "pithio\bin" }
-$url = if ($env:PITHIO_VERSION) { "https://github.com/$repo/releases/download/$($env:PITHIO_VERSION)/$name.zip" } else { "https://github.com/$repo/releases/latest/download/$name.zip" }
+$base = if ($env:PITHIO_VERSION) { "https://github.com/$repo/releases/download/$($env:PITHIO_VERSION)" } else { "https://github.com/$repo/releases/latest/download" }
+$archive = "$name.zip"
+$url = "$base/$archive"
+$issues = "https://github.com/$repo/issues"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("pithio-" + [guid]::NewGuid())
 
 try {
-    New-Item -ItemType Directory -Force -Path $tmp, $dest | Out-Null
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $zip = Join-Path $tmp "pithio.zip"
+    $sums = Join-Path $tmp "SHA256SUMS"
     Write-Host "Downloading $url"
-    Invoke-WebRequest -Uri $url -OutFile (Join-Path $tmp "pithio.zip") -UseBasicParsing
-    Expand-Archive -Path (Join-Path $tmp "pithio.zip") -DestinationPath $tmp -Force
+    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+
+    try {
+        Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile $sums -UseBasicParsing
+    } catch {
+        throw "pithio: could not download $base/SHA256SUMS, so the download cannot be checked.`nNothing was installed. Releases older than SHA256SUMS cannot be installed with this script; please report it at $issues"
+    }
+    $expected = $null
+    foreach ($line in Get-Content -LiteralPath $sums) {
+        if ($line -match '^([0-9a-fA-F]{64}) [ *](.+)$' -and $Matches[2] -eq $archive) { $expected = $Matches[1].ToLower(); break }
+    }
+    if (-not $expected) {
+        throw "pithio: SHA256SUMS has no checksum for $archive.`nNothing was installed. Please report it at $issues"
+    }
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
+    if ($actual -ne $expected) {
+        throw "pithio: checksum mismatch for $archive`n  expected $expected`n  got      $actual`nNothing was installed. Please try again, or report it at $issues"
+    }
+    Write-Host "Checksum verified."
+
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    Expand-Archive -Path $zip -DestinationPath $tmp -Force
     Copy-Item -Path (Join-Path $tmp "$name\pithio.exe") -Destination (Join-Path $dest "pithio.exe") -Force
 } finally {
     Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
