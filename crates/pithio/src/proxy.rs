@@ -214,6 +214,14 @@ struct Shared {
 }
 
 fn handle(stream: TcpStream, sh: &Shared) {
+    let end = stream.try_clone().ok();
+    answer(stream, sh);
+    if let Some(s) = end {
+        let _ = s.shutdown(std::net::Shutdown::Write);
+    }
+}
+
+fn answer(stream: TcpStream, sh: &Shared) {
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
@@ -316,6 +324,7 @@ fn handle(stream: TcpStream, sh: &Shared) {
         let _ = out.write_all(b"0\r\n\r\n");
         let _ = out.flush();
     }
+    let _ = out.shutdown(std::net::Shutdown::Write);
     drop(out);
     if req.method != "POST" || shrink::Format::of(&req.target).is_none() {
         return;
