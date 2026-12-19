@@ -18,15 +18,48 @@ esac
 
 name="pithio-$arch-$os"
 if [ -n "${PITHIO_VERSION:-}" ]; then
-  url="https://github.com/$repo/releases/download/$PITHIO_VERSION/$name.tar.gz"
+  base="https://github.com/$repo/releases/download/$PITHIO_VERSION"
 else
-  url="https://github.com/$repo/releases/latest/download/$name.tar.gz"
+  base="https://github.com/$repo/releases/latest/download"
 fi
+archive="$name.tar.gz"
+url="$base/$archive"
+issues="https://github.com/$repo/issues"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading $url"
 curl -fsSL "$url" -o "$tmp/pithio.tar.gz"
+
+if ! curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"; then
+  echo "pithio: could not download $base/SHA256SUMS, so the download cannot be checked." >&2
+  echo "Nothing was installed. Releases older than SHA256SUMS cannot be installed with this script; please report it at $issues" >&2
+  exit 1
+fi
+expected="$(awk -v f="$archive" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS" | tr 'A-F' 'a-f')"
+if [ -z "$expected" ]; then
+  echo "pithio: SHA256SUMS has no checksum for $archive." >&2
+  echo "Nothing was installed. Please report it at $issues" >&2
+  exit 1
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$tmp/pithio.tar.gz" | cut -d' ' -f1)"
+elif command -v shasum >/dev/null 2>&1; then
+  actual="$(shasum -a 256 "$tmp/pithio.tar.gz" | cut -d' ' -f1)"
+else
+  echo "pithio: neither sha256sum nor shasum was found, so the download cannot be checked." >&2
+  echo "Nothing was installed." >&2
+  exit 1
+fi
+if [ "$actual" != "$expected" ]; then
+  echo "pithio: checksum mismatch for $archive" >&2
+  echo "  expected $expected" >&2
+  echo "  got      $actual" >&2
+  echo "Nothing was installed. Please try again, or report it at $issues" >&2
+  exit 1
+fi
+echo "Checksum verified."
+
 tar -xzf "$tmp/pithio.tar.gz" -C "$tmp"
 mkdir -p "$dest"
 install -m 755 "$tmp/$name/pithio" "$dest/pithio"
