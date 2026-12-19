@@ -65,7 +65,7 @@ on PreToolUse, select the pithio hook and press `t`. `pithio setup` shows these 
 runs each installed hook the way its agent does and says if one does nothing.
 
 From each agent's next session, its tool outputs are shortened. `pithio setup codex` (or `claude-code`, `cursor`,
-`copilot`, `gemini`, ...) connects one agent; `pithio remove` disconnects; `pithio dashboard` shows what was saved.
+`antigravity`, `opencode`) connects one agent; `pithio remove` disconnects; `pithio dashboard` shows what was saved.
 
 ## Benchmarks
 
@@ -113,7 +113,7 @@ the same questions in the same run. Every number has a 95% range and a per-quest
 <!-- generated:entry-points -->
 | Entry point | For | Question it uses | Removed: short docs | Removed: long docs | Answer quality measured |
 |---|---|---|---:|---:|---|
-| Coding agents (hook) | Claude Code, Codex, Cursor, Copilot, Gemini CLI and more | the user's request, the agent's reason for the call and the call | 30% | 75% | yes, with Claude Haiku |
+| Coding agents (hook) | Claude Code, Codex, Cursor, Antigravity, OpenCode | the user's request, the agent's reason for the call and the call | 30% | 75% | yes, with Claude Haiku |
 | SDK: pithio.wrap and compress_messages (Python, Node) | your own AI apps | the user's request, the model's text in that turn and the call | 46% | 72% | same engine; share removed measured |
 | MCP gateway (pithio serve), agent passes focus | MCP clients | the focus the agent passes | 26% | 72% | same engine; share removed measured |
 | MCP gateway without focus, or pithio run | MCP clients, terminals | none (a generic outline) | 13% | 73% | same engine; share removed measured |

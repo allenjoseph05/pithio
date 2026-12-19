@@ -5,7 +5,7 @@
 <text x="560.0" y="92.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#4a6079" text-anchor="start">short documents (~5k tokens)</text>
 <text x="820.0" y="92.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#4a6079" text-anchor="start">long documents (~23k tokens)</text>
 <text x="40.0" y="126.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#0f2238" text-anchor="start">Coding agents (hook)</text>
-<text x="40.0" y="144.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#4a6079" text-anchor="start">Claude Code, Codex, Cursor, Copilot, Gemini CLI and more</text>
+<text x="40.0" y="144.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#4a6079" text-anchor="start">Claude Code, Codex, Cursor, Antigravity, OpenCode</text>
 <rect x="560.0" y="116.0" width="220.0" height="18.0" rx="4" fill="#d9e4f1"/>
 <rect x="560.0" y="116.0" width="66.5" height="18.0" rx="4" fill="#1f5fcc"/>
 <text x="788.0" y="130.0" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="700" fill="#0f2238" text-anchor="start">30%</text>
