@@ -458,6 +458,7 @@ mod tests {
 
     #[test]
     fn forwards_exactly_streams_back_and_records_the_bill() {
+        let _serial = crate::one_server_test_at_a_time();
         const REPLY: &str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":3,\"cache_creation_input_tokens\":1200,\"cache_read_input_tokens\":5000,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":1200},\"output_tokens\":1}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":42}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
         let (up, got) = fake_upstream(REPLY);
         let dir = tempfile::tempdir().unwrap();
@@ -526,6 +527,7 @@ mod tests {
 
     #[test]
     fn shrink_changes_only_new_result_strings_and_records_their_savings() {
+        let _serial = crate::one_server_test_at_a_time();
         const REPLY: &str = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
         let (up, got) = fake_upstream(REPLY);
         let dir = tempfile::tempdir().unwrap();
@@ -599,6 +601,7 @@ mod tests {
 
     #[test]
     fn an_unreachable_provider_gives_the_agent_a_clear_error() {
+        let _serial = crate::one_server_test_at_a_time();
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         let dir = tempfile::tempdir().unwrap();

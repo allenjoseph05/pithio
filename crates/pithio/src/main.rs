@@ -23,6 +23,12 @@ mod shell_hook;
 mod shell_wrap;
 mod trust;
 
+#[cfg(test)]
+pub(crate) fn one_server_test_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] [--html FILE [--hide-projects]] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
 
 fn main() {

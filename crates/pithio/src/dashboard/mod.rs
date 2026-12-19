@@ -559,6 +559,7 @@ mod tests {
 
     #[test]
     fn only_this_address_with_the_token_gets_in() {
+        let _serial = crate::one_server_test_at_a_time();
         let (port, token, dir) = start();
         assert!(get(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").starts_with("HTTP/1.1 403"));
         let page = get(port, &format!("GET /?t={token} HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n\r\n"));
