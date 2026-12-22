@@ -2,9 +2,11 @@
 //! handle being the first 16 hex digits of the text's SHA-256.
 
 use crate::formats::json::{self, Val};
+use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 /// The folder under the pithio home where a process that cannot write the home (an agent's sandbox) keeps its
 /// originals and log. Nothing in it is read as settings, so an agent may be allowed to write it alone.
@@ -13,6 +15,8 @@ pub const SANDBOX: &str = "sandbox";
 pub struct Store {
     pub dir: PathBuf,
     also: Option<PathBuf>,
+    cleans_also: bool,
+    drafts: Option<Mutex<IndexMap<String, String>>>,
     pub retention_secs: f64,
     /// Above this many bytes the hourly cleanup deletes the originals closest to expiry first.
     pub max_bytes: u64,
@@ -34,7 +38,7 @@ impl Store {
 
     fn open(root: &Path, can_write: impl Fn(&Path) -> bool) -> std::io::Result<Store> {
         let main = root.join("originals");
-        let side = root.join(SANDBOX).join("originals");
+        let side = side_dir(root);
         let (dir, also) = match std::fs::create_dir_all(&main) {
             Ok(()) if can_write(&main) => (main, Some(side).filter(|d| d.is_dir())),
             first => {
@@ -51,9 +55,12 @@ impl Store {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
+        let cleans_also = dir == root.join("originals") && !is_link(&root.join(SANDBOX)) && !is_link(&side_dir(root));
         let store = Store {
             dir,
             also,
+            cleans_also,
+            drafts: None,
             retention_secs: retention_days(root) as f64 * 86400.0,
             max_bytes: store_max_mb(root) * 1_000_000,
             keep: true,
@@ -68,13 +75,7 @@ impl Store {
         if !valid_handle(handle) {
             return None;
         }
-        if let Some(t) =
-            std::fs::read_to_string(self.find(&format!("{handle}.exp"))).ok().and_then(|s| s.trim().parse().ok())
-        {
-            return Some(t);
-        }
-        let m = std::fs::metadata(self.find(&format!("{handle}.txt"))).and_then(|m| m.modified()).ok()?;
-        Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() + 86400)
+        std::iter::once(&self.dir).chain(&self.also).filter_map(|dir| expires_in(dir, handle)).max()
     }
 
     /// `cleanup`, unless it ran in the last hour (the mtime of `originals/.cleanup` says when).
@@ -93,7 +94,45 @@ impl Store {
 
     /// Stands in for the store when an output looks like it holds a secret: `put` writes nothing.
     pub fn unstored() -> Store {
-        Store { dir: PathBuf::new(), also: None, retention_secs: 0.0, max_bytes: 0, keep: false }
+        Store {
+            dir: PathBuf::new(),
+            also: None,
+            cleans_also: false,
+            drafts: None,
+            retention_secs: 0.0,
+            max_bytes: 0,
+            keep: false,
+        }
+    }
+
+    /// The same store, holding what `put` is given in memory. `keep_named` then writes only the originals a view
+    /// refers to, so a view that is tried and dropped leaves nothing on disk.
+    pub fn draft(&self) -> Store {
+        Store {
+            dir: self.dir.clone(),
+            also: self.also.clone(),
+            cleans_also: self.cleans_also,
+            drafts: Some(Mutex::default()),
+            retention_secs: self.retention_secs,
+            max_bytes: self.max_bytes,
+            keep: self.keep,
+        }
+    }
+
+    pub fn is_draft(&self) -> bool {
+        self.drafts.is_some()
+    }
+
+    /// Write the drafted originals whose handle is in `view`, the text about to be given to the agent. On an error the
+    /// view must not be used: what it left out could not be fetched.
+    pub fn keep_named(&self, view: &str) -> std::io::Result<()> {
+        let Some(drafts) = &self.drafts else { return Ok(()) };
+        let drafts = drafts.lock().unwrap_or_else(PoisonError::into_inner);
+        drafts.iter().filter(|(h, _)| view.contains(h.as_str())).try_for_each(|(h, text)| self.write(h, text))
+    }
+
+    fn cleaned_dirs(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.dir).chain(self.also.as_ref().filter(|_| self.cleans_also))
     }
 
     fn find(&self, name: &str) -> PathBuf {
@@ -108,16 +147,14 @@ impl Store {
         self.keep
     }
 
-    /// Delete every stored original now (`pithio forget`), with the shortened text kept next to it; returns how many
-    /// originals were removed.
+    /// Delete every stored original now (`pithio forget`), with the shortened text kept next to it and the record of
+    /// commands run; returns how many originals were removed.
     pub fn forget(&self) -> usize {
-        std::iter::once(&self.dir)
-            .chain(&self.also)
+        self.cleaned_dirs().for_each(|dir| crate::hook::rerun::clean(dir, 0));
+        self.cleaned_dirs()
             .filter_map(|dir| std::fs::read_dir(dir).ok())
             .flat_map(|entries| entries.flatten())
-            .filter(|e| {
-                e.path().extension().is_some_and(|x| x == "txt" || x == "exp") && std::fs::remove_file(e.path()).is_ok()
-            })
+            .filter(|e| is_stored(&e.path()) && std::fs::remove_file(e.path()).is_ok())
             .filter(|e| is_original(&e.path()))
             .count()
     }
@@ -128,7 +165,7 @@ impl Store {
             return false;
         }
         let mut removed = false;
-        for dir in std::iter::once(&self.dir).chain(&self.also) {
+        for dir in self.cleaned_dirs() {
             let _ = std::fs::remove_file(dir.join(format!("{handle}.shown.txt")));
             let _ = std::fs::remove_file(dir.join(format!("{handle}.exp")));
             removed |= std::fs::remove_file(dir.join(format!("{handle}.txt"))).is_ok();
@@ -207,6 +244,16 @@ impl Store {
             return Ok("unstored".into());
         }
         let h = Store::handle(text);
+        if let Some(drafts) = &self.drafts {
+            let mut drafts = drafts.lock().unwrap_or_else(PoisonError::into_inner);
+            drafts.entry(h.clone()).or_insert_with(|| text.to_string());
+            return Ok(h);
+        }
+        self.write(&h, text)?;
+        Ok(h)
+    }
+
+    fn write(&self, h: &str, text: &str) -> std::io::Result<()> {
         let p = self.dir.join(format!("{h}.txt"));
         if !p.exists() {
             let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
@@ -217,8 +264,8 @@ impl Store {
                 Err(_) => {}
             }
         }
-        self.renew(&h);
-        Ok(h)
+        self.renew(h);
+        Ok(())
     }
 
     /// Push the expiry of a stored original to a full retention period from now (never earlier than it was), so a
@@ -229,7 +276,7 @@ impl Store {
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let until = now + self.retention_secs as u64;
-        if self.expires(handle).is_some_and(|t| t >= until) {
+        if expires_in(&self.dir, handle).is_some_and(|t| t >= until) {
             return;
         }
         let _ = std::fs::write(self.dir.join(format!("{handle}.exp")), until.to_string());
@@ -427,28 +474,33 @@ meaning]",
         Ok(out.join("\n"))
     }
 
-    /// Delete the originals whose time is up, with their shortened text and expiry; returns how many were removed.
+    /// Delete the originals whose time is up, with their shortened text and expiry, and old records of commands run;
+    /// returns how many originals were removed. The home cleans the sandbox folder too.
     pub fn cleanup(&self) -> usize {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return 0 };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut n = 0;
-        for e in entries.flatten() {
-            let p = e.path();
-            if !is_original(&p) {
-                continue;
-            }
-            let Some(h) = p.file_stem().and_then(|s| s.to_str()) else { continue };
-            if self.expires(h).is_some_and(|t| t <= now) && self.forget_one(h) {
-                n += 1;
+        for dir in self.cleaned_dirs() {
+            crate::hook::rerun::clean(dir, crate::hook::rerun::WINDOW_SECS);
+            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            for p in entries.flatten().map(|e| e.path()).filter(|p| is_original(p)) {
+                let Some(h) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+                if self.expires(h).is_some_and(|t| t <= now) && self.forget_one(h) {
+                    n += 1;
+                }
             }
         }
         n + self.trim_to_size(now)
     }
 
-    /// Bytes the store holds now: every original with its shortened view.
+    /// Bytes the store holds now: every original with its shortened view, the sandbox folder's included.
     pub fn size(&self) -> u64 {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return 0 };
-        entries.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+        self.cleaned_dirs()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter(|e| is_stored(&e.path()))
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum()
     }
 
     fn trim_to_size(&self, now: u64) -> usize {
@@ -469,9 +521,10 @@ meaning]",
             if total <= self.max_bytes {
                 break;
             }
-            let bytes: u64 = ["txt", "shown.txt", "exp"]
-                .iter()
-                .filter_map(|x| std::fs::metadata(self.dir.join(format!("{h}.{x}"))).ok())
+            let bytes: u64 = self
+                .cleaned_dirs()
+                .flat_map(|dir| ["txt", "shown.txt", "exp"].map(|x| dir.join(format!("{h}.{x}"))))
+                .filter_map(|p| std::fs::metadata(p).ok())
                 .map(|m| m.len())
                 .sum();
             if self.forget_one(&h) {
@@ -635,8 +688,44 @@ fn valid_handle(handle: &str) -> bool {
     !handle.is_empty() && handle.chars().all(char::is_alphanumeric)
 }
 
+fn expires_in(dir: &Path, handle: &str) -> Option<u64> {
+    let written = std::fs::read_to_string(dir.join(format!("{handle}.exp"))).ok();
+    written.and_then(|s| s.trim().parse().ok()).or_else(|| {
+        let stored = std::fs::metadata(dir.join(format!("{handle}.txt"))).and_then(|m| m.modified()).ok()?;
+        Some(stored.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() + 86400)
+    })
+}
+
+fn side_dir(root: &Path) -> PathBuf {
+    root.join(SANDBOX).join("originals")
+}
+
+/// Files and folders in the sandbox folder that pithio did not put there: an agent's sandbox may write to it, so it can
+/// end up holding the agent's own work. pithio neither counts nor deletes them.
+pub fn foreign_in_sandbox(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root.join(SANDBOX)) else { return Vec::new() };
+    let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.retain(|n| n != "originals" && n != "savings.jsonl");
+    names.sort();
+    names
+}
+
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+fn stored_kind(p: &Path) -> Option<&str> {
+    let (handle, kind) = p.file_name()?.to_str()?.split_once('.')?;
+    let ours = handle.len() == 16 && handle.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    Some(kind).filter(|k| ours && ["txt", "shown.txt", "exp"].contains(k))
+}
+
+fn is_stored(p: &Path) -> bool {
+    stored_kind(p).is_some()
+}
+
 fn is_original(p: &Path) -> bool {
-    p.extension().is_some_and(|x| x == "txt") && p.file_stem().and_then(|s| s.to_str()).is_some_and(valid_handle)
+    stored_kind(p) == Some("txt")
 }
 
 /// The most a recovery answer returns in one call (characters).
@@ -1163,6 +1252,117 @@ The valve gasket was replaced with a new oil seal.
         assert!(home.expires(&h).is_some());
         assert!(home.forget_one(&h));
         assert!(home.original_text(&h).is_none());
+    }
+
+    fn both_folders() -> (tempfile::TempDir, Store, Store) {
+        let root = tempfile::tempdir().unwrap();
+        let main = root.path().join("originals");
+        let sandboxed = Store::open(root.path(), |d| d != main.as_path()).unwrap();
+        let home = Store::new(root.path()).unwrap();
+        (root, home, sandboxed)
+    }
+
+    fn expire(store: &Store, h: &str, at: u64) {
+        std::fs::write(store.dir.join(format!("{h}.exp")), at.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_draft_writes_only_the_originals_the_view_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let draft = store.draft();
+        let (dropped, used) = (draft.put("a view that was dropped").unwrap(), draft.put("the view given").unwrap());
+        assert!(store.originals().is_empty(), "nothing is written while deciding");
+        draft.keep_named(&format!("[pithio: kept locally as handle {used}]")).unwrap();
+        assert_eq!(store.original_text(&used).as_deref(), Some("the view given"));
+        assert!(store.expires(&used).is_some() && store.original_text(&dropped).is_none());
+        assert_eq!(Store::unstored().draft().put("x").unwrap(), "unstored");
+    }
+
+    #[test]
+    fn a_view_is_refused_when_its_original_cannot_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let draft = store.draft();
+        let h = draft.put("an output").unwrap();
+        std::fs::remove_dir_all(&store.dir).unwrap();
+        assert!(draft.keep_named(&h).is_err());
+        assert!(draft.keep_named("a view that names nothing").is_ok());
+    }
+
+    #[test]
+    fn the_home_expires_and_counts_the_sandbox_originals_and_leaves_other_files_alone() {
+        let (root, home, sandboxed) = both_folders();
+        let (old, new) = (sandboxed.put("old, from the sandbox").unwrap(), sandboxed.put("new").unwrap());
+        expire(&sandboxed, &old, 1);
+        let work = [root.path().join(SANDBOX).join("project").join("a.txt"), sandboxed.dir.join("notes.txt")];
+        std::fs::create_dir_all(work[0].parent().unwrap()).unwrap();
+        for p in &work {
+            std::fs::write(p, "x".repeat(5000)).unwrap();
+        }
+        std::fs::File::options().write(true).open(&work[1]).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert!(home.size() > 0 && home.size() < 1000, "{} bytes", home.size());
+        assert_eq!(home.cleanup(), 1);
+        assert!(home.original_text(&old).is_none() && home.original_text(&new).is_some());
+        assert_eq!(foreign_in_sandbox(root.path()), ["project"]);
+        assert_eq!(home.forget(), 1);
+        assert!(work.iter().all(|p| p.exists()));
+    }
+
+    #[test]
+    fn an_original_in_both_folders_lasts_as_long_as_its_later_expiry() {
+        let (_root, home, sandboxed) = both_folders();
+        let h = sandboxed.put("seen by both").unwrap();
+        home.put("seen by both").unwrap();
+        let later = home.expires(&h).unwrap();
+        expire(&sandboxed, &h, 1);
+        assert_eq!((home.expires(&h), home.cleanup()), (Some(later), 0));
+        expire(&sandboxed, &h, later);
+        expire(&home, &h, 1);
+        assert_eq!((home.expires(&h), home.cleanup()), (Some(later), 0));
+        expire(&sandboxed, &h, 1);
+        assert_eq!(home.cleanup(), 1);
+        assert!(home.original_text(&h).is_none());
+    }
+
+    #[test]
+    fn the_size_limit_covers_both_folders_and_a_sandboxed_process_trims_only_its_own() {
+        let (_root, mut home, mut sandboxed) = both_folders();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let ours = sandboxed.put(&"s".repeat(600)).unwrap();
+        let theirs = home.put(&"h".repeat(600)).unwrap();
+        expire(&sandboxed, &ours, now + 7200);
+        expire(&home, &theirs, now + 86400);
+        sandboxed.max_bytes = 1000;
+        assert_eq!(sandboxed.cleanup(), 0, "the home's originals do not count against the sandbox");
+        home.max_bytes = 1000;
+        assert_eq!(home.cleanup(), 1);
+        assert!(home.original_text(&ours).is_none() && home.original_text(&theirs).is_some());
+    }
+
+    #[test]
+    fn nothing_is_deleted_through_a_link_in_place_of_the_sandbox_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let file = elsewhere.path().join("0123456789abcdef.txt");
+        std::fs::write(&file, "someone else's file").unwrap();
+        std::fs::write(elsewhere.path().join("0123456789abcdef.exp"), "1").unwrap();
+        std::fs::create_dir_all(root.path().join(SANDBOX)).unwrap();
+        let link = root.path().join(SANDBOX).join("originals");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, elsewhere.path()])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+        let store = Store::new(root.path()).unwrap();
+        assert!(link.is_dir() && file.exists());
+        assert_eq!((store.cleanup(), store.forget(), store.forget_one("0123456789abcdef")), (0, 0, false));
+        assert!(file.exists());
     }
 
     #[test]

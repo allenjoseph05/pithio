@@ -9,6 +9,13 @@
 - **`pithio audit` checks folds by the same rule**, so a stored view that hid rows of data fails. It also verifies
   progress redraws, diffs, cut log lines and listed search matches against the original instead of failing correct
   views. Views stored by an earlier version may fail until their originals expire.
+- **Only originals the agent can ask for are stored.** pithio also kept a copy of outputs it ended up passing whole, and
+  of every longer command output in case the command ran again. An original is now written only when the text given to
+  the agent names its handle, and a command run is remembered as a hash, not as its output.
+- **Originals stored from an agent's sandbox expire and count toward the size limit** like all others, and old records
+  of commands run are removed. pithio deletes only files it named itself, and never through a link.
+- **`pithio doctor` says when an agent has put its own files in `~/.pithio/sandbox`.** pithio neither counts nor deletes
+  them.
 
 ## 0.1.9 (2026-12-14)
 

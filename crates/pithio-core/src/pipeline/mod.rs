@@ -144,6 +144,16 @@ struct Input<'a> {
 }
 
 pub fn process(text: &str, store: &Store, settings: &Settings, focus: Option<&str>) -> Res<Outcome> {
+    if store.is_draft() {
+        return shorten(text, store, settings, focus);
+    }
+    let draft = store.draft();
+    let out = shorten(text, &draft, settings, focus)?;
+    draft.keep_named(&out.text).map_err(Error::Store)?;
+    Ok(out)
+}
+
+fn shorten(text: &str, store: &Store, settings: &Settings, focus: Option<&str>) -> Res<Outcome> {
     let t_in = ntok(text);
     if t_in < settings.min_tokens || text::strip(text).is_empty() {
         return Ok(same(text, t_in, "passthrough"));

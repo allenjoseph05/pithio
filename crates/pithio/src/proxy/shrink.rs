@@ -178,11 +178,16 @@ pub(super) fn request_as(body: &[u8], format: Format, recover: Option<(&Store, &
                 body,
                 &targets,
                 |text| {
-                    let out = pipeline::process(text, store, &settings, None).ok()?;
+                    let draft = store.draft();
+                    let out = pipeline::process(text, &draft, &settings, None).ok()?;
                     let handle = Store::handle(text);
                     let reference = format!("pithio_more(handle='{handle}')");
                     let text = out.text.replace(&reference, &format!("{more_cmd} {handle}"));
-                    Some(pipeline::Outcome { tokens_out: ntok(&text), text, ..out })
+                    let tokens_out = ntok(&text);
+                    if tokens_out < out.tokens_in {
+                        draft.keep_named(&text).ok()?;
+                    }
+                    Some(pipeline::Outcome { tokens_out, text, ..out })
                 },
                 true,
             )

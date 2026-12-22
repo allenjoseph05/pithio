@@ -657,6 +657,35 @@ fn field_lines_keep_their_values_and_logs_with_fixed_words_stay_logs() {
 }
 
 #[test]
+fn an_original_is_stored_only_when_the_text_given_refers_to_it() {
+    use super::{Settings, Store};
+    use crate::hook::{trim_from, Ctx};
+    let settings = Settings::default();
+    let line = |i: usize| {
+        format!("2026-12-01 10:00:{:02} INFO request served id={i} from the cache of shop {}\n", i % 60, i % 7)
+    };
+    let mut stored = 0;
+    for n in [8, 10, 12, 14, 16, 20, 30, 60, 200] {
+        let text: String =
+            (0..n).map(line).chain(["=====\n".repeat(3), "a closing line of text\n".repeat(4)]).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let engine = super::process(&text, &store, &settings, None).unwrap();
+        assert_eq!(store.originals().is_empty(), engine.text == text, "{n} lines: {}", engine.method);
+        store.forget();
+        let mut ctx = Ctx { store: &store, settings: &settings, notes: Vec::new() };
+        let view = trim_from(&text, "Bash", Some("tail app.log"), &mut ctx).unwrap();
+        let kept: Vec<String> = store.originals().into_iter().map(|(h, _, _)| h).collect();
+        assert_eq!(kept.len(), usize::from(view.is_some()), "{n} lines");
+        if let Some(view) = view {
+            assert!(view.contains(&kept[0]) && store.original_text(&kept[0]).as_deref() == Some(&text[..]));
+            stored += 1;
+        }
+    }
+    assert!((1..9).contains(&stored), "some of these are shortened and some are not: {stored}");
+}
+
+#[test]
 fn only_repeated_events_are_folded_and_rows_of_numbers_stay_whole() {
     use super::{Settings, Store};
     let dir = tempfile::tempdir().unwrap();

@@ -89,10 +89,11 @@ pub fn compress(text: &str, opts: &Options) -> Compressed {
     } else {
         Store::unstored()
     };
+    let draft = store.draft();
     let result = match opts.mode {
-        Mode::Auto => pipeline::process(text, &store, &settings, query),
+        Mode::Auto => pipeline::process(text, &draft, &settings, query),
         Mode::Text => match query {
-            Some(q) => pipeline::select_text(text, tokens, &store, &settings, q),
+            Some(q) => pipeline::select_text(text, tokens, &draft, &settings, q),
             None => return unchanged(text, tokens, "passthrough(text mode needs a query)"),
         },
     };
@@ -107,6 +108,9 @@ pub fn compress(text: &str, opts: &Options) -> Compressed {
         let why = if opts.store { "no copy kept (the text looks like it holds a secret)" } else { "no copy kept" };
         shortened = more_ref().replace_all(&shortened, why).into_owned();
         tokens_out = crate::formats::tokens::ntok(&shortened);
+    }
+    if draft.keep_named(&shortened).is_err() {
+        return unchanged(text, tokens, "passthrough(store unavailable)");
     }
     if let Some(h) = &handle {
         store.put_shown(h, &shortened);
@@ -152,7 +156,7 @@ pub fn compress_documents(docs: &[Document], question: &str, opts: &Options) -> 
     }
     let secret = crate::pipeline::safety::sensitive(&whole).is_some();
     let home = opts.store_dir.clone().unwrap_or_else(Store::home);
-    let store = if opts.store && !secret { Store::new(&home).ok() } else { None };
+    let store = if opts.store && !secret { Store::new(&home).ok().map(|s| s.draft()) } else { None };
     let handle = store.as_ref().and_then(|s| s.put(&whole).ok());
     let left = match sel.left_out.len() {
         0 => String::new(),
@@ -184,6 +188,9 @@ pub fn compress_documents(docs: &[Document], question: &str, opts: &Options) -> 
     let tokens_out = ntok(&out);
     if tokens_out >= tokens {
         return unchanged(&whole, tokens, "passthrough(no gain)");
+    }
+    if store.as_ref().is_some_and(|s| s.keep_named(&out).is_err()) {
+        return unchanged(&whole, tokens, "passthrough(store unavailable)");
     }
     if let (Some(s), Some(h)) = (&store, &handle) {
         s.put_shown(h, &out);

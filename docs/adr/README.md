@@ -16,3 +16,4 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0012-documents-and-source](0012-documents-and-source.md)
 - [0013-sandboxed-agents](0013-sandboxed-agents.md)
 - [0014-what-counts-as-a-repeat](0014-what-counts-as-a-repeat.md)
+- [0015-what-is-stored-and-for-how-long](0015-what-is-stored-and-for-how-long.md)

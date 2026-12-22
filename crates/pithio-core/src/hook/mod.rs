@@ -154,7 +154,8 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
     }
     let local = Settings { source_file: reads_local_file(tool, command), ..ctx.settings.clone() };
     let settings = &local;
-    let mut r = process(text, ctx.store, settings, None)?;
+    let draft = ctx.store.draft();
+    let mut r = process(text, &draft, settings, None)?;
     let huge = char_budget(tool).is_some_and(|b| text.len() > 40 * b && text::len(&r.text) > b);
     r = if huge {
         let (mi, pc, mr) = TIGHTER[TIGHTER.len() - 1];
@@ -166,7 +167,7 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
             full_view_tokens: settings.full_view_tokens.min(budget / 5),
             ..settings.clone()
         };
-        process(text, ctx.store, &s, None)?
+        process(text, &draft, &s, None)?
     } else {
         r
     };
@@ -180,7 +181,7 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
             s.preview_chars = s.preview_chars.min(pc);
             s.max_rows = s.max_rows.min(mr);
             s.full_view_tokens = s.full_view_tokens.min(budget / 5);
-            let next = process(text, ctx.store, &s, None)?;
+            let next = process(text, &draft, &s, None)?;
             let same = next.text == r.text;
             r = next;
             if same {
@@ -204,7 +205,7 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
                 full_view_tokens: view,
                 ..settings.clone()
             };
-            r = process(text, ctx.store, &s, None)?;
+            r = process(text, &draft, &s, None)?;
         }
     }
     let over = char_budget(tool).is_some_and(|b| text::len(&r.text) > b);
@@ -237,6 +238,7 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
         ctx.notes.push(Note::unchanged(tool, r.tokens_in, "passthrough(no gain)"));
         return Ok(None);
     }
+    draft.keep_named(&out).map_err(Error::Store)?;
     if let Some(h) = &note.handle {
         ctx.store.put_shown(h, &out);
     }

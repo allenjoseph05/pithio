@@ -166,6 +166,25 @@ fn store(r: &mut Report) {
         }
         Err(e) => r.add(Level::Fail, format!("store {} cannot be created: {e}", home.display())),
     }
+    if let Some(line) = foreign_line(&home) {
+        r.add(Level::Warn, line);
+    }
+}
+
+fn foreign_line(home: &Path) -> Option<String> {
+    let names = pithio_core::store::foreign_in_sandbox(home);
+    let first = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    let (one, more) = (names.len() == 1, names.len().saturating_sub(3));
+    (!names.is_empty()).then(|| {
+        format!(
+            "{} holds {} item{} that pithio did not put there ({first}{}): an agent's sandbox may write to that folder and \
+used it for its own files. pithio neither counts nor deletes them; look before you remove them",
+            home.join(pithio_core::store::SANDBOX).display(),
+            names.len(),
+            if one { "" } else { "s" },
+            if more > 0 { format!(" and {more} more") } else { String::new() }
+        )
+    })
 }
 
 fn engine_failures(r: &mut Report, records: &[pithio_core::usage::meter::Record]) {
@@ -523,6 +542,27 @@ fn self_test(r: &mut Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_an_agent_left_in_the_sandbox_folder_are_named() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(foreign_line(home.path()), None);
+        let sandbox = home.path().join("sandbox");
+        std::fs::create_dir_all(sandbox.join("originals")).unwrap();
+        std::fs::write(sandbox.join("savings.jsonl"), "").unwrap();
+        assert_eq!(foreign_line(home.path()), None);
+        std::fs::create_dir(sandbox.join("a-project")).unwrap();
+        let line = foreign_line(home.path()).unwrap();
+        assert!(line.contains("holds 1 item that") && line.contains("(a-project)"), "{line}");
+        for n in 0..4 {
+            std::fs::write(sandbox.join(format!("run{n}.log")), "").unwrap();
+        }
+        let line = foreign_line(home.path()).unwrap();
+        assert!(
+            line.contains("holds 5 items") && line.contains("(a-project, run0.log, run1.log and 2 more)"),
+            "{line}"
+        );
+    }
 
     #[test]
     fn codex_approval_is_read_from_its_config() {

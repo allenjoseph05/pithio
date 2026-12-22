@@ -1,8 +1,8 @@
 //! A command run again with the same output: one line instead of the output again.
 //!
 //! Only when every condition holds: the same command (white space normalised) in the same session, run within the last
-//! 2 hours; its earlier output stored and byte for byte the same as this one (the store's handle is a hash of the
-//! text); and no compaction in the session's transcript since then, so the earlier output is still in the model's
+//! 2 hours; its earlier output byte for byte the same as this one (the run is recorded as a SHA-256 of its output,
+//! never the output); and no compaction in the session's transcript since then, so the earlier output is still in the model's
 //! context. Anything unsure (no session, no transcript, a transcript that cannot be read) gives the usual view.
 
 use crate::store::Store;
@@ -12,7 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Outputs shorter than this are not worth a note (and are not recorded).
 pub const MIN_CHARS: usize = 2000;
-const WINDOW_SECS: u64 = 2 * 3600;
+pub(crate) const WINDOW_SECS: u64 = 2 * 3600;
+const RECORDS: &str = "reruns";
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -25,11 +26,31 @@ fn key(session: &str, command: &str) -> String {
 }
 
 fn path(store: &Store, session: &str, command: &str) -> PathBuf {
-    store.dir.join("reruns").join(key(session, command))
+    store.dir.join(RECORDS).join(key(session, command))
 }
 
-/// Remember this run of the command: its output's handle (the output is stored for recovery) and the time. An output
-/// that looks like it holds a secret is not stored, so its rerun gets the usual view.
+fn digest(text: &str) -> String {
+    Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn clean(store_dir: &Path, older_than_secs: u64) {
+    let dir = store_dir.join(RECORDS);
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let ours = name.to_str().is_some_and(|n| n.len() == 20 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok());
+        if ours && (older_than_secs == 0 || age.is_some_and(|a| a.as_secs() > older_than_secs)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Remember this run of the command: a hash of its output and the time. An output that looks like it holds a secret
+/// is not recorded, so its rerun gets the usual view.
 pub fn record(store: &Store, session: &str, command: &str, text: &str) {
     if !store.keeps()
         || session.is_empty()
@@ -38,12 +59,11 @@ pub fn record(store: &Store, session: &str, command: &str, text: &str) {
     {
         return;
     }
-    let Ok(handle) = store.put(text) else { return };
     let p = path(store, session, command);
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&p, format!("{handle}\t{}", now()));
+    let _ = std::fs::write(&p, format!("{}\t{}", digest(text), now()));
 }
 
 /// The note for a rerun with the same output, with the earlier output's handle; None when anything is unsure.
@@ -58,22 +78,20 @@ pub fn identical(
         return None;
     }
     let saved = std::fs::read_to_string(path(store, session, command)).ok()?;
-    let (handle, when) = saved.split_once('\t')?;
+    let (output, when) = saved.split_once('\t')?;
     let when: u64 = when.trim().parse().ok()?;
-    if now().saturating_sub(when) > WINDOW_SECS || handle != Store::handle(text) {
-        return None;
-    }
-    if store.original_text(handle).as_deref() != Some(text) {
+    if now().saturating_sub(when) > WINDOW_SECS || output != digest(text) {
         return None;
     }
     if compacted_since(Path::new(transcript?), when)? {
         return None;
     }
+    let handle = store.put(text).ok()?;
     let lines = text.matches('\n').count() + 1;
     let note = format!(
         "[pithio: the same output as this command's run at {} UTC, byte for byte ({lines} lines, {} tokens): that output is in your context from that run; nothing changed. Full text: pithio_more(handle='{handle}')]",
         utc_time(when), crate::formats::tokens::ntok(text));
-    Some((note, handle.to_string()))
+    Some((note, handle))
 }
 
 fn compacted_since(transcript: &Path, since: u64) -> Option<bool> {
@@ -129,6 +147,26 @@ mod tests {
     }
 
     #[test]
+    fn records_of_runs_are_removed_when_they_can_no_longer_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let out = "line of test output\n".repeat(200);
+        record(&store, "s1", "old", &out);
+        record(&store, "s1", "new", &out);
+        let (old, new) = (path(&store, "s1", "old"), path(&store, "s1", "new"));
+        let other = old.with_file_name("notes.txt");
+        std::fs::write(&other, "not a record").unwrap();
+        for p in [&old, &other] {
+            let before = SystemTime::now() - std::time::Duration::from_secs(WINDOW_SECS + 60);
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(before).unwrap();
+        }
+        store.cleanup();
+        assert!(!old.exists() && new.exists() && other.exists());
+        store.forget();
+        assert!(!new.exists() && other.exists());
+    }
+
+    #[test]
     fn a_rerun_with_the_same_output_gets_a_note_only_when_nothing_is_unsure() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
@@ -138,9 +176,11 @@ mod tests {
         let t = transcript.to_str().unwrap();
         assert!(identical(&store, "s1", Some(t), "cargo test", &out).is_none(), "the first run");
         record(&store, "s1", "cargo test", &out);
+        assert!(store.originals().is_empty(), "a run is recorded, its output is not stored");
         let (note, handle) =
             identical(&store, "s1", Some(t), "cargo  test", &out).expect("the same command, the same output");
         assert!(note.contains("byte for byte") && note.contains(&handle));
+        assert_eq!(store.original_text(&handle).as_deref(), Some(&out[..]), "stored once a note refers to it");
         assert!(identical(&store, "s2", Some(t), "cargo test", &out).is_none(), "another session");
         assert!(identical(&store, "s1", Some(t), "cargo test", &(out.clone() + "x")).is_none(), "a different output");
         assert!(identical(&store, "s1", None, "cargo test", &out).is_none(), "no transcript: unsure");

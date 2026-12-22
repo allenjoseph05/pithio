@@ -139,7 +139,8 @@ fn compressed(
     }
     let store = Store::new(&cli::home()).ok()?;
     let focus = focus.or_else(|| FOCUS.get().map(String::as_str));
-    let mut result = pipeline::process(text, &store, &settings, focus).ok()?;
+    let draft = store.draft();
+    let mut result = pipeline::process(text, &draft, &settings, focus).ok()?;
     if result.text == text {
         return None;
     }
@@ -153,8 +154,9 @@ fn compressed(
     if result.tokens_out >= result.tokens_in {
         return None;
     }
-    store.put_shown(&handle, &result.text);
     let out = to_bytes(&result.text, cp)?;
+    draft.keep_named(&result.text).ok()?;
+    store.put_shown(&handle, &result.text);
     Some((out, result, handle))
 }
 
