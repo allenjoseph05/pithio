@@ -657,6 +657,52 @@ fn field_lines_keep_their_values_and_logs_with_fixed_words_stay_logs() {
 }
 
 #[test]
+fn only_repeated_events_are_folded_and_rows_of_numbers_stay_whole() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let run = |text: &str| super::process(text, &store, &Settings::default(), None).unwrap();
+    let mut metrics = String::from("=====\nthreshold direction model bss auc\n");
+    for i in 0..36 {
+        metrics.push_str(&format!(
+            "  buy down {} lr {}.{:03} {}.{:03}\n",
+            100 + i,
+            i % 2,
+            i * 7 % 1000,
+            i % 3,
+            i * 13 % 1000
+        ));
+    }
+    let listing: String = (0..60).map(|i| format!("sandbox.2026-06-{:02}.{i}.log\n", i % 30 + 1)).collect();
+    let hashes: String =
+        (0..40).map(|i| format!("----- {:08x}{:08x} -> {:08x}\n", i * 7919 + 1, i * 104729 + 3, i * 31 + 5)).collect();
+    for data in [&metrics, &listing, &hashes] {
+        let r = run(data);
+        for line in data.lines() {
+            assert!(r.text.contains(line), "{} hid {line}", r.method);
+        }
+    }
+    let mut log = String::new();
+    for i in 0..200 {
+        let status = if i == 120 { 500 } else { 200 };
+        log.push_str(&format!(
+            "2026-12-01 10:{:02}:{:02} INFO request served id={i} status={status}\n",
+            i / 60,
+            i % 60
+        ));
+        if i % 50 == 7 {
+            log.push_str(&format!("2026-12-01 10:{:02}:{:02} ERROR batch {i} failed\n", i / 60, i % 60));
+        }
+    }
+    let r = run(&log);
+    assert!(r.method == "logs-collapsed(lossy)" && r.tokens_out * 5 < r.tokens_in, "{} {}", r.method, r.tokens_out);
+    assert!(r.text.contains("id=120 status=500"), "{}", r.text);
+    for i in [7, 57, 107, 157] {
+        assert!(r.text.contains(&format!("ERROR batch {i} failed")), "{}", r.text);
+    }
+}
+
+#[test]
 fn a_wide_table_fits_the_budget_and_names_every_column_with_its_range() {
     use super::{Settings, Store};
     let cols: Vec<String> = (0..120).map(|c| format!("metric_{c}")).collect();

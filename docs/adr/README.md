@@ -15,3 +15,4 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0011-store-and-recovery](0011-store-and-recovery.md)
 - [0012-documents-and-source](0012-documents-and-source.md)
 - [0013-sandboxed-agents](0013-sandboxed-agents.md)
+- [0014-what-counts-as-a-repeat](0014-what-counts-as-a-repeat.md)

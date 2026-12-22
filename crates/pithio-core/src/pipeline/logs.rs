@@ -1,13 +1,13 @@
 use super::Input;
 use super::{more, put, same, Outcome, Res, LEVEL1};
-use crate::formats::text;
 use crate::formats::tokens::ntok;
+use crate::formats::{repeats, text};
 use indexmap::IndexMap;
 use regex::Regex;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
-fn fold_repeats(lines: &[&str]) -> (Vec<String>, bool) {
+fn fold_repeats(lines: &[&str], ci: bool) -> (Vec<String>, bool) {
     const MIN_FOLD: usize = 3;
     let ipv4 = crate::formats::patterns::ipv4();
     let addresses = |hidden: &[&str], shown: &[String]| -> String {
@@ -37,8 +37,7 @@ fn fold_repeats(lines: &[&str]) -> (Vec<String>, bool) {
             format!("; addresses in them: {list}")
         }
     };
-    let event_re = crate::formats::patterns::variable_parts();
-    let event = |l: &str| event_re.replace_all(l, "#").into_owned();
+    let event = |l: &str| repeats::key(l, ci);
     static ERRLINE: OnceLock<Regex> = OnceLock::new();
     let errline = ERRLINE
         .get_or_init(|| Regex::new(r"^(?:E[\s\x1c-\x1f]|>[\s\x1c-\x1f]|[\s\x1c-\x1f]*--> |.*\bassert)").unwrap());
@@ -79,11 +78,11 @@ fn fold_repeats(lines: &[&str]) -> (Vec<String>, bool) {
         if j - i >= 2 {
             flush(&mut hidden, &mut out, &mut lossy);
             out.push(format!("{l}  [repeated {} times]", j - i + 1));
-            seen.insert(event(l));
+            seen.extend(event(l));
             i = j + 1;
             continue;
         }
-        if text::strip(l).is_empty() || structural(l) || seen.insert(event(l)) {
+        if text::strip(l).is_empty() || structural(l) || event(l).is_none_or(|k| seen.insert(k)) {
             flush(&mut hidden, &mut out, &mut lossy);
             out.push(l.to_string());
         } else {
@@ -306,7 +305,7 @@ pub(super) fn logs(inp: &Input) -> Res<Outcome> {
         })
         .collect();
     let starts = all.len() - lines.len();
-    let (out, lossy) = fold_repeats(&lines);
+    let (out, lossy) = fold_repeats(&lines, settings.in_ci_log);
     let body = out.join("\n");
     let dl = if starts > 0 {
         format!("; {starts} 'Downloading from' lines removed (each has its 'Downloaded from' line)")

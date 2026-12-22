@@ -1,6 +1,6 @@
 //! Verify the actual stored view. An unsupported or ambiguous representation cannot pass.
 use crate::formats::json::{self, Val};
-use crate::formats::{csv, tabula};
+use crate::formats::{csv, patterns, repeats, tabula};
 use crate::pipeline::shape::{self, Removed};
 use crate::pipeline::{facets, view_rows};
 use crate::{select::prose, store::Store};
@@ -20,6 +20,7 @@ re!(same_line, r"^(.*)  \[repeated ([0-9]+) times\]$");
 re!(drawing, r"^([ \t│|`]*)(?:├──|└──|├─┬|└─┬|├─|└─|\+--|`--|\+-\+|`-\+) (.*)$");
 re!(ci_time, r"^(?:([^\t]+)\t([^\t]+)\t)?(?:\u{feff}?(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(\.\d+)?Z ?)?(.*)$");
 re!(more_lines, r"^\[\.\.\. ([0-9]+) more lines of the kinds shown above \(other numbers\)");
+re!(hunk, r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@");
 re!(columns, r" columns ([0-9, ]+) are written once .* row line gives columns ([0-9, ]+)(?:; [^\]]*)?\]");
 
 fn log_counts(original: &str, body: &str, level: usize) -> bool {
@@ -43,19 +44,74 @@ fn log_counts(original: &str, body: &str, level: usize) -> bool {
             return false;
         };
         for &src in &lines[pos..pos + n] {
-            let kind = crate::formats::patterns::variable_parts().replace_all(src, "#");
+            let kind = repeats::key(src, false);
             if let Some(shown) = exemplar {
                 if shown != src {
                     return false;
                 }
-                kinds.insert(kind.into_owned());
-            } else if !kinds.contains(kind.as_ref()) {
+                kinds.extend(kind);
+            } else if kind.is_none_or(|k| !kinds.contains(&k)) {
                 return false;
             }
         }
         pos += n;
     }
     pos == lines.len()
+}
+
+fn redrawn(original: &str, shown: &str, inner_method: &str, handle: &str) -> bool {
+    let plain = patterns::terminal_codes().replace_all(original, "");
+    let (Some(screen), Some((_, inner))) = (crate::pipeline::render_cr(&plain), shown.split_once('\n')) else {
+        return false;
+    };
+    if inner_method.starts_with("passthrough") {
+        return inner == screen;
+    }
+    check(&screen, inner, inner_method, handle).failure.is_none()
+}
+
+#[derive(Default, PartialEq)]
+struct DiffFacts<'a> {
+    kept: Vec<(usize, &'a str)>,
+    context: Vec<(usize, &'a str)>,
+}
+
+fn diff_facts(text: &str) -> Option<DiffFacts<'_>> {
+    let mut facts = DiffFacts::default();
+    let (mut old, mut new, mut in_hunk, mut in_file) = (0, 0, false, false);
+    for line in text.split('\n') {
+        if let Some(c) = hunk().captures(line) {
+            (old, new) = (c[1].parse().ok()?, c[2].parse().ok()?);
+            in_hunk = true;
+            continue;
+        }
+        let mark = line.chars().next().filter(|_| in_hunk);
+        match mark {
+            Some('+') => facts.kept.push((new, line)),
+            Some('-') => facts.kept.push((old, line)),
+            Some(' ' | '\\') => facts.context.push((new, line)),
+            _ => {
+                in_hunk = false;
+                in_file |= line.starts_with("diff --git ");
+                if !(in_file && ["index ", "--- ", "+++ "].iter().any(|h| line.starts_with(h))) {
+                    facts.kept.push((0, line));
+                }
+            }
+        }
+        old += usize::from(matches!(mark, Some(' ' | '-')));
+        new += usize::from(matches!(mark, Some(' ' | '+')));
+    }
+    Some(facts)
+}
+
+fn diff_kept(original: &str, body: &str, note: &str) -> bool {
+    let plain = patterns::terminal_codes().replace_all(original, "");
+    let (Some(source), Some(view)) = (diff_facts(&plain), diff_facts(body)) else { return false };
+    let dropped = source.context.len().checked_sub(view.context.len());
+    let mut rest = source.context.iter();
+    source.kept == view.kept
+        && view.context.iter().all(|shown| rest.any(|line| line == shown))
+        && dropped.is_some_and(|n| note.contains(&format!("; {n} unchanged context lines dropped ")))
 }
 
 fn paragraphs(original: &str, body: &str, note: &str) -> bool {
@@ -333,6 +389,8 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
     };
     let ok = match (level, method) {
         (1 | 2, m) if m.starts_with("logs-collapsed(") => footer_body.is_some_and(|b| log_counts(original, b, level)),
+        (2, m) if m.starts_with("cr+") => redrawn(original, shown, &m[3..], handle),
+        (2, "command(diff)") if !note.contains("commit header: ") => body.is_some_and(|b| diff_kept(original, b, note)),
         (2, "prose-repeats") => footer_body.is_some_and(|b| paragraphs(original, b, note)),
         (1, "search-grouped(lossless)" | "crlf+search-grouped(lossless)") => {
             let decoded = body.and_then(ungroup_search);
@@ -543,12 +601,72 @@ fn ci_view_exact(original: &str, shown: &str, inner_method: &str, handle: &str) 
 mod tests {
     use super::*;
 
+    const FOLD: &str = "[... 3 more lines of the kinds shown above (other numbers) ...]";
+
     #[test]
     fn folded_lines_require_a_visible_kind_and_exact_counts() {
-        let body = "job 1 ok\n[... 3 more lines of the kinds shown above (other numbers) ...]";
-        assert!(log_counts("job 1 ok\njob 2 ok\njob 3 ok\njob 4 ok", body, 2));
-        assert!(!log_counts("job 1 ok\njob 2 ok\nerror\njob 4 ok", body, 2));
-        assert!(!log_counts("job 1 ok\njob 2 ok\njob 3 ok", body, 2));
+        let line = |n: usize| format!("10:00:0{n} INFO job {n} finished");
+        let log = |lines: &[String]| lines.join("\n");
+        let body = format!("{}\n{FOLD}", line(1));
+        assert!(log_counts(&log(&[line(1), line(2), line(3), line(4)]), &body, 2));
+        assert!(!log_counts(&log(&[line(1), line(2), "error".into(), line(4)]), &body, 2));
+        assert!(!log_counts(&log(&[line(1), line(2), line(3)]), &body, 2));
+    }
+
+    #[test]
+    fn redrawn_progress_is_checked_against_the_final_screen() {
+        let mut original = String::from("start\n");
+        for i in 0..200 {
+            original.push_str(&format!("fetching part {i} of 200\r"));
+        }
+        original.push_str("\nall parts fetched, checksum matches\n");
+        let out = crate::pipeline::process(&original, &Store::unstored(), &Default::default(), None).unwrap();
+        assert!(out.method.starts_with("cr+"), "{}", out.method);
+        let run = |view: &str| check(&original, view, &out.method, "unstored").failure;
+        assert_eq!(run(&out.text), None);
+        assert!(run(&out.text.replace("checksum matches", "checksum differs")).is_some());
+        assert!(run(&out.text.replace("part 199", "part 198")).is_some());
+    }
+
+    #[test]
+    fn a_diff_view_must_hold_every_change_at_its_line_and_the_exact_context_count() {
+        let mut original = String::from("diff --git a/src/a.rs b/src/a.rs\nindex 111..222 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,43 +10,43 @@ fn main() {\n");
+        for i in 0..42 {
+            original.push_str(&format!("     let unchanged_value_{i} = compute(other_value_{i});\n"));
+            if i == 20 {
+                original.push_str("-    let limit = 10;\n+    let limit = 20;\n");
+            }
+        }
+        let out = crate::pipeline::process(&original, &Store::unstored(), &Default::default(), None).unwrap();
+        assert_eq!(out.method, "command(diff)");
+        let run = |view: &str| check(&original, view, &out.method, "unstored").failure;
+        assert_eq!(run(&out.text), None, "{}", out.text);
+        for (from, to) in [
+            ("+    let limit = 20;\n", ""),
+            ("limit = 20", "limit = 30"),
+            ("40 unchanged context", "12 unchanged context"),
+            ("@@ -30,", "@@ -31,"),
+            ("compute(other_value_20)", "compute(other_value_9)"),
+        ] {
+            assert!(out.text.contains(from), "{from}\n{}", out.text);
+            assert!(run(&out.text.replace(from, to)).is_some(), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_fold_that_hides_rows_of_data_or_a_different_problem_fails() {
+        let view = |body: &str, original: &str| {
+            let h = Store::handle(original);
+            format!("{body}\n[pithio: level 2, repeats only: every kind of line is shown, repeats folded with exact counts; original 90 tokens: kept locally as handle {h}]")
+        };
+        for rows in [
+            "up 1 0.081 0.088\nup 2 0.040 0.021\nup 3 0.297 0.234\nup 4 0.032 0.485",
+            "10:00:01 ERROR batch 1 failed\n10:00:02 ERROR batch 2 failed\n10:00:03 ERROR batch 3 failed\n10:00:04 ERROR batch 4 failed",
+        ] {
+            let shown = view(&format!("{}\n{FOLD}", rows.lines().next().unwrap()), rows);
+            let got = check(rows, &shown, "logs-collapsed(lossy)", &Store::handle(rows));
+            assert_eq!(got.failure, Some("kind or count mismatch"), "{rows}");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod html;
 pub mod json;
 pub mod num;
 pub mod patterns;
+pub mod repeats;
 pub mod tabula;
 pub mod text;
 pub mod tokens;

@@ -12,7 +12,7 @@
 //!
 //! The answer-line rule is the one the project's own test suite runs on every corpus it measures.
 
-use crate::formats::json;
+use crate::formats::{json, repeats};
 use crate::pipeline::{self, Settings};
 use crate::store::Store;
 use regex::Regex;
@@ -45,6 +45,8 @@ re!(
         r#"|[^\s:"'()<>]{1,200}\.[A-Za-z]{1,5}:[0-9]+"#
     )
 );
+re!(match_index, r"^(\S.*) \(([0-9]+)\): ([0-9]+(?:[-,][0-9]+)*)$");
+re!(search_match, r"^((?:[A-Za-z]:)?[^:]+):([0-9]+):");
 re!(repeated, r"  \[(repeated [0-9]+ times|same line [0-9]+ times in this test)\]$");
 re!(ci_prefix, r"(?m)^(?:[^\t\n]+\t[^\t\n]+\t)?\x{feff}?(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?)?");
 re!(
@@ -141,6 +143,24 @@ fn numbered_line(line: &str) -> Option<(&str, &str)> {
     Some((number, text))
 }
 
+const CUT_AT: usize = 80;
+
+fn listed_matches(shown: &str) -> HashSet<(String, usize)> {
+    let mut listed = HashSet::new();
+    for c in shown.lines().filter_map(|l| match_index().captures(l)) {
+        let mut lines = Vec::new();
+        for part in c[3].split(',') {
+            let (from, to) = part.split_once('-').unwrap_or((part, part));
+            let (Ok(from), Ok(to)) = (from.parse::<usize>(), to.parse::<usize>()) else { continue };
+            lines.extend(from..=to.min(from + 100_000));
+        }
+        if c[2].parse() == Ok(lines.len()) {
+            listed.extend(lines.into_iter().map(|n| (c[1].to_string(), n)));
+        }
+    }
+    listed
+}
+
 fn line_evidence(shown: &str, original: &[&str], numbered: bool) -> (HashSet<String>, HashSet<String>) {
     let mut verbatim = HashSet::new();
     let mut checked = HashSet::new();
@@ -151,8 +171,10 @@ fn line_evidence(shown: &str, original: &[&str], numbered: bool) -> (HashSet<Str
             continue;
         };
         let at = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-        if at.and_then(|i| original.get(i).copied()) == Some(text) {
-            checked.insert(text.to_string());
+        let Some(source) = at.and_then(|i| original.get(i).copied()) else { continue };
+        let cut = text.strip_suffix('…').filter(|start| start.chars().count() >= CUT_AT);
+        if source == text || cut.is_some_and(|start| source.starts_with(start)) {
+            checked.insert(source.to_string());
         }
     }
     (verbatim, checked)
@@ -177,7 +199,7 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
         }
     }
     let mut text = original.to_string();
-    let (mut frames, mut build) = (false, false);
+    let (mut frames, mut build, mut ci) = (false, false, false);
     loop {
         if let Some(rest) = method.strip_prefix("preamble+") {
             method = rest.into();
@@ -187,6 +209,7 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
         } else if let Some(rest) = method.strip_prefix("ci+") {
             method = rest.into();
             text = ci_prefix().replace_all(&text, "").into_owned();
+            ci = true;
         } else if let Some(rest) = method.strip_prefix("cr+") {
             method = rest.into();
             if let Some(r) = pipeline::render_cr(&text) {
@@ -237,9 +260,19 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
         let stripped: HashSet<&str> = out_lines.iter().map(|x| x.trim()).collect();
         missing.retain(|l| !plumbing().is_match(l) && !stripped.contains(l.trim()));
     }
-    if (route == "logs-collapsed" || shown.contains("more lines like the ones above, with other numbers"))
-        && !missing.is_empty()
-    {
+    if route == "logs-collapsed" && !missing.is_empty() {
+        let kinds: HashSet<String> = out_lines.iter().filter_map(|l| repeats::key(l, ci)).collect();
+        missing.retain(|l| repeats::key(l, ci).is_none_or(|k| !kinds.contains(&k)));
+    }
+    if route == "search-focused" && !missing.is_empty() {
+        let listed = listed_matches(&shown);
+        missing.retain(|l| {
+            search_match()
+                .captures(l)
+                .is_none_or(|c| c[2].parse::<usize>().map_or(true, |line| !listed.contains(&(c[1].to_string(), line))))
+        });
+    }
+    if shown.contains("more lines like the ones above, with other numbers") && !missing.is_empty() {
         let masked: HashSet<String> = out_lines.iter().map(|l| digits().replace_all(l, "#").into_owned()).collect();
         missing.retain(|l| !masked.contains(digits().replace_all(l, "#").as_ref()));
     }
@@ -348,6 +381,35 @@ mod tests {
         assert!(o.tokens_out < o.tokens_in, "{}", o.method);
         let l = answer_lines(&text, &o.text, &o.method).expect("a text route");
         assert!(l.checked >= 4 && l.missing.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn a_cut_line_counts_only_as_the_start_of_its_own_line() {
+        let long = format!("ERROR read {}", "configuration ".repeat(20));
+        let original = format!("start\n{long}\ndone");
+        let cut: String = long.chars().take(160).collect();
+        let missing = |shown: &str| answer_lines(&original, shown, "logs-digest").unwrap().missing.len();
+        assert_eq!(missing(&format!("1: start\n2: {cut}…")), 0);
+        assert_eq!(missing(&format!("1: start\n3: {cut}…")), 1);
+        assert_eq!(missing(&format!("1: start\n2: {}…", cut.replace("read", "send"))), 1);
+        assert_eq!(missing("1: start\n2: ERROR read…"), 1);
+    }
+
+    #[test]
+    fn a_search_match_counts_when_its_file_and_line_are_listed() {
+        let original = "src\\a.js:12:  throw new Error('x')\nsrc\\a.js:14:  log(error)\nsrc\\b.js:3:  error = 1";
+        let missing = |shown: &str| answer_lines(original, shown, "search-focused").unwrap().missing.len();
+        assert_eq!(missing("src\\a.js (2): 12,14\nsrc\\b.js (1): 3"), 0);
+        assert_eq!(missing("src\\a.js (3): 12-14\nsrc\\b.js (1): 3"), 0);
+        assert_eq!(missing("src\\a.js (1): 12\nsrc\\b.js (1): 3"), 1);
+        assert_eq!(missing("src\\a.js (9): 12,14\nsrc\\b.js (1): 3"), 2);
+    }
+
+    #[test]
+    fn an_error_folded_into_another_error_is_reported() {
+        let original = "10:00:01 ERROR batch 1 failed\n10:00:02 ERROR batch 2 failed\n10:00:09 ERROR batch 1 failed";
+        let l = answer_lines(original, "10:00:01 ERROR batch 1 failed", "logs-collapsed(lossy)").unwrap();
+        assert_eq!(l.missing, ["10:00:02 ERROR batch 2 failed"]);
     }
 
     #[test]

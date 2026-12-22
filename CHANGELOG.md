@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Rows of data are no longer folded as repeated log lines.** A printed table, a list of metrics, hashes or file names
+  could be shortened to its first row and "more lines of the kinds shown above (other numbers)", although the numbers
+  were the answer. Only log events, passing tests and progress lines are folded now, and never across a different
+  decimal, version or status code. An error is folded only into the same error at another time.
+- **`pithio audit` checks folds by the same rule**, so a stored view that hid rows of data fails. It also verifies
+  progress redraws, diffs, cut log lines and listed search matches against the original instead of failing correct
+  views. Views stored by an earlier version may fail until their originals expire.
+
 ## 0.1.9 (2026-12-14)
 
 - **`pithio audit` no longer fails a correct level 2 JSON view.** When pithio removed empty fields (null, "", [] or {})

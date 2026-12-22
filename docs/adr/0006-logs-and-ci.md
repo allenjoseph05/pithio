@@ -3,8 +3,8 @@
 Status: accepted
 
 ## Decision
-- Level 2 folds repetition: runs of identical lines are counted; otherwise the first line of every kind of line
-  (numbers, ids, addresses masked) is shown with an exact count.
+- Level 2 folds repetition: runs of identical lines are counted; otherwise the first of every repeated event is shown
+  with an exact count. [0014](0014-what-counts-as-a-repeat.md) says what counts as a repeat.
 - Addresses in folded lines are named (counts for the 20 most frequent, up to 100): an agent reading for who
   connected must see them.
 - Level 3 shows lines exactly, with line numbers and in order; every gap says how many lines it holds and how many
