@@ -24,7 +24,8 @@ re!(hunk, r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@");
 re!(columns, r" columns ([0-9, ]+) are written once .* row line gives columns ([0-9, ]+)(?:; [^\]]*)?\]");
 
 fn log_counts(original: &str, body: &str, level: usize) -> bool {
-    let lines: Vec<_> = original.split('\n').collect();
+    let plain = if level == 2 { patterns::terminal_codes().replace_all(original, "") } else { original.into() };
+    let lines: Vec<_> = plain.split('\n').collect();
     let mut pos = 0;
     let mut kinds = HashSet::new();
     for line in body.split('\n') {
@@ -611,6 +612,9 @@ mod tests {
         assert!(log_counts(&log(&[line(1), line(2), line(3), line(4)]), &body, 2));
         assert!(!log_counts(&log(&[line(1), line(2), "error".into(), line(4)]), &body, 2));
         assert!(!log_counts(&log(&[line(1), line(2), line(3)]), &body, 2));
+        let coloured = log(&[line(1), line(2), line(3), line(4)]).replace("INFO", "\x1b[32mINFO\x1b[0m");
+        assert!(log_counts(&coloured, &body, 2));
+        assert!(!log_counts(&coloured.replace("job 3", "disk 3"), &body, 2));
     }
 
     #[test]
