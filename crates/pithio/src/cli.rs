@@ -236,15 +236,9 @@ fn hook_main() -> i32 {
         }
         let h = home();
         let Ok(store) = Store::new(&h) else { return };
-        let s = settings();
-        let (mut reply, mut notes) = hook::run(&raw, &store, &s, &more_command());
-        if reply.as_deref().is_some_and(|r| r.contains("NOTE level 3")) && !caller_can_recover(&raw) {
-            reply = None;
-            notes = notes
-                .iter()
-                .map(|n| hook::Note::unchanged(&n.tool, n.tokens_in, "passthrough(subagent without a shell)"))
-                .collect();
-        }
+        let mut s = settings();
+        s.reader_can_recover = caller_can_recover(&raw);
+        let (reply, notes) = hook::run(&raw, &store, &s, &more_command());
         if !notes.is_empty() && from_a_session(&raw) {
             let meter = Meter::new(&h);
             for n in &notes {

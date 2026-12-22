@@ -392,6 +392,11 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         (1 | 2, m) if m.starts_with("logs-collapsed(") => footer_body.is_some_and(|b| log_counts(original, b, level)),
         (2, m) if m.starts_with("cr+") => redrawn(original, shown, &m[3..], handle),
         (2, "command(diff)") if !note.contains("commit header: ") => body.is_some_and(|b| diff_kept(original, b, note)),
+        (2, crate::hook::seen::METHOD) => {
+            Store::handle(original) == handle
+                && names_recovery(&notes, handle)
+                && footer_body.is_some_and(|b| crate::hook::seen::left_out(original, b).is_some())
+        }
         (2, "prose-repeats") => footer_body.is_some_and(|b| paragraphs(original, b, note)),
         (1, "search-grouped(lossless)" | "crlf+search-grouped(lossless)") => {
             let decoded = body.and_then(ungroup_search);

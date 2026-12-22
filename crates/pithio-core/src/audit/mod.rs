@@ -264,6 +264,12 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
         let kinds: HashSet<String> = out_lines.iter().filter_map(|l| repeats::key(l, ci)).collect();
         missing.retain(|l| repeats::key(l, ci).is_none_or(|k| !kinds.contains(&k)));
     }
+    if route == crate::hook::seen::METHOD && !missing.is_empty() {
+        let body = shown.rsplit_once("\n[pithio:").map_or("", |(b, _)| b);
+        let named: HashSet<&str> =
+            crate::hook::seen::left_out(&plain, body).unwrap_or_default().iter().map(|l| l.trim_end()).collect();
+        missing.retain(|l| !named.contains(l.as_str()));
+    }
     if route == "search-focused" && !missing.is_empty() {
         let listed = listed_matches(&shown);
         missing.retain(|l| {

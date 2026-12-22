@@ -116,7 +116,7 @@ fn compacted_since(transcript: &Path, since: u64) -> Option<bool> {
     Some(false)
 }
 
-fn utc_iso(secs: u64) -> String {
+pub(super) fn utc_iso(secs: u64) -> String {
     let days = (secs / 86400) as i64;
     let rem = secs % 86400;
     let z = days + 719_468;

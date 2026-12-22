@@ -4,6 +4,7 @@
 //! Code's own size limits; instructions go in the hook's `additionalContext`, the data keeps neutral markers.
 
 pub mod rerun;
+pub mod seen;
 
 use crate::error::Error;
 use crate::formats::json::{self, Val};
@@ -208,6 +209,10 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
             r = process(text, &draft, &s, None)?;
         }
     }
+    if !settings.reader_can_recover && r.text != text && r.text.contains("NOTE level 3") {
+        ctx.notes.push(Note::unchanged(tool, r.tokens_in, "passthrough(subagent without a shell)"));
+        return Ok(None);
+    }
     let over = char_budget(tool).is_some_and(|b| text::len(&r.text) > b);
     if r.text == text || over {
         ctx.notes.push(Note::unchanged(
@@ -283,6 +288,7 @@ pub fn context_note(notes: &[Note], more_cmd: &str) -> String {
         let how = match &n.handle {
             Some(h) if n.records => format!(" The full original is stored on this machine: `{more_cmd} {h}` reads it (add --start N to page, --grep TEXT for matching lines, --item N for item N of the list the view counts (1 = first), --record FIELD VALUE for one record, --field NAME for one field of it)."),
             Some(h) if n.method.contains("prose-") => format!(" The full original is stored on this machine. To get left-out parts, first run `{more_cmd} {h} --about \"WHAT YOU NEED\"`: it returns only the left-out paragraphs that best match (about 1,200 tokens); `--grep TEXT` gives matching lines, and `{more_cmd} {h}` reads it all (add --start N to page)."),
+            Some(h) if n.method == seen::METHOD => format!(" The lines left out are the same as in a page you already fetched; each note says which lines of which result. If you cannot find them there, `{more_cmd} {h}` reads the full page."),
             Some(h) => format!(" The full original is stored on this machine: `{more_cmd} {h}` reads it (add --start N to page, --grep TEXT for matching lines)."),
             None => String::new(),
         };
@@ -294,7 +300,7 @@ pub fn context_note(notes: &[Note], more_cmd: &str) -> String {
             }
             _ => String::new(),
         };
-        let absent = if n.handle.is_some() {
+        let absent = if n.handle.is_some() && n.method != seen::METHOD {
             " Parts may be left out of this view: if what you need is not shown, check the original before answering that it is absent or unknown."
         } else { "" };
         let ask = ask + absent;
@@ -488,13 +494,71 @@ fn rewrite_inner(payload: &Val, ctx: &mut Ctx) -> Result<Option<Val>, Error> {
         "WebFetch" => {
             let r = opt!(resp.as_dict());
             let c = opt!(r.get("result").and_then(Val::as_str)).to_string();
-            let out = opt!(trim(&c, &tool, ctx)?);
+            let out = opt!(web_page(p, args, &c, &tool, ctx)?);
             Ok(Some(dict_with(r, "result", s(&out))))
         }
         t if t.starts_with("mcp__pithio__") => Ok(None),
         t if t.starts_with("mcp__") => mcp_blocks(resp, &tool, ctx),
         _ => Ok(None),
     }
+}
+
+fn web_page(
+    p: &IndexMap<String, Val>,
+    args: &IndexMap<String, Val>,
+    text: &str,
+    tool: &str,
+    ctx: &mut Ctx,
+) -> Result<Option<String>, Error> {
+    let mark = ctx.notes.len();
+    let view = trim(text, tool, ctx)?;
+    let Some((out, note)) = without_seen(p, args, text, tool).filter(|_| ctx.store.keeps()) else { return Ok(view) };
+    if view.is_some() && ctx.notes.last().is_some_and(|n| n.tokens_out <= note.tokens_out) {
+        return Ok(view);
+    }
+    if let Some(h) = &note.handle {
+        if ctx.store.put(text).is_err() {
+            return Ok(view);
+        }
+        ctx.store.put_shown(h, &out);
+    }
+    ctx.notes.truncate(mark);
+    ctx.notes.push(note);
+    Ok(Some(out))
+}
+
+fn without_seen(
+    p: &IndexMap<String, Val>,
+    args: &IndexMap<String, Val>,
+    text: &str,
+    tool: &str,
+) -> Option<(String, Note)> {
+    let get = |k: &str| p.get(k).and_then(Val::as_str);
+    let transcript = seen::transcript_of(get("transcript_path")?, get("agent_id"))?;
+    let url = args.get("url").and_then(Val::as_str)?;
+    if text.lines().any(|l| l.starts_with("[pithio:")) || crate::pipeline::safety::sensitive(text).is_some() {
+        return None;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let body = seen::hide(text, url, &seen::pages(&transcript, now))?;
+    let tokens_in = ntok(text);
+    let handle = Store::handle(text);
+    let out = format!(
+        "{body}\n[pithio: level 2, repeats only: this page in full, except lines you already have from other pages; original {tokens_in} tokens: kept locally as handle {handle}]"
+    );
+    let note = Note {
+        tool: tool.into(),
+        tokens_in,
+        tokens_out: ntok(&out),
+        method: seen::METHOD.into(),
+        handle: Some(handle),
+        whole_file: false,
+        records: false,
+        query: None,
+    };
+    let hook_note = context_note(std::slice::from_ref(&note), "pithio more");
+    let smaller = note.tokens_out + ntok(&hook_note) < tokens_in && out.len() + hook_note.len() < text.len();
+    smaller.then_some((out, note))
 }
 
 fn shell_output(
@@ -702,6 +766,53 @@ pub fn run(raw: &str, store: &Store, settings: &Settings, more_cmd: &str) -> (Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subagent_gets_a_page_without_the_menu_it_already_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&dir.path().join("home")).unwrap();
+        let menu: String = (0..150).map(|i| format!("  * [Guide {i}](https://docs.example.com/guide/{i})\n")).collect();
+        let (a, b) = ("https://docs.example.com/a", "https://docs.example.com/b");
+        let page = |name: &str| {
+            format!(
+                "Fetched.\n<fetched-web-content>\n{menu}\n# {name}\nError E{name}: see here.\n</fetched-web-content>"
+            )
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let at = rerun::utc_iso(now - 5);
+        let rows = [
+            serde_json::json!({"type": "assistant", "timestamp": at, "message": {"usage": {"input_tokens": 900}, "content": [
+                {"type": "tool_use", "id": "t1", "name": "WebFetch", "input": {"url": a}}]}}),
+            serde_json::json!({"type": "user", "timestamp": at, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": page("A")}]}}),
+        ];
+        let sub = dir.path().join("s1").join("subagents");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("agent-a1.jsonl"), format!("{}\n{}\n", rows[0], rows[1])).unwrap();
+        let event = |agent: Option<&str>| {
+            let mut e = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "WebFetch",
+                "transcript_path": dir.path().join("s1.jsonl"), "tool_input": {"url": b, "prompt": "What is B?"},
+                "tool_response": {"result": page("B"), "code": 200}});
+            if let Some(id) = agent {
+                e["agent_id"] = id.into();
+            }
+            e.to_string()
+        };
+        for reader_can_recover in [true, false] {
+            let settings = Settings { reader_can_recover, prose: true, ..Settings::default() };
+            let (reply, notes) = run(&event(Some("a1")), &store, &settings, "pithio more");
+            assert_eq!((notes.len(), notes[0].method.as_str()), (1, seen::METHOD));
+            let reply: serde_json::Value = serde_json::from_str(&reply.unwrap()).unwrap();
+            let view = reply["hookSpecificOutput"]["updatedToolOutput"]["result"].as_str().unwrap();
+            assert!(view.contains("\n# B\nError EB: see here.\n</fetched-web-content>\n[pithio: level 2, "), "{view}");
+            assert!(view.contains(&format!("of your result for {a}]")) && !view.contains("Guide 7]"), "{view}");
+            let report =
+                crate::audit::audit(&store, notes[0].handle.as_ref().unwrap(), seen::METHOD, &settings).unwrap();
+            assert!(report.passed(), "{report:?}");
+            let (_, main) = run(&event(None), &store, &settings, "pithio more");
+            assert!(main.iter().all(|n| n.method != seen::METHOD), "{main:?}");
+        }
+    }
 
     #[test]
     fn the_question_is_read_from_a_cursor_transcript() {

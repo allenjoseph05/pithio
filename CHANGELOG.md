@@ -9,6 +9,9 @@
 - **`pithio audit` checks folds by the same rule**, so a stored view that hid rows of data fails. It also verifies
   progress redraws, diffs, cut log lines and listed search matches against the original instead of failing correct
   views. Views stored by an earlier version may fail until their originals expire.
+- **Claude Code subagents: a site's menu is shown once.** When a subagent reads several pages of one site, long blocks it
+  already has word for word from another page (menus, headers, footers) become one line that says where they are. The
+  rest of the page is unchanged. It applies only while the earlier page is certainly still in the subagent's context.
 - **Only originals the agent can ask for are stored.** pithio also kept a copy of outputs it ended up passing whole, and
   of every longer command output in case the command ran again. An original is now written only when the text given to
   the agent names its handle, and a command run is remembered as a hash, not as its output.

@@ -67,6 +67,9 @@ pub struct Settings {
     /// this many tokens. 0 = off.
     pub complete_max_tokens: usize,
     pub question: Option<String>,
+    /// False for a subagent that has no shell to run `pithio more` with: a level 3 view, which leaves parts out, is then
+    /// not given.
+    pub reader_can_recover: bool,
 }
 
 /// See `Settings::complete_max_tokens`.
@@ -91,6 +94,7 @@ impl Default for Settings {
             full_view_tokens: 6000,
             complete_max_tokens: 0,
             question: None,
+            reader_can_recover: true,
         }
     }
 }
