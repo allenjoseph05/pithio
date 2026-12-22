@@ -4,6 +4,7 @@
 mod antigravity;
 mod cli;
 mod codex_sandbox;
+mod codex_script;
 mod dashboard;
 #[cfg(feature = "dev")]
 mod dev;

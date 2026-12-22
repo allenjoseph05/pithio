@@ -95,6 +95,9 @@ fn rewrite(agent: Agent, event: &Value) -> Option<Value> {
         _ => return None,
     };
     let command = input.get("command")?.as_str()?;
+    if agent == Agent::Codex && !crate::codex_script::output_is_only_shown(event) {
+        return None;
+    }
     let focus = focus_from(event, command);
     let wrapped = if eligible(command) {
         format!("{} run --agent {}{focus} -- {command}", launcher(), agent.label())

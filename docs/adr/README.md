@@ -19,3 +19,4 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0015-what-is-stored-and-for-how-long](0015-what-is-stored-and-for-how-long.md)
 - [0016-what-the-savings-log-counts](0016-what-the-savings-log-counts.md)
 - [0017-page-lines-already-seen](0017-page-lines-already-seen.md)
+- [0018-codex-scripts-that-compute](0018-codex-scripts-that-compute.md)
