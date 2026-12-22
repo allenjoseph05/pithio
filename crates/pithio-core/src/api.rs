@@ -340,9 +340,11 @@ mod tests {
 
     #[test]
     fn short_texts_and_missing_queries_pass_through() {
-        let c = compress("short", &Options::default());
+        let dir = tempfile::tempdir().unwrap();
+        let opts = Options { store_dir: Some(dir.path().into()), ..Options::default() };
+        let c = compress("short", &opts);
         assert_eq!((c.text.as_str(), c.ratio, c.method.as_str()), ("short", 1.0, "passthrough(short)"));
-        let c = compress(&contract(), &Options { mode: Mode::Text, ..Options::default() });
+        let c = compress(&contract(), &Options { mode: Mode::Text, ..opts });
         assert_eq!(c.text, contract());
     }
 

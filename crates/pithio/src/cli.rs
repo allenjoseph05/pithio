@@ -211,6 +211,11 @@ fn caller_can_recover(raw: &str) -> bool {
     matches!(kind, "general-purpose" | "Explore" | "Plan" | "fork")
 }
 
+fn from_a_session(raw: &str) -> bool {
+    let Ok(event) = serde_json::from_str::<serde_json::Value>(raw) else { return true };
+    ["session_id", "transcript_path", "tool_use_id"].iter().any(|k| event[*k].as_str().is_some_and(|v| !v.is_empty()))
+}
+
 fn hook_main() -> i32 {
     let result = std::panic::catch_unwind(|| {
         const MAX_EVENT: u64 = 64 * 1024 * 1024;
@@ -240,7 +245,7 @@ fn hook_main() -> i32 {
                 .map(|n| hook::Note::unchanged(&n.tool, n.tokens_in, "passthrough(subagent without a shell)"))
                 .collect();
         }
-        if !notes.is_empty() {
+        if !notes.is_empty() && from_a_session(&raw) {
             let meter = Meter::new(&h);
             for n in &notes {
                 meter.record("claude-code", &n.tool, n.tokens_in, n.tokens_out, &n.method, n.handle.as_deref());
@@ -1215,6 +1220,15 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_event_counts_as_a_session_s_when_any_of_its_ids_is_there() {
+        assert!(from_a_session(r#"{"session_id": "s1", "tool_name": "Bash"}"#));
+        assert!(from_a_session(r#"{"transcript_path": "/t.jsonl", "tool_name": "Bash"}"#));
+        assert!(from_a_session(r#"{"tool_use_id": "toolu_1", "tool_name": "Bash"}"#));
+        assert!(!from_a_session(r#"{"tool_name": "Bash", "tool_input": {"command": "x"}}"#));
+        assert!(!from_a_session(r#"{"session_id": "", "tool_name": "Bash"}"#));
+    }
 
     #[test]
     fn subagents_without_a_shell_are_not_given_cuts_they_cannot_undo() {

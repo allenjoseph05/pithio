@@ -86,7 +86,7 @@ impl Store {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age < std::time::Duration::from_secs(3600));
-        if fresh || std::fs::write(&stamp, b"").is_err() {
+        if fresh || std::fs::write(&stamp, b"1").is_err() {
             return 0;
         }
         self.cleanup()
@@ -966,6 +966,22 @@ mod tests {
             .unwrap();
         let _ = Store::new(dir.path()).unwrap();
         assert!(store.get(&old, 1, 10).is_none() && store.get(&new, 1, 10).is_some());
+    }
+
+    #[test]
+    fn an_empty_stamp_left_by_an_earlier_version_is_renewed_so_cleanup_waits_an_hour_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = dir.path().join("originals").join(".cleanup");
+        std::fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+        let day_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(86400);
+        std::fs::File::create(&stamp).unwrap().set_modified(day_ago).unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let renewed = std::fs::metadata(&stamp).unwrap().modified().unwrap();
+        assert!(renewed.elapsed().is_ok_and(|age| age.as_secs() < 60), "{renewed:?}");
+        let old = store.put("an old original").unwrap();
+        std::fs::write(dir.path().join("originals").join(format!("{old}.exp")), "1").unwrap();
+        let _ = Store::new(dir.path()).unwrap();
+        assert!(store.get(&old, 1, 10).is_some(), "cleaned again within the hour");
     }
 
     #[test]

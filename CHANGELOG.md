@@ -14,6 +14,11 @@
   the agent names its handle, and a command run is remembered as a hash, not as its output.
 - **Originals stored from an agent's sandbox expire and count toward the size limit** like all others, and old records
   of commands run are removed. pithio deletes only files it named itself, and never through a link.
+- **The savings log counts agent sessions only.** An event piped into `pithio hook` by hand, as a test, was counted as
+  savings, and a few large ones could change the total. An event without any session, transcript or tool use id is
+  still shortened but no longer recorded.
+- **Faster hooks on Windows with many stored originals.** Cleanup is meant to run once an hour, but on Windows its time
+  stamp never moved, so every hook call read the whole store. The stamp now moves.
 - **`pithio doctor` says when an agent has put its own files in `~/.pithio/sandbox`.** pithio neither counts nor deletes
   them.
 

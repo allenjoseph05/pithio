@@ -34,6 +34,9 @@ cargo test --release -p pithio-core -p pithio
 cargo clippy --release -p pithio-core -p pithio -- -D warnings
 ```
 
+Through cargo, pithio uses `target/dev-home` instead of `~/.pithio`, so tests never touch your own store or savings log.
+When you run a built `pithio` directly, set `PITHIO_HOME` to a temporary folder.
+
 Rules every change keeps:
 
 - **Never worse than doing nothing.** Output is never larger than the input and never empty for a non-empty input;
