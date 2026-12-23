@@ -33,6 +33,7 @@ use self::search_results::search_results;
 pub(crate) use self::tables::aligned_rows;
 use self::tables::{aligned_view, table};
 use crate::detect::detect;
+use crate::detect::gaps::Numbers;
 use crate::error::Error;
 use crate::formats::json::{self};
 use crate::formats::text;
@@ -71,6 +72,8 @@ pub struct Settings {
     /// False for a subagent that has no shell to run `pithio more` with: a level 3 view, which leaves parts out, is then
     /// not given.
     pub reader_can_recover: bool,
+    /// The line numbers of the original, when a pre-step gave the pipeline a text with other lines.
+    pub numbers: Numbers,
 }
 
 /// See `Settings::complete_max_tokens`.
@@ -96,6 +99,7 @@ impl Default for Settings {
             complete_max_tokens: 0,
             question: None,
             reader_can_recover: true,
+            numbers: Numbers::default(),
         }
     }
 }

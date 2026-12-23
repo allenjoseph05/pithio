@@ -6,6 +6,7 @@
 use crate::formats::text;
 use crate::formats::tokens::ntok;
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub(crate) fn parse(l: &str) -> Option<(&str, &str, char, &str)> {
@@ -99,16 +100,31 @@ fn ranges(nums: &[usize]) -> String {
     out.join(",")
 }
 
+const OTHER_LINES: usize = 10;
+
 /// Level 3 within `budget` tokens: (view, matches shown, files listed in the index, files in all).
 pub fn focused(text: &str, budget: usize) -> Option<(String, usize, usize, usize)> {
+    static ANY: OnceLock<Regex> = OnceLock::new();
+    let any = ANY.get_or_init(|| Regex::new(r"^((?:[A-Za-z]:)?[^:]{1,300}?):(\d+):(.*)$").unwrap());
+    let any_file = |l| {
+        let c = any.captures(l)?;
+        Some((c.get(1)?.as_str(), c.get(2)?.as_str(), ':', c.get(3)?.as_str()))
+    };
     let mut files: Vec<(&str, Vec<(usize, &str)>)> = Vec::new();
-    for l in text.split('\n') {
-        if let Some((path, num, ':', rest)) = parse(l) {
-            let n: usize = num.parse().ok()?;
-            match files.iter_mut().find(|(p, _)| *p == path) {
-                Some((_, v)) => v.push((n, rest)),
-                None => files.push((path, vec![(n, rest)])),
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    let (mut context, mut others) = (0, Vec::new());
+    for l in text.split('\n').filter(|l| !l.trim().is_empty() && *l != "--") {
+        match parse(l).or_else(|| any_file(l)) {
+            Some((path, num, ':', rest)) => {
+                let n: usize = num.parse().ok()?;
+                let file = *at.entry(path).or_insert_with(|| {
+                    files.push((path, Vec::new()));
+                    files.len() - 1
+                });
+                files[file].1.push((n, rest));
             }
+            Some(_) => context += 1,
+            None => others.push(l),
         }
     }
     if files.is_empty() {
@@ -122,8 +138,25 @@ pub fn focused(text: &str, budget: usize) -> Option<(String, usize, usize, usize
         }
     };
     let render = |per_file: usize, index_files: usize| -> String {
-        let mut out: Vec<String> = Vec::new();
-        out.push(format!("[every file with its number of matches and their line numbers ({} files):]", files.len()));
+        let mut out: Vec<String> = others.iter().take(OTHER_LINES).map(|l| cut(l)).collect();
+        if others.len() > OTHER_LINES {
+            let more = text::count(others.len() - OTHER_LINES, "more line");
+            out.push(format!("[… {more} without a match NOT shown]"));
+        }
+        if context > 0 {
+            out.push(format!("[… {} around the matches NOT shown]", text::count(context, "line")));
+        }
+        out.push(if index_files < files.len() {
+            format!(
+                "[{index_files} of the {} files, each with its number of matches and their line numbers:]",
+                files.len()
+            )
+        } else {
+            format!(
+                "[every file with its number of matches and their line numbers ({}):]",
+                text::count(files.len(), "file")
+            )
+        });
         for (p, v) in files.iter().take(index_files) {
             let mut nums: Vec<usize> = v.iter().map(|(n, _)| *n).collect();
             nums.sort_unstable();
@@ -131,7 +164,11 @@ pub fn focused(text: &str, budget: usize) -> Option<(String, usize, usize, usize
         }
         if index_files < files.len() {
             let rest: usize = files[index_files..].iter().map(|(_, v)| v.len()).sum();
-            out.push(format!("[… {} more files with {rest} matches NOT listed]", files.len() - index_files));
+            let es = if rest == 1 { "" } else { "es" };
+            out.push(format!(
+                "[… {} with {rest} match{es} NOT listed]",
+                text::count(files.len() - index_files, "more file")
+            ));
         }
         if per_file > 0 {
             out.push(format!("[the first {per_file} match{} of each file:]", if per_file > 1 { "es" } else { "" }));

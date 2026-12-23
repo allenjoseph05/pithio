@@ -68,12 +68,13 @@ fn crlf(inp: &Input) -> Res<Option<Outcome>> {
 
 fn ci(inp: &Input) -> Res<Option<Outcome>> {
     let Input { text, plain, t_in, store, settings, focus, .. } = *inp;
-    if let Some((body, note)) = ci_log(plain) {
+    if let Some((body, note, from)) = ci_log(plain) {
+        let numbers = settings.numbers.after(&from);
         let room = settings.full_view_tokens.saturating_sub(ntok(&note) + 100);
         let inner = process(
             &body,
             store,
-            &Settings { in_ci_log: true, nested: true, full_view_tokens: room, ..settings.clone() },
+            &Settings { in_ci_log: true, nested: true, full_view_tokens: room, numbers, ..settings.clone() },
             focus,
         )?;
         if let Some(r) = keep_whole(text, t_in, &inner) {
@@ -122,8 +123,12 @@ fn carriage_returns(inp: &Input) -> Res<Option<Outcome>> {
 
 fn runner_noise(inp: &Input) -> Res<Option<Outcome>> {
     let Input { text, plain, t_in, store, settings, focus, .. } = *inp;
-    if let Some((trimmed, note)) = super::commands::runner_noise(plain) {
-        let inner = process(&trimmed, store, &Settings { nested: true, ..settings.clone() }, focus)?;
+    if let Some((trimmed, note, from)) = super::commands::runner_noise(plain) {
+        let numbers = settings.numbers.after(&from);
+        let inner = process(&trimmed, store, &Settings { nested: true, numbers, ..settings.clone() }, focus)?;
+        if inner.method.contains("outline") {
+            return Ok(None);
+        }
         if let Some(r) = keep_whole(text, t_in, &inner) {
             return Ok(Some(r));
         }
@@ -211,8 +216,12 @@ fn ndjson_lines(inp: &Input) -> Res<Option<Outcome>> {
 
 fn build_noise(inp: &Input) -> Res<Option<Outcome>> {
     let Input { text, plain, t_in, store, settings, focus, .. } = *inp;
-    if let Some((trimmed, note)) = super::commands::build_noise(plain) {
-        let inner = process(&trimmed, store, &Settings { nested: true, ..settings.clone() }, focus)?;
+    if let Some((trimmed, note, from)) = super::commands::build_noise(plain) {
+        let numbers = settings.numbers.after(&from);
+        let inner = process(&trimmed, store, &Settings { nested: true, numbers, ..settings.clone() }, focus)?;
+        if inner.method.contains("outline") {
+            return Ok(None);
+        }
         if let Some(r) = keep_whole(text, t_in, &inner) {
             return Ok(Some(r));
         }

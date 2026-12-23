@@ -257,7 +257,10 @@ pub fn tests(text: &str) -> Option<(String, String)> {
         ALL_SHOWN.to_string()
     };
     if repeats > 0 {
-        note.push_str(&format!("; {repeats} repeats of a line already shown in the same failing test removed (each shown once with its count)"));
+        note.push_str(&format!(
+            "; {} of a line already shown in the same failing test removed (each shown once with its count)",
+            text::count(repeats, "repeat")
+        ));
     }
     if similar > 0 {
         note = note.replace(ALL_SHOWN, "every failure line, error, skip and summary kept");

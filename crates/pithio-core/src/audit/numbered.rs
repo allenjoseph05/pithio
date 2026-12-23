@@ -8,9 +8,10 @@ use std::sync::OnceLock;
 
 re!(shown_line, r"^ *([0-9]+): (.*)$");
 re!(gap, r"^\[… lines? ([0-9]+)(?:-([0-9]+))? NOT shown");
+re!(codes, r"(?:\x1b|\^\[)\[[0-9;?]*[ -/]*[@-~]");
 re!(kinds_shown, r"first line of ([0-9]+) of the ([0-9]+) kinds");
 re!(kind_row, r"^ *[0-9]+x lines ([0-9]+)-[0-9]+(?: !)?: (.*)$");
-re!(rarer, r"(?m)^\[… [0-9]+ rarer kinds \([0-9]+ lines\) NOT listed\]$");
+re!(rarer, r"(?m)^\[… [0-9]+ rarer kinds? \([0-9]+ lines?\) NOT listed\]$");
 re!(frame, r#"^\s*File "[^"]+", line [0-9]+|^\s+at \S.*(?:\(|:[0-9]+)|^\s+\S+\.go:[0-9]+"#);
 
 const CUT_AT: usize = 80;
@@ -24,10 +25,31 @@ pub fn announces_gaps(method: &str) -> Option<bool> {
     }
 }
 
-/// None when every numbered line of `shown` is that line of `original` (or a marked cut of it) and, for a view that
-/// announces its gaps, every other line that is not blank lies in one; else what is wrong.
-pub fn differs(original: &str, shown: &str, gaps: bool) -> Option<&'static str> {
-    let plain = patterns::terminal_codes().replace_all(original, "");
+/// `differs` for a view by `method` of `original`, whose pre-steps may have removed lines, the prefixes of a CI log or
+/// what a progress line showed before; None for a view without line numbers.
+pub fn wrong(original: &str, shown: &str, method: &str) -> Option<&'static str> {
+    let (mut route, mut text, mut rewritten) = (method, original.replace("\r\n", "\n"), false);
+    loop {
+        route = if let Some(rest) = route.strip_prefix("crlf+") {
+            rest
+        } else if let Some(rest) = route.strip_prefix("cr+") {
+            text = crate::pipeline::render_cr(&text).unwrap_or(text);
+            rest
+        } else if let Some(rest) = ["ci+", "build+", "frames+"].iter().find_map(|p| route.strip_prefix(p)) {
+            rewritten = true;
+            rest
+        } else {
+            break;
+        };
+    }
+    differs(&text, shown, announces_gaps(route)?, rewritten)
+}
+
+/// None when every numbered line of `shown` is that line of `original` (or a marked cut of it, or its end when a
+/// pre-step has `rewritten` the lines) and, for a view of the text itself that announces its gaps, every other line that
+/// is not blank lies in one; else what is wrong.
+pub fn differs(original: &str, shown: &str, gaps: bool, rewritten: bool) -> Option<&'static str> {
+    let plain = codes().replace_all(original, "");
     let (lines, bare): (Vec<&str>, Vec<&str>) = (original.split('\n').collect(), plain.split('\n').collect());
     let mut covered = HashSet::new();
     for line in shown.split('\n') {
@@ -38,8 +60,11 @@ pub fn differs(original: &str, shown: &str, gaps: bool) -> Option<&'static str> 
             };
             let text = c.get(2).map_or("", |m| m.as_str());
             let cut = text.strip_suffix('…').filter(|start| start.chars().count() >= CUT_AT);
-            let same =
-                |source: &str| source.trim_end() == text.trim_end() || cut.is_some_and(|s| source.starts_with(s));
+            let same = |source: &str| {
+                source.trim_end() == text.trim_end()
+                    || cut.is_some_and(|s| source.starts_with(s) || rewritten && source.contains(s))
+                    || rewritten && source.trim_end().ends_with(text.trim_end())
+            };
             if !same(lines[at]) && !bare.get(at).is_some_and(|l| same(l)) {
                 return Some("a numbered line differs from the original");
             }
@@ -50,7 +75,7 @@ pub fn differs(original: &str, shown: &str, gaps: bool) -> Option<&'static str> 
             covered.extend((from..=to.min(lines.len())).filter_map(|n| n.checked_sub(1)));
         }
     }
-    let silent = gaps && (0..lines.len()).any(|i| !covered.contains(&i) && !bare[i].trim().is_empty());
+    let silent = gaps && !rewritten && (0..lines.len()).any(|i| !covered.contains(&i) && !bare[i].trim().is_empty());
     silent.then_some("lines left out without a note")
 }
 
@@ -60,7 +85,7 @@ pub fn differs(original: &str, shown: &str, gaps: bool) -> Option<&'static str> 
 /// kinds, or when the list says that it leaves out the rarer ones. `held` are the lines of the original found in the
 /// view, `original` all of them.
 pub fn declared_by_digest(line: &str, shown: &str, held: &HashSet<String>, original: &[&str]) -> bool {
-    let note = shown.lines().find(|l| l.contains("level 3, focused: ")).unwrap_or("");
+    let note = shown.lines().find(|l| l.contains("shown with their line numbers: ")).unwrap_or("");
     if !note.contains("first line of") {
         return false;
     }
@@ -98,7 +123,7 @@ mod tests {
         let original = format!("start\n\nstep 1\nstep 2\n{long}\nend");
         let cut: String = long.chars().take(160).collect();
         let good = format!("1: start\n[… lines 3-4 NOT shown: 2 lines]\n5: {cut}…\n6: end");
-        assert_eq!(differs(&original, &good, true), None);
+        assert_eq!(differs(&original, &good, true, false), None);
         for (from, to, gaps) in [
             ("6: end", "6: End", false),
             ("5: ERROR", "4: ERROR", false),
@@ -106,9 +131,12 @@ mod tests {
             ("lines 3-4", "lines 3-3", true),
             ("[… lines 3-4 NOT shown: 2 lines]\n", "", true),
         ] {
-            assert!(differs(&original, &good.replace(from, to), gaps).is_some(), "{from} -> {to}");
+            assert!(differs(&original, &good.replace(from, to), gaps, false).is_some(), "{from} -> {to}");
         }
-        assert_eq!(differs(&original, "    1: start", false), None);
+        assert_eq!(differs(&original, "    1: start", false, false), None);
+        let ci = "job\tstep\t2026-12-23T10:00:00.1Z \u{1b}[32mok\u{1b}[0m\njob\tstep\t2026-12-23T10:00:01.1Z failed: 3";
+        assert_eq!(wrong(ci, "1: ok\n2: failed: 3", "ci+logs-digest"), None);
+        assert!(wrong(ci, "2: ok", "ci+logs-digest").is_some() && wrong(ci, "2: ok", "table-capped").is_none());
     }
 
     #[test]
@@ -116,7 +144,12 @@ mod tests {
         let original = ["job 1 failed at a.py:3:", "  File \"a.py\", line 3, in run", "opened b.py:7", "opened b.py:9"];
         let held = [original[0], original[1]].map(String::from).into();
         let declared = |line: &str, note: &str| {
-            declared_by_digest(line, &format!("[pithio: NOTE level 3, focused: {note}]"), &held, &original)
+            declared_by_digest(
+                line,
+                &format!("[pithio: NOTE level 3, focused: 9 lines; shown with their line numbers: {note}]"),
+                &held,
+                &original,
+            )
         };
         let first = "the first line of every kind of line naming a problem";
         assert!(declared("job 2 failed at a.py:9:", first));

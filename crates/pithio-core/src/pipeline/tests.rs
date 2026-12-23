@@ -170,7 +170,7 @@ fn ci_log_prefixes_become_one_header_per_step() {
     for i in 0..12 {
         text.push_str(&format!("build (ubuntu)\tPost Run\t2026-11-27T11:31:{i:02}.1Z FAIL test {i}\n"));
     }
-    let (body, _) = super::ci::ci_log(&text).unwrap();
+    let (body, ..) = super::ci::ci_log(&text).unwrap();
     assert!(
         body.contains("== build (ubuntu) | Run tests | 2026-11-27 11:30:00-11:30:11 UTC ==\nline 0\nline 1"),
         "{body}"
@@ -617,6 +617,86 @@ fn a_log_digest_says_which_lines_it_cut_and_a_few_huge_lines_pass_whole() {
     let huge = format!("ERROR {{\"output\":\"{}\nWARN done\n", "part 7 failed, see the log; ".repeat(900));
     let r = super::process(&huge, &store, &settings, None).unwrap();
     assert_eq!((r.text.as_str(), r.tokens_in), (huge.as_str(), r.tokens_out), "{}", r.method);
+}
+
+fn numbers_lead_to_the_original(view: &str, handle: &str, store: &super::Store) -> usize {
+    let line = regex::Regex::new(r"(?m)^([0-9]+): (.{8,})$").unwrap();
+    let mut read = 0;
+    for c in line.captures_iter(view) {
+        let page = store.get(handle, c[1].parse().unwrap(), 1).unwrap();
+        assert!(page.contains(c[2].trim_end_matches('…')), "line {} is {page}, the view says {}", &c[1], &c[2]);
+        read += 1;
+    }
+    read
+}
+
+#[test]
+fn line_numbers_in_a_digest_of_a_rewritten_log_are_those_of_the_original() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let settings = Settings { full_view_tokens: 2500, ..Settings::default() };
+    let log = log_with_traces(6);
+    let mut ci = String::new();
+    for (i, l) in log.lines().enumerate() {
+        let step = ["Set up", "Build", "Test"][i / 320];
+        if i % 90 == 10 {
+            ci.push_str(&format!("job\t{step}\t2026-12-23T10:00:00.1000000Z ##[group]Download part {i}\n"));
+            for k in 0..9 {
+                ci.push_str(&format!("job\t{step}\t2026-12-23T10:00:00.1000000Z fetched piece {k}\n"));
+            }
+        }
+        let l = l.trim_start_matches("2026-12-23 10:00:00 ");
+        ci.push_str(&format!("job\t{step}\t2026-12-23T10:{:02}:{:02}.1000000Z {l}\n", i / 60, i % 60));
+    }
+    let mut maven = String::from("[INFO] Scanning for projects...\n[INFO] \n[INFO] ----------< a:b >----------\n");
+    for (i, l) in log.lines().enumerate() {
+        maven.push_str(&if i % 7 == 0 { "[INFO] \n".to_string() } else { format!("{l}\n") });
+    }
+    for (text, step) in [(ci, "ci+"), (maven, "build+")] {
+        let r = super::process(&text, &store, &settings, None).unwrap();
+        assert_eq!(r.method, format!("{step}logs-digest"));
+        assert!(numbers_lead_to_the_original(&r.text, &Store::handle(&text), &store) > 10, "{}", &r.text);
+        let checked = crate::audit::contract::check(&text, &r.text, &r.method, &Store::handle(&text));
+        assert_eq!(checked.failure, None);
+        assert!(crate::audit::answer_lines(&text, &r.text, &r.method).unwrap().missing.is_empty());
+        let gap = regex::Regex::new(r"(?m)^\[… lines ([0-9]+)-([0-9]+) NOT shown: ([0-9]+) lines").unwrap();
+        for c in gap.captures_iter(&r.text) {
+            let n = |k: usize| c[k].parse::<usize>().unwrap();
+            assert_eq!(n(2) + 1 - n(1), n(3));
+            assert!(!r
+                .text
+                .lines()
+                .any(|l| l.starts_with(&format!("{}: ", n(1))) || l.starts_with(&format!("{}: ", n(2)))));
+        }
+    }
+}
+
+#[test]
+fn a_search_with_too_many_files_says_how_many_it_lists_and_the_audit_counts_the_rest() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut hits: String = (0..900)
+        .map(|i| format!("services/part-{}/src/handlers/failed_job_{i}.rs:{}:  // error {i}\n", i / 9, i + 3))
+        .collect();
+    hits.push_str("LICENSE:11:is distributed without errors\nrg: ./secret: Access is denied. (os error 5)\n");
+    hits.push_str("src/a.rs-7-around it\n");
+    let r = super::process(&hits, &store, &Settings { full_view_tokens: 2000, ..Settings::default() }, None).unwrap();
+    assert_eq!(r.method, "search-focused");
+    assert!(
+        r.text.contains(" of the 901 files, each with its number of matches and their line numbers:]"),
+        "{}",
+        &r.text[..700]
+    );
+    assert!(r.text.contains("; no matching line is shown; ") && !r.text.contains("every file"));
+    assert!(r
+        .text
+        .contains("\nrg: ./secret: Access is denied. (os error 5)\n[… 1 line around the matches NOT shown]\n"));
+    let missing = |view: &str| crate::audit::answer_lines(&hits, view, &r.method).unwrap().missing.len();
+    assert_eq!(missing(&r.text), 0);
+    let more = regex::Regex::new(r"\[… ([0-9]+) more files").unwrap();
+    assert!(missing(&more.replace(&r.text, "[… 7 more files")) > 0, "a wrong count is not a declaration");
 }
 
 #[test]
@@ -1153,7 +1233,7 @@ fn quiet_ci_sections_fold_to_their_title() {
         push(&format!("ok {i}"));
     }
     push("##[endgroup]");
-    let (body, note) = super::ci::ci_log(&text).unwrap();
+    let (body, note, _) = super::ci::ci_log(&text).unwrap();
     assert!(
         body.contains("##[group]Run actions/setup-node@v4\n[pithio: 9 quiet lines folded]\n##[group]Run npm ci"),
         "{body}"

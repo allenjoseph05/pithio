@@ -320,7 +320,12 @@ fn one_note(n: &Note, more_cmd: &str) -> String {
     if n.whole_file {
         out.push_str(" Claude Code had shown only part of this file; pithio read the whole file, so its counts and summary cover all of it (any 'PARTIAL view' notice refers to the original file, not to this summary).");
     }
-    let Some(h) = &n.handle else { return out };
+    let Some(h) = &n.handle else {
+        if n.level > 1 {
+            out.push_str(" Parts may be left out of this view and no copy was kept: if what you need is not shown, get the output again before answering that it is absent or unknown.");
+        }
+        return out;
+    };
     let read = format!("`{more_cmd} {h}`");
     if n.method == seen::METHOD {
         out.push_str(&format!(" The lines left out are the same as in a page you already fetched; each note says which lines of which result. If you cannot find them there, {read} reads the full page."));
@@ -1033,6 +1038,8 @@ why does login fail on Safari
             query: Some((rows, "SELECT status, COUNT(*) GROUP BY status".into())),
         };
         let hint = |method: &str, rows: usize| context_note(&[n(method, rows)], "pithio more");
+        let unstored = |level: usize| context_note(&[Note { handle: None, level, ..n("m", 0) }], "pithio more");
+        assert!(unstored(3).contains("no copy was kept") && !unstored(1).contains("no copy was kept"));
         assert!(hint("table-capped", 400)
             .contains("`pithio q 0123456789abcdef \"SELECT status, COUNT(*) GROUP BY status\"`"));
         assert!(!hint("table-capped", 5).contains("pithio q"));

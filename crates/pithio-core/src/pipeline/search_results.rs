@@ -37,9 +37,9 @@ pub(super) fn search_results(inp: &Input) -> Res<Outcome> {
     } else {
         format!("every file listed ({files})")
     };
-    let out = format!("[pithio: NOTE level 3, focused: search results; {listed_note} with its number of matches and their line numbers; \
-                       {} shown exactly; the other matches are NOT shown here, do not guess them: fetch them with --grep TEXT \
-                       (or read the file at the line numbers listed)]\n{view}\n[pithio: original {t_in} tokens: {}]", match_count(shown), more(&handle));
+    let out = format!("[pithio: NOTE level 3, focused: search results; {listed_note} with the number of matches and their line numbers; \
+                       {}; the other matches are NOT shown here, do not guess them: fetch them with --grep TEXT \
+                       (or read the file at the line numbers listed)]\n{view}\n[pithio: original {t_in} tokens: {}]", if shown == 0 { "no matching line is shown".to_string() } else { format!("{} shown exactly", match_count(shown)) }, more(&handle));
     let t_out = ntok(&out);
     if t_out >= t_in {
         return Ok(same(text, t_in, "passthrough(no gain)"));

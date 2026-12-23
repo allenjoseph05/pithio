@@ -184,7 +184,7 @@ fn runner_frames_go_but_throw_site_and_project_frames_stay() {
                 \tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n\
                 Caused by: java.lang.IllegalStateException: boom\n\
                 \tat java.base/java.util.ArrayList.forEach(ArrayList.java:1596)\n";
-    let (body, _) = super::runner_noise(java).unwrap();
+    let (body, ..) = super::runner_noise(java).unwrap();
     for keep in [
         "AssertionFailedError: expected: <1> but was: <2>",
         "AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)",
@@ -200,7 +200,7 @@ fn runner_frames_go_but_throw_site_and_project_frames_stay() {
                   \x20 Assert.Equal() Failure: Values differ\n  Expected: 2\n  Actual:   0\n    at T.A() in C:\\t\\A.cs:75\n\
                   \x20   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)\n\
                   failed T.B (1ms)\n  Assert.True() Failure\n  from C:\\t\\T.dll (net10.0|x64)\n  Assert.True() Failure\n    at T.B() in C:\\t\\B.cs:9\n";
-    let (body, _) = super::runner_noise(dotnet).unwrap();
+    let (body, ..) = super::runner_noise(dotnet).unwrap();
     assert_eq!(body.matches("Values differ").count(), 1, "{body}");
     assert_eq!(body.matches("from C:\\t\\T.dll").count(), 1, "{body}");
     assert!(
@@ -219,7 +219,7 @@ fn build_noise_keeps_results_and_the_last_snapshot() {
                [INFO] Recompiling the module because of changed source code.\n[INFO] Compiling 3 source files with javac\n\
                [ERROR] /p/A.java:[7,30] incompatible types\n[WARNING] deprecated API\n[INFO] Tests run: 4, Failures: 1\n\
                [INFO] ------------------------------------------------------------------------\n[INFO] BUILD FAILURE\n";
-    let (body, _) = super::build_noise(mvn).unwrap();
+    let (body, ..) = super::build_noise(mvn).unwrap();
     for keep in [
         "Building app 1.0",
         "[ERROR] /p/A.java:[7,30] incompatible types",
@@ -233,7 +233,7 @@ fn build_noise_keeps_results_and_the_last_snapshot() {
     assert!(!body.contains("Compiling 3 source") && !body.contains("--- compiler"), "{body}");
     let pnpm = ".../p | Progress: resolved 1, reused 0, downloaded 0, added 0\n.../p | +306 ++++\n\
                 .../p | Progress: resolved 306, reused 306, downloaded 0, added 82\n.../p | Progress: resolved 306, reused 306, downloaded 0, added 306, done\nDone in 3.4s\n";
-    let (body, _) = super::build_noise(pnpm).unwrap();
+    let (body, ..) = super::build_noise(pnpm).unwrap();
     assert_eq!(body.matches("Progress:").count(), 1, "{body}");
     assert!(body.contains("added 306, done") && body.contains("+306") && body.contains("Done in 3.4s"));
 }
@@ -272,7 +272,7 @@ fn phpunit_rspec_composer_keep_every_failure() {
     );
     let comp = "  - Downloading league/uri (7.5.1)\n  - Downloading psr/log (3.0.2)\n  - Installing league/uri (7.5.1): Extracting archive\n\
                 \x20 - Installing psr/log (3.0.2): Extracting archive\n  - Downloading x/y (1.0)\nGenerating autoload files\n";
-    let (body, _) = super::build_noise(comp).unwrap();
+    let (body, ..) = super::build_noise(comp).unwrap();
     assert!(
         !body.contains("Downloading league/uri")
             && body.contains("Installing psr/log (3.0.2)")

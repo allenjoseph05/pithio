@@ -4,6 +4,7 @@
 //! lines worth reading shown exactly with their line numbers (the first and last, every problem line, every line with
 //! a rare value), and the values of the field that tells the lines apart, for the lines not shown.
 
+use crate::detect::gaps::Numbers;
 use crate::formats::text;
 use crate::formats::tokens::ntok;
 use indexmap::IndexMap;
@@ -122,7 +123,7 @@ fn problem(l: &str) -> bool {
 }
 
 /// The level 3 view within `budget` tokens. Returns (view, what it shows).
-pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (String, String) {
+pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], numbers: &Numbers, budget: usize) -> (String, String) {
     let width = rows
         .iter()
         .flatten()
@@ -172,7 +173,7 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
                 k + 1,
                 c.len(),
                 show(&v[..10.min(v.len())]),
-                if rest > 0 { format!(", and {rest} other values") } else { String::new() }
+                if rest > 0 { format!(", and {}", text::count(rest, "other value")) } else { String::new() }
             ));
         }
     }
@@ -185,7 +186,7 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
     let problems: Vec<usize> = (0..total).filter(|&i| !blank[i] && problem(lines[i])).collect();
     let gap = |a: usize, z: usize| {
         let named = problems.iter().filter(|&&i| i >= a && i < z).count();
-        crate::detect::gaps::left_out(lines, a, z, named, 0)
+        numbers.left_out(lines, a, z, named, 0)
     };
     let render = |sel: &BTreeSet<usize>, idx_chars: usize| -> String {
         let mut out =
@@ -196,7 +197,7 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
             if i > next {
                 out.extend(gap(next, i));
             }
-            out.push(format!("{}: {}", i + 1, cut(lines[i], 400)));
+            out.push(numbers.line(i, &cut(lines[i], 400)));
             next = i + 1;
         }
         if next < total {
@@ -208,7 +209,7 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
             let hidden: Vec<(usize, &str)> =
                 full.iter().filter(|(i, _)| !sel.contains(i)).map(|(i, r)| (*i, r[k])).collect();
             for (i, v) in &hidden {
-                let item = format!("{} ({})", cut(v, 80), i + 1);
+                let item = format!("{} ({})", cut(v, 80), numbers.of(*i).unwrap_or(0));
                 if text::len(&list) + text::len(&item) > idx_chars {
                     break;
                 }

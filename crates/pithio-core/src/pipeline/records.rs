@@ -324,8 +324,8 @@ pub fn facets(rows: &[Val], max_fields: usize) -> Res<String> {
             let mut txt = top.iter().take(8).map(|(v, c)| format!("{v} {c}")).collect::<Vec<_>>().join(", ");
             if top.len() > 8 {
                 txt.push_str(&format!(
-                    ", {} other values {}",
-                    top.len() - 8,
+                    ", {} {}",
+                    text::count(top.len() - 8, "other value"),
                     top[8..].iter().map(|(_, c)| c).sum::<usize>()
                 ));
             }
@@ -472,7 +472,11 @@ pub(super) fn cap_nested(v: &Val, k: usize, path: Option<&str>, kept: bool, reco
                 };
                 out.insert(
                     "…".to_string(),
-                    Val::Str(format!("{} more keys NOT shown ({}{more}): {how}", n - k, others.join(", "))),
+                    Val::Str(format!(
+                        "{} NOT shown ({}{more}): {how}",
+                        text::count(n - k, "more key"),
+                        others.join(", ")
+                    )),
                 );
             }
             Val::Dict(out)
@@ -544,7 +548,8 @@ fn failure_summary(items: &[Val]) -> Option<String> {
     }
     let list: Vec<String> =
         kinds.iter().take(30).map(|(k, (first, c))| format!("{k} x{c} (first: item {first})")).collect();
-    let more = if kinds.len() > 30 { format!(", and {} more kinds", kinds.len() - 30) } else { String::new() };
+    let more =
+        if kinds.len() > 30 { format!(", and {}", text::count(kinds.len() - 30, "more kind")) } else { String::new() };
     Some(format!(
         "{total} item{} ha{} a status saying {} failed, by kind: {}{more}",
         if total == 1 { "" } else { "s" },

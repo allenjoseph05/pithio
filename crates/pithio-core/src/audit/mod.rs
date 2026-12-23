@@ -47,6 +47,7 @@ re!(
     )
 );
 re!(match_index, r"^(\S.*) \(([0-9]+)\): ([0-9]+(?:[-,][0-9]+)*)$");
+re!(unlisted, r"(?m)^\[… ([0-9]+) more files? with ([0-9]+) match(?:es)? NOT listed\]$");
 re!(search_match, r"^((?:[A-Za-z]:)?[^:]+):([0-9]+):");
 re!(repeated, r"  \[(repeated [0-9]+ times|same line [0-9]+ times in this test)\]$");
 re!(ci_prefix, r"(?m)^(?:[^\t\n]+\t[^\t\n]+\t)?\x{feff}?(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?)?");
@@ -281,6 +282,13 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
     }
     if route == "search-focused" && !missing.is_empty() {
         let listed = listed_matches(&shown);
+        let files: HashSet<&str> = listed.iter().map(|(f, _)| f.as_str()).collect();
+        let others = || plain.lines().filter_map(|l| search_match().captures(l)).filter(|c| !files.contains(&c[1]));
+        let left: HashSet<String> = others().map(|c| c[1].to_string()).collect();
+        let said = unlisted().captures(&shown);
+        if said.is_some_and(|c| c[1] == left.len().to_string() && c[2] == others().count().to_string()) {
+            missing.retain(|l| search_match().captures(l).is_none_or(|c| !left.contains(&c[1])));
+        }
         missing.retain(|l| {
             search_match()
                 .captures(l)

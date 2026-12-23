@@ -343,7 +343,7 @@ fn outline_block(b: &Block, max_lead: usize) -> String {
     if items.len() >= 2 && items[0] == 0 {
         let shown: Vec<String> = items.iter().take(3).map(|&i| cut(b.lines[i], 160)).collect();
         let rest = if items.len() > 3 {
-            format!("\n[… {} more items, {}]", items.len() - 3, lines(b.first + items[3], b.last()))
+            format!("\n[… {}, {}]", text::count(items.len() - 3, "more item"), lines(b.first + items[3], b.last()))
         } else if b.lines.len() > shown.len() {
             format!(" [… {}]", lines(b.first, b.last()))
         } else {

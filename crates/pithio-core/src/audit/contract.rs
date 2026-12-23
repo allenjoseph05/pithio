@@ -462,9 +462,7 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         if Store::handle(original) != handle || !names_recovery(&notes, handle) {
             return fail("missing or incorrect recovery reference");
         }
-        let base = method.strip_prefix("crlf+").unwrap_or(method);
-        let wrong = super::numbered::announces_gaps(base)
-            .and_then(|gaps| super::numbered::differs(&original.replace("\r\n", "\n"), shown, gaps));
+        let wrong = super::numbered::wrong(original, shown, method);
         return Contract { level, declared_formatting: false, failure: wrong, unchecked: None };
     }
     let footer_body = shown.rsplit_once("\n[pithio:").map(|(body, _)| body);

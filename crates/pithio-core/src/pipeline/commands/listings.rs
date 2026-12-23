@@ -1,4 +1,5 @@
 use super::{psql_count_re, tree_re};
+use crate::formats::text;
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -73,7 +74,10 @@ pub fn a11y(text: &str) -> Option<(String, String)> {
         parts.push(format!("{puncts} punctuation-only text nodes removed"));
     }
     if cursors > 0 {
-        parts.push(format!("'[cursor=pointer]' dropped on {cursors} links / buttons (clickable by role)"));
+        parts.push(format!(
+            "'[cursor=pointer]' dropped on {} (clickable by role)",
+            text::count(cursors, "link / button")
+        ));
     }
     Some((out.join("\n"), format!("{}; every named node, its ref and every URL kept", parts.join("; "))))
 }

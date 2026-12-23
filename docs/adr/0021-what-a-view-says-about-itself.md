@@ -9,6 +9,8 @@ A review of stored views found four faults with one cause: the text around a vie
   few unimportant lines, and the saving was false.
 - A file read with line numbers looked like a two-column table, and its note listed every hidden line number.
 - A log digest showed half of a stack trace, and notes hid single lines at the price of the line itself.
+- In a digest of a whole CI or build log the line numbers counted the lines left after pithio's own clean-up, so
+  `--start LINE` read other lines.
 - `pithio audit` failed correct views that it had no check for, so a real failure was hard to see.
 
 ## Decision
@@ -23,6 +25,10 @@ A review of stored views found four faults with one cause: the text around a vie
   nothing more. When they do not fit, the innermost and outermost frames come first and the note says how many lines are missing.
 - **A digest says how many long lines it cut.** When nine tenths of the text would be cut away, because it is a few huge
   lines and not a log, the output passes whole.
+- **Line numbers are always those of the stored original.** A step that removes or adds lines before the view is made (CI
+  prefixes, build noise, test-runner frames) passes on the number of every line it keeps. Lines pithio wrote carry none.
+- **A large search result accounts for every line**: matches in files of any name are counted, lines that are no match are
+  shown (up to ten), context lines are counted, and the heading says how many of the files are listed.
 - **A view inside another names its original once**, with the size of the whole output.
 - **The audit has three results: verified, wrong, not checked.** A view without a check, or whose text was not kept, is
   counted as not checked and never as passed or failed. Every numbered line must be that line of the original, and every

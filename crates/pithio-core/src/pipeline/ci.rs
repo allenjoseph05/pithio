@@ -36,13 +36,13 @@ pub fn ci_detect(text: &str) -> bool {
             || text.contains("##[error]"))
 }
 
-pub fn ci_log(text: &str) -> Option<(String, String)> {
+pub fn ci_log(text: &str) -> Option<(String, String, Vec<usize>)> {
     if !ci_detect(text) {
         return None;
     }
     let gh = ci_re();
     let lines: Vec<&str> = text.split('\n').collect();
-    let mut out: Vec<String> = Vec::new();
+    let (mut out, mut from): (Vec<String>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut cur: Option<(String, String)> = None;
     let (mut head_at, mut last_time, mut groups) = (0usize, String::new(), 0usize);
     let close = |out: &mut Vec<String>, at: usize, last: &str| {
@@ -50,9 +50,10 @@ pub fn ci_log(text: &str) -> Option<(String, String)> {
             *h = h.replacen("{END}", last, 1);
         }
     };
-    for l in &lines {
+    for (i, l) in lines.iter().enumerate() {
         let Some(c) = caps(gh, l) else {
             out.push(l.to_string());
+            from.push(i + 1);
             continue;
         };
         let key = (c.get(1).map_or("", |m| m.as_str()).to_string(), c.get(2).map_or("", |m| m.as_str()).to_string());
@@ -68,6 +69,7 @@ pub fn ci_log(text: &str) -> Option<(String, String)> {
                 (false, false) => format!("{} | {} | ", key.0, key.1),
             };
             head_at = out.len();
+            from.push(0);
             out.push(if date.is_empty() {
                 format!("== {label}(no timestamp) ==")
             } else {
@@ -78,6 +80,7 @@ pub fn ci_log(text: &str) -> Option<(String, String)> {
         }
         last_time = time;
         out.push(c.get(5).unwrap().as_str().to_string());
+        from.push(i + 1);
     }
     close(&mut out, head_at, &last_time);
     static CARET: OnceLock<Regex> = OnceLock::new();
@@ -87,7 +90,7 @@ pub fn ci_log(text: &str) -> Option<(String, String)> {
     if colours > 0 {
         body = caret.replace_all(&body, "").into_owned();
     }
-    let (body, folded, folded_lines) = fold_quiet(&body);
+    let (body, from, folded, folded_lines) = fold_quiet(&body, &from);
     let note = format!("CI log: the job / step / timestamp prefix of each line replaced by {groups} step header{} (first and last time of each kept){}{}",
                        if groups == 1 { "" } else { "s" },
                        if colours > 0 { format!("; {colours} colour codes printed as text ('^[[1m') removed") } else { String::new() },
@@ -95,7 +98,7 @@ pub fn ci_log(text: &str) -> Option<(String, String)> {
                            format!("; {folded} quiet section{} ({folded_lines} lines) folded to their title: no error, failure, \
 warning, stack frame or file:line line in them (search the original for any of their lines)", if folded == 1 { "" } else { "s" })
                        } else { String::new() });
-    Some((body, note))
+    Some((body, note, from))
 }
 
 fn ci_signal(line: &str) -> bool {
@@ -114,12 +117,13 @@ fn ci_signal(line: &str) -> bool {
 
 const FOLD_MIN_LINES: usize = 6;
 
-fn fold_quiet(body: &str) -> (String, usize, usize) {
+fn fold_quiet(body: &str, from: &[usize]) -> (String, Vec<usize>, usize, usize) {
     let lines: Vec<&str> = body.split('\n').collect();
     let is_step = |l: &str| l.starts_with("== ") && l.ends_with(" ==");
     let starts: Vec<usize> =
         (0..lines.len()).filter(|&i| i == 0 || is_step(lines[i]) || lines[i].starts_with("##[group]")).collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut kept: Vec<usize> = Vec::with_capacity(lines.len());
     let (mut folded, mut folded_lines) = (0usize, 0usize);
     for (k, &s) in starts.iter().enumerate() {
         let e = starts.get(k + 1).copied().unwrap_or(lines.len());
@@ -132,13 +136,15 @@ fn fold_quiet(body: &str) -> (String, usize, usize) {
         if quiet {
             out.push(sec[0].to_string());
             out.push(format!("[pithio: {} quiet lines folded]", sec.len() - 1));
+            kept.extend([from[s], 0]);
             folded += 1;
             folded_lines += sec.len() - 1;
         } else {
             out.extend(sec.iter().map(|l| l.to_string()));
+            kept.extend(&from[s..e]);
         }
     }
-    (out.join("\n"), folded, folded_lines)
+    (out.join("\n"), kept, folded, folded_lines)
 }
 
 /// Each line as a terminal shows it after its carriage returns (later text overwrites from column 0, longer earlier

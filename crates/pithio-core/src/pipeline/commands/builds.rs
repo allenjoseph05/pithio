@@ -121,13 +121,14 @@ re!(mtp_from_re, r"^  from \S.*\.dll \(");
 /// Remove test-runner plumbing frames (the first frame of each trace and every other frame stay; each removed run
 /// becomes one "... N frames omitted" line), and for dotnet test the second copy of each failure message and repeats
 /// of an identical "from <dll>" line. None when there is nothing to remove.
-pub fn runner_noise(text: &str) -> Option<(String, String)> {
+pub fn runner_noise(text: &str) -> Option<(String, String, Vec<usize>)> {
     if !text.contains("\tat ") && !text.contains("   at ") && !text.contains("  from ") {
         return None;
     }
     let lines: Vec<&str> = text.split('\n').collect();
     let (mut out, mut frames, mut dup, mut froms): (Vec<String>, usize, usize, usize) = (Vec::new(), 0, 0, 0);
     let mut seen_from: HashSet<&str> = HashSet::new();
+    let mut from: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let l = lines[i];
@@ -136,6 +137,7 @@ pub fn runner_noise(text: &str) -> Option<(String, String)> {
             let above: HashSet<String> = out[start..].iter().map(|x| x.trim().to_string()).collect();
             if seen_from.insert(l) {
                 out.push(l.to_string());
+                from.push(i + 1);
             } else {
                 froms += 1;
             }
@@ -158,11 +160,13 @@ pub fn runner_noise(text: &str) -> Option<(String, String)> {
             let n = j - i;
             let indent: String = l.chars().take_while(|c| c.is_whitespace()).collect();
             out.push(format!("{indent}... {n} test-runner frame{} omitted (pithio)", if n == 1 { "" } else { "s" }));
+            from.push(0);
             frames += n;
             i = j;
             continue;
         }
         out.push(l.to_string());
+        from.push(i + 1);
         i += 1;
     }
     if frames + dup + froms == 0 {
@@ -180,7 +184,7 @@ pub fn runner_noise(text: &str) -> Option<(String, String)> {
             .collect();
         parts.push(format!("{} removed", removed.join(" and ")));
     }
-    Some((out.join("\n"), parts.join("; ")))
+    Some((out.join("\n"), parts.join("; "), from))
 }
 
 re!(
@@ -198,7 +202,7 @@ re!(composer_install_re, r"^\s+- Installing (\S+) \((\S+)\)");
 /// plugin banners, "Compiling N source files", ...; every [ERROR], [WARNING], test and build result stays) and
 /// progress snapshots superseded by a later one of the same kind (pnpm "Progress: resolved N, reused N, ..."; the last
 /// stays). None when there is nothing to remove.
-pub fn build_noise(text: &str) -> Option<(String, String)> {
+pub fn build_noise(text: &str) -> Option<(String, String, Vec<usize>)> {
     let maven = text.contains("[INFO] ") && text.split('\n').filter(|l| l.starts_with("[INFO]")).take(5).count() == 5;
     let snap = text.contains("rogress: ");
     let composer = text.contains("- Downloading ") && text.contains("- Installing ");
@@ -226,6 +230,7 @@ pub fn build_noise(text: &str) -> Option<(String, String)> {
         }
     }
     let (mut out, mut info, mut snaps, mut downloads) = (Vec::new(), 0usize, 0usize, 0usize);
+    let mut from: Vec<usize> = Vec::new();
     for (i, &l) in lines.iter().enumerate() {
         if composer
             && composer_download_re()
@@ -244,6 +249,7 @@ pub fn build_noise(text: &str) -> Option<(String, String)> {
             continue;
         }
         out.push(l);
+        from.push(i + 1);
     }
     if info + snaps + downloads == 0 {
         return None;
@@ -261,7 +267,7 @@ pub fn build_noise(text: &str) -> Option<(String, String)> {
     if snaps > 0 {
         parts.push(format!("{} removed (the last of each kind kept)", text::count(snaps, "progress snapshot")));
     }
-    Some((out.join("\n"), parts.join("; ")))
+    Some((out.join("\n"), parts.join("; "), from))
 }
 
 /// Remove the end summary's second copy of each warning / error (the line is kept where it first appeared). Nothing

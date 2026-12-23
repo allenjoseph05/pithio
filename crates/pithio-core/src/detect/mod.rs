@@ -32,7 +32,7 @@ fn res() -> &'static Res {
     R.get_or_init(|| {
         let r = |p: String| Regex::new(&p).expect("valid regex");
         Res {
-            html_start: r(r"(?i)\A(<!DOCTYPE html|<html[\s>])".replace(r"\s", S)),
+            html_start: r(r"(?is)\A(?:<!--.{0,4000}?-->\s*|<\?xml[^>]*>\s*)*(?:<!DOCTYPE html|<html[\s>])".replace(r"\s", S)),
             html: r(r"(?i)<body[\s>]|<head[\s>]|<div[\s>]|<p[\s>]|<span[\s>]|<a\s+href".replace(r"\s", S)),
             tag: r(r"<[a-zA-Z/][^>]{0,200}>".into()),
             diff: r(r"(?m)^(diff --git |@@ -\d+(,\d+)? \+\d+(,\d+)? @@|\+\+\+ |--- a/)".into()),
@@ -208,6 +208,15 @@ fn repetitive_starts(lines: &[&str]) -> f64 {
     keys.iter().filter(|k| c[k.as_str()] >= 3).count() as f64 / keys.len() as f64
 }
 
+fn headings(lines: &[&str]) -> usize {
+    let heading = |l: &str| {
+        let title = l.trim_start_matches('#');
+        (1..=6).contains(&(l.len() - title.len())) && title.starts_with(' ') && title.contains(char::is_alphabetic)
+    };
+    let blank = |i: Option<usize>| i.and_then(|i| lines.get(i)).is_none_or(|l| l.trim().is_empty());
+    (0..lines.len()).filter(|&i| heading(lines[i]) && blank(i.checked_sub(1)) && blank(Some(i + 1))).count()
+}
+
 pub fn detect(text: &str) -> &'static str {
     if text.is_empty() || text::strip(text).is_empty() {
         return "empty";
@@ -278,7 +287,7 @@ pub fn detect(text: &str) -> &'static str {
         return "code";
     }
     let links = lines.iter().filter(|l| l.contains("](")).count();
-    if links >= 8 && links as f64 >= 0.05 * n {
+    if links >= 8 && links as f64 >= 0.05 * n || headings(&lines) >= 4 {
         return "prose";
     }
     if crate::formats::patterns::run_output().is_match(s) {
@@ -331,6 +340,22 @@ mod tests {
             .collect();
         assert_eq!(detect(&page), "prose");
         assert!(!super::codeview::looks_like_source(&page));
+    }
+
+    #[test]
+    fn a_page_that_opens_with_a_comment_is_html_and_a_text_with_headings_is_prose() {
+        for before in ["<!--- managed by a tool.\n Do not edit --->\n", "<?xml version=\"1.0\"?>\n<!-- a -->\n", ""] {
+            let page = format!("{before}<!doctype html>\n<html class=\"no-js\">\n<head></head><body>one</body></html>");
+            assert_eq!(detect(&page), "html", "{before}");
+        }
+        assert_ne!(detect("<!-- settings -->\n<project>\n<a>1</a>\n</project>\n"), "html");
+        let mut doc = String::new();
+        for i in 0..8 {
+            doc.push_str(&format!("## Part {i}\n\n- errors in this\n- errors in that\n- warning: old\n- failed\n\n"));
+        }
+        assert_eq!(detect(&doc), "prose");
+        let script: String = (0..30).map(|i| format!("# step {i}\nWARN retry {i}\n\nERROR gave up {i}\n")).collect();
+        assert_eq!(detect(&script), "logs");
     }
 
     #[test]

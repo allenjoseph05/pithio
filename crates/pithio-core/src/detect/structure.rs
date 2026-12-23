@@ -3,7 +3,7 @@
 //! contract's level 3 outline: every line down to the indentation depth that fits, exactly and with its line number,
 //! each collapsed part marked with its lines.
 
-use crate::detect::gaps::{left_out, NOTE_CHARS};
+use crate::detect::gaps::{Numbers, NOTE_CHARS};
 use crate::formats::text;
 use crate::formats::tokens::ntok;
 use regex::Regex;
@@ -141,7 +141,7 @@ pub fn outline(text: &str, budget: usize) -> (String, Option<usize>) {
         let mut out: Vec<String> = Vec::new();
         let mut next = 0;
         let mut shown = 0;
-        let gap = |a: usize, z: usize| left_out(&lines, a, z, 0, NOTE_CHARS);
+        let gap = |a: usize, z: usize| Numbers::default().left_out(&lines, a, z, 0, NOTE_CHARS);
         for i in 0..n {
             if blank[i] || !keep(i) {
                 continue;

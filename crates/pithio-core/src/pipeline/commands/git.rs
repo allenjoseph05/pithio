@@ -93,8 +93,9 @@ pub fn gitlog(text: &str) -> (String, String) {
             &authors.iter().next().unwrap()[8..]
         ));
     }
-    for t in &common {
-        parts.push(format!("{} commits carry the trailer '{}'", trailer_count[t], text::strip(t)));
+    if !common.is_empty() {
+        let each = common.iter().map(|t| format!("'{}' ({} commits)", text::strip(t), trailer_count[t]));
+        parts.push(format!("trailers left out of the messages: {}", each.collect::<Vec<_>>().join(", ")));
     }
     if commits.len() > LOG_BODIES {
         parts.push(format!(

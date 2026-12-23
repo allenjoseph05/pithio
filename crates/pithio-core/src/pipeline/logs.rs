@@ -1,12 +1,12 @@
 use super::Input;
 use super::{more, put, same, Outcome, Res, LEVEL1};
-use crate::detect::gaps::{left_out, numbered, NOTE_CHARS};
+use crate::detect::gaps::{Numbers, NOTE_CHARS};
 use crate::detect::traces::{traces, Trace};
 use crate::formats::tokens::ntok;
 use crate::formats::{repeats, text};
 use indexmap::IndexMap;
 use regex::Regex;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 fn fold_repeats(lines: &[&str], ci: bool) -> (Vec<String>, bool) {
@@ -123,7 +123,7 @@ fn errors_first(firsts: &[usize], dec: &[bool], last: Option<usize>) -> (Vec<usi
     (ranked, decisive)
 }
 
-fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
+fn log_digest(lines: &[&str], numbers: &Numbers, budget: usize) -> (String, String) {
     let n = lines.len();
     let kinds: Vec<String> = lines.iter().map(|l| line_kind(l)).collect();
     let prob: Vec<bool> = lines.iter().map(|l| crate::formats::patterns::names_problem(l)).collect();
@@ -145,10 +145,10 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
     let render = |sel: &BTreeSet<usize>, max_chars: usize| -> String {
         let mut out: Vec<String> = Vec::new();
         let mut next = 0;
-        let gap = |a: usize, z: usize| left_out(lines, a, z, (a..z).filter(|&i| prob[i]).count(), NOTE_CHARS);
+        let gap = |a: usize, z: usize| numbers.left_out(lines, a, z, (a..z).filter(|&i| prob[i]).count(), NOTE_CHARS);
         for &i in sel {
             out.extend(gap(next, i));
-            out.push(numbered(i, &cut(lines[i], max_chars)));
+            out.push(numbers.line(i, &cut(lines[i], max_chars)));
             next = i + 1;
         }
         out.extend(gap(next, n));
@@ -160,11 +160,16 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
         let mut out = vec![format!("[kinds of line ({} in all), most frequent first: count, first and last line, the line with ids and numbers as #; \
                                     ! = names a problem]", by_count.len())];
         for (t, (f, l, c)) in by_count.iter().take(k) {
-            out.push(format!("{c:>5}x lines {}-{}{}: {}", f + 1, l + 1, if prob[*f] { " !" } else { "" }, cut(t, 240)));
+            let at = numbers.of(*f).zip(numbers.of(*l)).map_or(String::new(), |(f, l)| format!(" lines {f}-{l}"));
+            out.push(format!("{c:>5}x{at}{}: {}", if prob[*f] { " !" } else { "" }, cut(t, 240)));
         }
         if k < by_count.len() {
             let rest: usize = by_count[k..].iter().map(|(_, (_, _, c))| c).sum();
-            out.push(format!("[… {} rarer kinds ({rest} lines) NOT listed]", by_count.len() - k));
+            out.push(format!(
+                "[… {} ({}) NOT listed]",
+                text::count(by_count.len() - k, "rarer kind"),
+                text::count(rest, "line")
+            ));
         }
         out.join("\n")
     };
@@ -216,7 +221,7 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
             return (view, String::new());
         }
         let room = budget.saturating_sub(ntok(&view) + 60) * share / 100;
-        let more = fit_traces(&found, &sel, room, |i| ntok(&numbered(i, &cut(lines[i], max_chars))) + 1);
+        let more = fit_traces(&found, &sel, room, |i| ntok(&numbers.line(i, &cut(lines[i], max_chars))) + 1);
         let fuller = render(&more, max_chars);
         let (view, sel) = if ntok(&fuller) <= budget { (fuller, more) } else { (view, sel) };
         let hidden = found.iter().flat_map(|t| &t.lines).filter(|i| !sel.contains(i)).count();
@@ -330,10 +335,12 @@ fn mostly_in_long_lines(lines: &[&str]) -> bool {
     beyond * 10 >= all * 9
 }
 
-fn cut_lines(digest: &str, lines: &[&str]) -> String {
+fn cut_lines(digest: &str, lines: &[&str], numbers: &Numbers) -> String {
+    let source: HashMap<usize, &str> =
+        lines.iter().enumerate().filter_map(|(i, l)| Some((numbers.of(i)?, *l))).collect();
     let cut = |l: &&str| {
         let Some((n, shown)) = l.strip_suffix('…').and_then(|l| l.split_once(": ")) else { return false };
-        let source = n.parse::<usize>().ok().and_then(|n| lines.get(n.checked_sub(1)?));
+        let source = n.parse::<usize>().ok().and_then(|n| source.get(&n));
         source.and_then(|s| s.strip_prefix(shown)).is_some_and(|rest| !rest.is_empty() && rest != "…")
     };
     match digest.lines().filter(cut).count() {
@@ -355,7 +362,12 @@ pub(super) fn logs(inp: &Input) -> Res<Outcome> {
         if t_in <= settings.full_view_tokens {
             return Ok(same(text, t_in, "passthrough(field lines: fit)"));
         }
-        let (view, how) = crate::detect::fields::digest(&all, &rows, settings.full_view_tokens.saturating_sub(250));
+        let (view, how) = crate::detect::fields::digest(
+            &all,
+            &rows,
+            &settings.numbers,
+            settings.full_view_tokens.saturating_sub(250),
+        );
         let handle = put(store, text)?;
         let out = format!("[pithio: NOTE level 3, focused: {} lines with the same fields; shown: {how}; the other lines are NOT shown \
                            here, do not guess them: fetch lines with --start LINE --lines COUNT]\n{view}\n[pithio: original {t_in} tokens: {}]",
@@ -393,8 +405,8 @@ pub(super) fn logs(inp: &Input) -> Res<Outcome> {
         if mostly_in_long_lines(&all) {
             return Ok(same(text, t_in, "passthrough(a few very long lines)"));
         }
-        let (digest, how) = log_digest(&all, settings.full_view_tokens.saturating_sub(270));
-        let cut = cut_lines(&digest, &all);
+        let (digest, how) = log_digest(&all, &settings.numbers, settings.full_view_tokens.saturating_sub(270));
+        let cut = cut_lines(&digest, &all, &settings.numbers);
         let handle = put(store, text)?;
         let out_text = format!("[pithio: NOTE level 3, focused: {}; shown with their line numbers: {how}{cut}; the rest is NOT shown \
                                 here, do not guess it: fetch lines with --start LINE --lines COUNT]\n{digest}\n[pithio: original {t_in} tokens: {}]",

@@ -55,8 +55,11 @@ fn group_index(header: &[String], body: &[Vec<String>], delim: char, cap: usize)
         list.push_str(&item);
         listed += 1;
     }
-    let rest =
-        if listed < groups.len() { format!("; and {} more groups", groups.len() - listed) } else { String::new() };
+    let rest = if listed < groups.len() {
+        format!("; and {}", text::count(groups.len() - listed, "more group"))
+    } else {
+        String::new()
+    };
     Some(format!("rows come in {} groups of consecutive rows sharing {}: {list}{rest}", groups.len(), names.join(", ")))
 }
 
