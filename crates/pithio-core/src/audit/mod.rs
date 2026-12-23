@@ -77,6 +77,7 @@ fn declared(route: &str) -> Option<&'static Regex> {
     match route {
         "command(tests)" => once!(concat!(
             r"^\s*(ok [0-9]+\b|test .* \.\.\. ok$|\S+::\S.* PASSED|--- PASS: |=== (RUN|PAUSE|CONT|NAME) ",
+            r"|(cachedir|plugins|benchmark): |hypothesis profile |asyncio: mode=",
             r"|PASS +\S|(✓|✔|√) \S|Start +[0-9]+: |[0-9]+/[0-9]+ Test +#[0-9]+: .* Passed )"
         )),
         "command(gitlog)" => once!(r"^    |^ \S.* \| +[0-9]+ [+-]+$"),
@@ -254,7 +255,8 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
     }
     if route == "command(tests)" && !missing.is_empty() {
         let passing = rspec_passing(&plain);
-        missing.retain(|l| !passing.contains(l));
+        let shortened = |l: &str| pipeline::squeeze_rule(l).or_else(|| pipeline::without_percent_padding(l));
+        missing.retain(|l| !passing.contains(l) && !shortened(l).is_some_and(|s| out_lines.contains(s.trim_end())));
     }
     if frames && !missing.is_empty() {
         let stripped: HashSet<&str> = out_lines.iter().map(|x| x.trim()).collect();

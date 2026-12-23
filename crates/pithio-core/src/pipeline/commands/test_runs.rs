@@ -1,4 +1,4 @@
-use super::tap_ok_re;
+use super::{pytest_start_re, tap_ok_re};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -8,6 +8,10 @@ re!(cargo_ok_re, r"^test .+ \.\.\. ok$");
 re!(tap_directive_re, r"(?i)# *(SKIP|TODO)");
 
 re!(pytest_passed_re, r"^[^ ]+::[^ ].* PASSED( +\[ *[0-9]+%\])?$");
+
+re!(pytest_plugin_re, r"^(cachedir: |plugins: |benchmark: [0-9]|hypothesis profile |asyncio: mode=)");
+
+re!(pytest_percent_re, r"[ \t]{3,}(\[ *[0-9]+%\]|[0-9]+% [█▏▎▍▌▋▊▉]+)[ \t]*$");
 
 re!(go_record_re, r"^[ \t]*(--- (PASS|FAIL|SKIP): |=== (RUN|PAUSE|CONT|NAME) +)(\S+)");
 
@@ -97,6 +101,32 @@ fn rspec_passing_leaves(lines: &[&str]) -> HashSet<usize> {
     out
 }
 
+const WORTH_A_SENTENCE: usize = 160;
+
+fn pytest_plugin_lines(lines: &[&str]) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    let mut starting = false;
+    for (i, l) in lines.iter().enumerate() {
+        if pytest_start_re().is_match(l) {
+            starting = true;
+        } else if l.trim().is_empty() || l.starts_with("collect") {
+            starting = false;
+        } else if starting && pytest_plugin_re().is_match(l) {
+            out.insert(i);
+        }
+    }
+    if out.iter().map(|&i| lines[i].len()).sum::<usize>() < WORTH_A_SENTENCE {
+        out.clear();
+    }
+    out
+}
+
+pub(crate) fn without_percent_padding(line: &str) -> Option<String> {
+    pytest_percent_re().captures(line).map(|c| format!("{}  {}", &line[..c.get(0).unwrap().start()], &c[1]))
+}
+
+pub(super) const ALL_SHOWN: &str = "failures, errors, skips, output and summaries kept in full";
+
 /// Drop only the one-line records of passing tests; keep failures, errors, skips, output and summaries verbatim.
 pub fn tests(text: &str) -> Option<(String, String)> {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -108,9 +138,14 @@ pub fn tests(text: &str) -> Option<(String, String)> {
     };
     let leaves = if which == Some("rspec") { rspec_passing_leaves(&lines) } else { HashSet::new() };
     let leaves = if leaves.len() >= 10 { leaves } else { HashSet::new() };
+    let pytest = which.is_none() && lines.iter().any(|l| pytest_start_re().is_match(l));
+    let plugins = if pytest { pytest_plugin_lines(&lines) } else { HashSet::new() };
     let mut out: Vec<&str> = Vec::new();
     let (mut passed, mut markers) = (0usize, 0usize);
     for (idx, &l) in lines.iter().enumerate() {
+        if plugins.contains(&idx) {
+            continue;
+        }
         let pass = cargo_ok_re().is_match(l)
             || pytest_passed_re().is_match(l)
             || tap_pass(l)
@@ -179,10 +214,10 @@ pub fn tests(text: &str) -> Option<(String, String)> {
         similar = n;
         out = folded;
     }
-    if passed == 0 && repeats == 0 && similar == 0 {
+    if passed == 0 && repeats == 0 && similar == 0 && !pytest {
         return None;
     }
-    let mut squeezed = 0usize;
+    let (mut squeezed, mut unpadded) = (0usize, 0usize);
     let out: Vec<String> = out
         .into_iter()
         .map(|l| match squeeze_rule(&l) {
@@ -190,9 +225,18 @@ pub fn tests(text: &str) -> Option<(String, String)> {
                 squeezed += 1;
                 s
             }
-            None => l,
+            None => match without_percent_padding(&l).filter(|_| pytest) {
+                Some(s) => {
+                    unpadded += 1;
+                    s
+                }
+                None => l,
+            },
         })
         .collect();
+    if passed == 0 && repeats == 0 && similar == 0 && squeezed == 0 && unpadded == 0 && plugins.is_empty() {
+        return None;
+    }
     let what = match which {
         Some("go") => "'--- PASS' lines, and the '=== RUN/PAUSE/CONT' lines of tests that did not fail",
         Some("jest") => "'PASS <file>' and '✓' lines",
@@ -206,20 +250,23 @@ pub fn tests(text: &str) -> Option<(String, String)> {
     let mut note = if passed > 0 {
         format!("{passed} passing tests not listed{extra} ({what} removed); failures, errors, skips, output and summaries kept in full")
     } else {
-        "failures, errors, skips, output and summaries kept in full".to_string()
+        ALL_SHOWN.to_string()
     };
     if repeats > 0 {
         note.push_str(&format!("; {repeats} repeats of a line already shown in the same failing test removed (each shown once with its count)"));
     }
     if similar > 0 {
-        note = note.replace(
-            "failures, errors, skips, output and summaries kept in full",
-            "every failure line, error, skip and summary kept",
-        );
+        note = note.replace(ALL_SHOWN, "every failure line, error, skip and summary kept");
         note.push_str(&format!(
             "; {similar} lines of a failing test that repeat the line before them with other numbers removed \
 (the first {SHAPE_KEEP_HEAD} and last {SHAPE_KEEP_TAIL} of each run kept; search the original to read them)"
         ));
+    }
+    if !plugins.is_empty() {
+        note.push_str(&format!("; {} start-up lines on plugins, their settings and the cache left out", plugins.len()));
+    }
+    if unpadded > 0 {
+        note.push_str("; padding before the progress percentage removed");
     }
     if squeezed > 0 {
         note.push_str(&format!(
@@ -229,7 +276,7 @@ pub fn tests(text: &str) -> Option<(String, String)> {
     Some((out.join("\n"), note))
 }
 
-pub(super) fn squeeze_rule(line: &str) -> Option<String> {
+pub(crate) fn squeeze_rule(line: &str) -> Option<String> {
     static R: OnceLock<Regex> = OnceLock::new();
     let r = R.get_or_init(|| Regex::new(r"^(=+|-+|_+|\*+|~+|#+)( .* (=+|-+|_+|\*+|~+|#+))?$").unwrap());
     let c = r.captures(line.trim_end())?;

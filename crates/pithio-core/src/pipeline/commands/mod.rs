@@ -25,7 +25,8 @@ use self::diagnostics::diagnostics;
 use self::git::{diff, gitlog};
 use self::listings::{a11y, paths, psql, tree, tree_outline};
 use self::terraform::terraform;
-use self::test_runs::{runner, tests};
+use self::test_runs::{runner, tests, ALL_SHOWN};
+pub(crate) use self::test_runs::{squeeze_rule, without_percent_padding};
 use super::Input;
 use super::{more, put, Outcome, Res, LEVEL1};
 use crate::formats::text;
@@ -51,7 +52,7 @@ re!(cargo_running_re, r"^running [0-9]+ tests?$");
 
 re!(cargo_result_re, r"^test result: ");
 
-re!(pytest_start_re, r"^=+ test session starts =+$");
+re!(pytest_start_re, r"^(=+ test session starts =+|Test session starts \(platform: .*\))$");
 
 re!(tap_ok_re, r"^[ \t]*ok [0-9]+( |$)");
 
@@ -163,7 +164,8 @@ pub(super) fn command(inp: &Input, kind: &str) -> Res<Option<Outcome>> {
     let handle = put(store, text)?;
     let out = format!("[pithio: NOTE {level}: {note}]\n{body}\n[pithio: original {t_in} tokens: {}]", more(&handle));
     let t_out = ntok(&out);
-    if t_out >= t_in || t_out > settings.full_view_tokens {
+    let small_gain = (kind == "paths" || note.starts_with(ALL_SHOWN)) && t_out * 100 > t_in * 90;
+    if t_out >= t_in || small_gain || t_out > settings.full_view_tokens {
         return if kind == "tree" { outline(inp, &handle) } else { Ok(None) };
     }
     Ok(Some(Outcome { text: out, tokens_in: t_in, tokens_out: t_out, method: format!("command({kind})") }))

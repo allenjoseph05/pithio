@@ -392,3 +392,128 @@ fn msbuild_summary_repeats_are_removed_once_shown() {
     assert_eq!(body.matches("CS8602").count(), 1);
     assert!(body.contains("    1 Warning(s)") && body.contains("    1 Error(s)") && body.contains("Build FAILED."));
 }
+
+fn shortened(text: &str) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::new(dir.path()).unwrap();
+    let out = crate::pipeline::process(text, &store, &crate::pipeline::Settings::default(), None).unwrap();
+    (out.text, out.method)
+}
+
+fn passes_audit(text: &str, view: &str, method: &str) {
+    let lines = crate::audit::answer_lines(text, view, method);
+    assert!(lines.is_none_or(|l| l.missing.is_empty()), "{view}");
+    let handle = crate::store::Store::handle(text);
+    assert_eq!(crate::audit::contract::check(text, view, method, &handle).failure, None, "{view}");
+}
+
+#[test]
+fn a_folder_listing_with_a_heading_and_messages_is_grouped_exactly() {
+    let top = "/workspace/shop__orders__2.1";
+    let mut v = vec![format!("Here are the files up to 2 levels deep in {top}:"), format!("{top}/")];
+    v.extend(["LICENSE", "README.md", "docs/"].map(|f| format!("{top}/{f}")));
+    v.extend((0..14).map(|i| format!("{top}/docs/guide {i}.rst")));
+    v.extend((0..14).map(|i| format!("{top}/app/(shop)/[id]/page{i}.tsx")));
+    v.extend(["".into(), "find: '/workspace/private': Permission denied".into(), "[exit code 1]".to_string()]);
+    let text = v.join("\n") + "\n";
+    let (view, method) = shortened(&text);
+    assert_eq!(method, "command(paths)", "{view}");
+    assert!(view.contains("level 1, lossless: 32 paths grouped by folder under one shared root"), "{view}");
+    assert!(view.contains(&format!("\n{top}/  (every path below starts here)\nHere are the files")), "{view}");
+    assert!(view.contains("\n./\n  .\n  LICENSE\n  README.md\n  docs/\ndocs/\n  guide 0.rst\n"), "{view}");
+    assert!(view.contains("\napp/(shop)/[id]/\n  page0.tsx\n"), "{view}");
+    assert!(view.contains("\n\nfind: '/workspace/private': Permission denied\n[exit code 1]\n"), "{view}");
+    passes_audit(&text, &view, &method);
+}
+
+#[test]
+fn a_path_list_that_would_not_come_back_exactly_stays_whole() {
+    let list: Vec<String> = (0..30).map(|i| format!("src/features/orders/part{i}.ts")).collect();
+    let with = |line: &str| format!("{line}\n{}", list.join("\n"));
+    assert!(super::paths(&with("two lists:")).is_some());
+    assert!(super::paths(&with("  an indented heading")).is_none());
+    assert!(super::paths(&with("these are under src: /")).is_none());
+    let chatty: String = list.iter().map(|p| format!("{p}\nchecked, nothing to do\n")).collect();
+    assert!(super::paths(&chatty).is_none());
+}
+
+#[test]
+fn a_windows_path_list_keeps_folders_with_spaces() {
+    let v: Vec<String> = (0..30).map(|i| format!("C:\\Users\\Ann Lee\\shop app\\src\\m{}\\f{i}.rs", i / 10)).collect();
+    let (view, method) = shortened(&v.join("\n"));
+    assert!(
+        view.contains("C:\\Users\\Ann Lee\\shop app\\src\\  (every path below starts here)\nm0\\\n  f0.rs"),
+        "{view}"
+    );
+    passes_audit(&v.join("\n"), &view, &method);
+}
+
+fn pytest_run(pass: usize) -> String {
+    let rule = |t: &str| format!("{} {t} {}", "=".repeat(190), "=".repeat(190));
+    let mut v = vec![rule("test session starts")];
+    v.push("platform linux -- Python 3.12.4, pytest-8.3.3, pluggy-1.5.0 -- /opt/venv/bin/python".into());
+    v.push("cachedir: .pytest_cache".into());
+    v.push("Using --randomly-seed=2602624319".into());
+    v.push(
+        "hypothesis profile 'default' -> database=DirectoryBasedExampleDatabase(PosixPath('/w/app/.hypothesis'))"
+            .into(),
+    );
+    v.push("benchmark: 5.1.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 warmup=False)".into());
+    v.push("rootdir: /w/app".into());
+    v.push("configfile: pyproject.toml".into());
+    v.push(
+        "plugins: cov-6.0.0, randomly-3.16.0, hypothesis-6.119.3, asyncio-0.24.0, xdist-3.6.1, mock-3.14.0, bdd-8.0.0"
+            .into(),
+    );
+    v.push("asyncio: mode=Mode.STRICT, default_loop_scope=None".into());
+    v.push(format!("collected {} items", pass + 1));
+    v.push(String::new());
+    v.extend((0..pass).map(|i| format!("tests/test_a.py::test_{i} PASSED{}[ {}%]", " ".repeat(300), 10 + i)));
+    v.push(format!("tests/test_a.py::test_total FAILED{}[100%]", " ".repeat(300)));
+    v.push(rule("FAILURES"));
+    v.push("plugins: this line was printed by the test itself".into());
+    v.extend((0..12).map(|i| format!("order {i} of customer c{i}: {} euros, shipped to street {i}", i * 7)));
+    v.push("E   assert 3 == 4".into());
+    v.push("tests/test_a.py:12: AssertionError".into());
+    v.push(rule(&format!("1 failed, {pass} passed in 0.31s")));
+    v.join("\n") + "\n"
+}
+
+#[test]
+fn a_single_short_start_up_line_is_not_worth_a_sentence() {
+    let text: Vec<String> = pytest_run(9)
+        .lines()
+        .filter(|l| !["hypothesis p", "benchmark: 5", "plugins: cov", "asyncio: mod"].iter().any(|p| l.starts_with(p)))
+        .map(str::to_string)
+        .collect();
+    let (view, _) = shortened(&text.join("\n"));
+    assert!(view.contains("\ncachedir: .pytest_cache\n") && !view.contains("start-up lines"), "{view}");
+}
+
+#[test]
+fn a_short_pytest_run_loses_its_padding_and_plugin_lines_only() {
+    for pass in [0, 2] {
+        let text = pytest_run(pass);
+        let (view, method) = shortened(&text);
+        assert_eq!(method, "command(tests)", "{view}");
+        for gone in ["cachedir:", "plugins: cov", "hypothesis profile", "benchmark: 5", "asyncio: mode", "    "] {
+            assert!(!view.contains(gone), "{gone}: {view}");
+        }
+        for kept in [
+            "platform linux -- Python 3.12.4",
+            "Using --randomly-seed=2602624319",
+            "rootdir: /w/app",
+            "configfile: pyproject.toml",
+            "tests/test_a.py::test_total FAILED  [100%]",
+            "plugins: this line was printed by the test itself",
+            "tests/test_a.py:12: AssertionError",
+        ] {
+            assert!(view.contains(kept), "{kept}: {view}");
+        }
+        assert!(view.contains(&format!("========== 1 failed, {pass} passed in 0.31s ==========")), "{view}");
+        assert!(view.contains("5 start-up lines on plugins, their settings and the cache left out"), "{view}");
+        passes_audit(&text, &view, &method);
+        let lost = view.replace("tests/test_a.py::test_total FAILED  [100%]\n", "");
+        assert!(!crate::audit::answer_lines(&text, &lost, &method).unwrap().missing.is_empty());
+    }
+}

@@ -22,6 +22,7 @@ mod wrappers;
 pub(crate) use self::ci::ci_re;
 pub use self::ci::{ci_detect, render_cr};
 use self::commands::command;
+pub(crate) use self::commands::{squeeze_rule, without_percent_padding};
 use self::config::config;
 pub use self::documents::select_text;
 use self::documents::{html, prose_sel};

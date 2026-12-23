@@ -7,6 +7,11 @@
   tokens, each with its line number or the number `--item` takes. For a stored web page the line numbers now lead to
   the right place in the stored HTML. Very long originals take a second or two instead of half a minute.
 - **`pithio more --help` and `pithio q --help` print their usage** instead of looking for an original of that name.
+- **File lists are grouped by folder even with a heading or an error message in them.** One line that was not a path left
+  the full path on every line. `rg --files` and `grep -rl` are now grouped too: they print names, not file contents.
+- **Short pytest runs are shortened too.** Wide separator lines, padding and the start-up lines on plugins and the cache are
+  left out. Platform, random seed, root folder, configuration file, warnings, results and failures stay.
+- **`pithio audit` no longer fails a pytest view because its separator lines were shortened.**
 - **Rows of data are no longer folded as repeated log lines.** A printed table, a list of metrics, hashes or file names
   could be shortened to its first row and "more lines of the kinds shown above (other numbers)", although the numbers
   were the answer. Only log events, passing tests and progress lines are folded now, and never across a different

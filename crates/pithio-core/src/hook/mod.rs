@@ -76,6 +76,10 @@ pub fn reads_local_file(tool: &str, command: Option<&str>) -> bool {
         let first = words.next().unwrap_or("");
         let first = first.trim_matches(['"', '\'']);
         let first = first.rsplit(['/', '\\']).next().unwrap_or(first).trim_end_matches(".exe");
+        let searches = matches!(first, "grep" | "rg" | "ag");
+        if searches && words.clone().any(lists_names) {
+            return !cmd.split('|').skip(1).all(keeps_names);
+        }
         let has_file =
             words.any(|w| !w.starts_with('-') && !w.starts_with('<') && !w.chars().all(|ch| ch.is_ascii_digit()));
         (has_file
@@ -102,6 +106,19 @@ pub fn reads_local_file(tool: &str, command: Option<&str>) -> bool {
             ))
             || (first == "git" && part.contains(" show ") && part.contains(':'))
     })
+}
+
+fn lists_names(flag: &str) -> bool {
+    matches!(flag, "--files" | "--files-with-matches" | "--files-without-match" | "--files-without-matches")
+        || flag.strip_prefix('-').is_some_and(|f| {
+            !f.starts_with('-') && f.contains('l') && f.chars().all(|c| "rRnilEFwHshIzaPuS".contains(c))
+        })
+}
+
+fn keeps_names(part: &str) -> bool {
+    let first = part.split_whitespace().next().unwrap_or("");
+    let plain = ["head", "tail", "sort", "uniq", "wc", "grep", "rg", "select-object", "sort-object", "measure-object"];
+    plain.contains(&first)
 }
 
 /// Whether a command that prints a local file prints data (`.json`, `.csv`, `.log`, ... or a file under a `log`
@@ -1047,6 +1064,29 @@ why does login fail on Safari
             })
             .collect();
         assert_eq!(trim_from(&yaml, "Bash", Some("sed -n 1,1200p deploy/values.yaml"), &mut ctx).unwrap(), None);
+    }
+
+    #[test]
+    fn a_search_that_prints_only_file_names_is_not_a_file_read() {
+        for cmd in [
+            "rg --files -g '!uv.lock' | sort",
+            "cd app; grep -rl TODO src | head -40",
+            "rg -il timeout crates | rg -v tests | wc -l",
+            "grep -rnl --include=*.py main .",
+        ] {
+            assert!(!reads_local_file("Bash", Some(cmd)), "{cmd}");
+        }
+        for cmd in [
+            "grep -rl TODO src | xargs cat",
+            "rg --files src | xargs sed -n 1,20p",
+            "rg -l 'a|b' src",
+            "rg --files | ForEach-Object { Get-Content $_ }",
+            "rg --files; cat README.md",
+            "grep -rn --color=always url src",
+            "grep -i level src/log.rs",
+        ] {
+            assert!(reads_local_file("Bash", Some(cmd)), "{cmd}");
+        }
     }
 
     #[test]

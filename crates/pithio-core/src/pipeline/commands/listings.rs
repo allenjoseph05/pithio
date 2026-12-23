@@ -130,59 +130,83 @@ pub fn psql(text: &str) -> Option<(String, String)> {
 
 re!(bare_file_re, r"^\.?[\w@+~-][\w.@+~-]*$");
 
-re!(path_line_re, r"^(?:[A-Za-z]:)?[\\/]?(?:[\w.@+~-]+[\\/])+[\w.@+~ -]*[\w.@+~-]$");
+re!(
+    path_line_re,
+    concat!(
+        r"^(?:(?:[A-Za-z]:|\.{1,2})?[\\/](?:[\w.@+~()\[\]{}$#=%,&'! -]+[\\/])*|(?:[\w.@+~()\[\]{}$#=%,&'!-]+[\\/])+)",
+        r"[\w.@+~()\[\]{}$#=%,&'! -]*[\w.@+~()\[\]{}$#=%,&'!-][\\/]?$"
+    )
+);
 
-/// A list of paths, one per line (20+ lines, 90 % of the non-blank ones look like paths with a folder): the folder
-/// shared by all is written once, and each run of entries in one folder becomes the folder followed by its entries,
-/// indented. Lossless: every path is the root + its folder + its entry; order is kept.
+const PATHS_AT_LEAST: usize = 12;
+
+/// A list of paths, one per line (12+ of them, 80 % of the non-blank lines): the folder shared by all is written once,
+/// and each run of entries in one folder becomes the folder followed by its entries, indented. The few other lines
+/// (a heading, an error, an exit code) stay as they are. Lossless: every path is the root + its folder + its entry;
+/// order is kept, and the view is decoded and compared before it is used.
 pub fn paths(text: &str) -> Option<(String, String)> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let items: Vec<&str> = lines.iter().copied().filter(|l| !l.trim().is_empty()).collect();
-    let hits = items.iter().filter(|l| path_line_re().is_match(l)).count();
-    let bare = items.iter().filter(|l| !path_line_re().is_match(l) && bare_file_re().is_match(l)).count();
-    if items.len() < 20 || hits + bare != items.len() || (hits as f64) < 0.8 * items.len() as f64 {
+    let body = text.trim_end_matches('\n');
+    let lines: Vec<&str> = body.split('\n').collect();
+    let is_path = |l: &str| path_line_re().is_match(l);
+    let hits: Vec<&str> = lines.iter().copied().filter(|l| is_path(l)).collect();
+    let filled = lines.iter().filter(|l| !l.trim().is_empty()).count();
+    if hits.len() < PATHS_AT_LEAST || hits.len() * 10 < filled * 8 {
         return None;
     }
-    let sep = if items.iter().filter(|l| l.contains('\\')).count() > items.len() / 2 { '\\' } else { '/' };
-    let split = |p: &str| -> (String, String) {
-        match p.rfind(sep) {
-            Some(i) => (p[..=i].to_string(), p[i + 1..].to_string()),
-            None => (String::new(), p.to_string()),
-        }
+    let sep = if hits.iter().filter(|l| l.contains('\\')).count() > hits.len() / 2 { '\\' } else { '/' };
+    let split = |p: &str| -> usize { p.strip_suffix(sep).unwrap_or(p).rfind(sep).map_or(0, |i| i + 1) };
+    let top = format!("{}{sep}", hits[0].strip_suffix(sep).unwrap_or(hits[0]));
+    let top = hits[1..].iter().all(|p| p.starts_with(&top)).then_some(top);
+    let bare = |l: &str| !is_path(l) && bare_file_re().is_match(l);
+    let mut root = match &top {
+        Some(t) => t.clone(),
+        None if lines.iter().any(|l| bare(l)) => String::new(),
+        None => hits[0][..split(hits[0])].to_string(),
     };
-    let dirs: Vec<String> = items.iter().map(|p| split(p).0).collect();
-    let mut root = dirs[0].clone();
-    for d in &dirs {
-        while !d.starts_with(&root) {
+    for p in &hits[top.is_some() as usize..] {
+        while !p[..split(p)].starts_with(&root) {
             root.pop();
-            match root.rfind(sep) {
-                Some(i) => root.truncate(i + 1),
-                None => root.clear(),
-            }
+            root.truncate(split(&root));
         }
     }
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 8);
     if !root.is_empty() {
         out.push(format!("{root}  (every path below starts here)"));
     }
-    let mut cur: Option<String> = None;
-    for p in &items {
-        let (d, f) = split(p);
-        let rel = d[root.len()..].to_string();
-        if cur.as_deref() != Some(rel.as_str()) {
-            out.push(if rel.is_empty() { "./".to_string() } else { rel.clone() });
-            cur = Some(rel);
+    let mut cur: Option<&str> = None;
+    let mut others = 0usize;
+    for &l in &lines {
+        let (folder, entry) = if l == root && l.ends_with(sep) {
+            ("", ".")
+        } else if bare(l) && root.is_empty() {
+            ("", l)
+        } else if is_path(l) && l.starts_with(&root) {
+            l[root.len()..].split_at(split(l) - root.len())
+        } else {
+            out.push(l.to_string());
+            others += !l.trim().is_empty() as usize;
+            cur = None;
+            continue;
+        };
+        if cur != Some(folder) {
+            out.push(if folder.is_empty() { "./".to_string() } else { folder.to_string() });
+            cur = Some(folder);
         }
-        out.push(format!("  {f}"));
+        out.push(format!("  {entry}"));
+    }
+    let view = out.join("\n");
+    if crate::audit::contract::ungroup_paths(&view).as_deref() != Some(body) {
+        return None;
     }
     let note = format!(
-        "{} paths grouped by folder{}; every path = {}folder + entry, order kept{}",
-        items.len(),
-        if root.is_empty() { String::new() } else { " under one shared root".into() },
+        "{} paths grouped by folder{}; every path = {}folder + entry, order kept{}{}",
+        filled - others,
+        if root.is_empty() { "" } else { " under one shared root" },
         if root.is_empty() { "" } else { "root + " },
+        if others > 0 { "; other lines as they were" } else { "" },
         if text.ends_with('\n') { "; trailing line ending omitted" } else { "" }
     );
-    Some((out.join("\n"), note))
+    Some((view, note))
 }
 
 /// Replace the drawing in front of each item by indentation (two columns = one space); items verbatim.

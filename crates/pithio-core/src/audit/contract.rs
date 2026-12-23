@@ -164,7 +164,7 @@ fn ungroup_search(body: &str) -> Option<String> {
     Some(rows.join("\n"))
 }
 
-fn ungroup_paths(body: &str) -> Option<String> {
+pub(crate) fn ungroup_paths(body: &str) -> Option<String> {
     let mut lines = body.split('\n').peekable();
     let root = lines.peek()?.strip_suffix("  (every path below starts here)");
     if root.is_some() {
@@ -174,11 +174,12 @@ fn ungroup_paths(body: &str) -> Option<String> {
     let mut paths = Vec::new();
     for line in lines {
         if let Some(name) = line.strip_prefix("  ") {
-            paths.push(format!("{}{}{name}", root.unwrap_or(""), folder?));
+            paths.push(format!("{}{}{}", root.unwrap_or(""), folder?, if name == "." { "" } else { name }));
         } else if line.ends_with(['/', '\\']) {
             folder = Some(if line == "./" { "" } else { line });
         } else {
-            return None;
+            folder = None;
+            paths.push(line.to_string());
         }
     }
     Some(paths.join("\n"))
