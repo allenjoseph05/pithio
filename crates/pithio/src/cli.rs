@@ -815,7 +815,7 @@ fn claude_without(text: &str, target: &Path) -> Result<Option<String>, String> {
         let had = list.len();
         list.retain(|r| {
             !r.as_str().is_some_and(|r| {
-                r.contains("pithio") && [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.ends_with(s))
+                r.contains("pithio") && [" more:*)", " q:*)", " grep:*)", " recall:*)"].iter().any(|s| r.ends_with(s))
             })
         });
         removed += had - list.len();
@@ -1075,7 +1075,7 @@ fn more_rules(exe: &str) -> Vec<String> {
             rules.push(r)
         }
     };
-    for sub in ["more", "q", "grep"] {
+    for sub in ["more", "q", "grep", "recall"] {
         add(format!("Bash(pithio {sub}:*)"));
         for form in [exe.to_string(), format!("\"{exe}\""), exe.replace('\\', "/")] {
             add(format!("Bash({form} {sub}:*)"));
@@ -1145,6 +1145,7 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
         }
         ["hook", ..] => Some(hook_main()),
         ["more", rest @ ..] => Some(more_main(rest)),
+        ["recall", rest @ ..] => Some(crate::recall::main(rest)),
         ["q", rest @ ..] => Some(q_main(rest)),
         ["grep", rest @ ..] => Some(grep_main(rest)),
         ["doctor", rest @ ..] => Some(crate::doctor::main(rest)),

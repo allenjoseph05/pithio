@@ -39,7 +39,7 @@ struct Part<'a> {
     value: Option<&'a Val>,
 }
 
-struct Terms {
+pub(crate) struct Terms {
     any: Option<Regex>,
     words: Vec<(String, String)>,
 }
@@ -51,7 +51,7 @@ struct Hit {
 }
 
 impl Terms {
-    fn new(focus: &str) -> Terms {
+    pub(crate) fn new(focus: &str) -> Terms {
         let mut words: Vec<(String, String)> = Vec::new();
         for w in focus.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
             let w = w.to_lowercase();
@@ -81,7 +81,7 @@ impl Terms {
             .collect()
     }
 
-    fn found(&self, s: &str) -> BTreeMap<usize, f64> {
+    pub(crate) fn found(&self, s: &str) -> BTreeMap<usize, f64> {
         let mut seen: BTreeMap<usize, f64> = BTreeMap::new();
         for h in self.hits(s) {
             let best = seen.entry(h.word).or_insert(h.share);
@@ -97,13 +97,13 @@ impl Terms {
         df.iter().map(|&d| (1.0 + (n - d as f64 + 0.5) / (d as f64 + 0.5)).ln()).collect()
     }
 
-    fn scores(&self, found: &[BTreeMap<usize, f64>]) -> Vec<f64> {
+    pub(crate) fn scores(&self, found: &[BTreeMap<usize, f64>]) -> Vec<f64> {
         let weight = self.weights(found);
         found.iter().map(|f| f.iter().map(|(&t, share)| weight[t] * share).sum()).collect()
     }
 }
 
-fn identifier(w: &str) -> bool {
+pub(crate) fn identifier(w: &str) -> bool {
     let cs: Vec<char> = w.chars().collect();
     let digits = cs.iter().filter(|c| c.is_ascii_digit()).count();
     let humps = cs.windows(2).filter(|p| p[0].is_lowercase() && p[1].is_uppercase()).count();
@@ -115,7 +115,7 @@ fn identifier(w: &str) -> bool {
         || (humps == 1 && opens_low)
 }
 
-fn exact_names(focus: &str) -> Vec<Regex> {
+pub(crate) fn exact_names(focus: &str) -> Vec<Regex> {
     let mut names: Vec<&str> = focus
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '/'))
@@ -128,7 +128,7 @@ fn exact_names(focus: &str) -> Vec<Regex> {
     names.iter().filter_map(whole).collect()
 }
 
-fn asks_what_failed(focus: &str) -> bool {
+pub(crate) fn asks_what_failed(focus: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(concat!(

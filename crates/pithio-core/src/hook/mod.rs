@@ -131,11 +131,12 @@ pub fn names_data_file(command: &str) -> bool {
     DATA_EXT.iter().any(|e| c.contains(e)) || c.contains("/log") || c.contains("\\log") || c.contains(".log")
 }
 
-/// Whether a shell command runs pithio's own recovery (`pithio more`, `pithio q` or `pithio grep`, under any path):
+/// Whether a shell command runs pithio's own recovery (`pithio more`, `q`, `grep` or `recall`, under any path):
 /// its output is the part of the original the agent asked for, already sized, and is never shortened again.
 pub fn is_recovery(command: Option<&str>) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| Regex::new(r#"(?i)(^|[\s;&|("'/\\])pithio(\.exe)?["']?\s+(more|q|grep)\b"#).unwrap());
+    let r =
+        R.get_or_init(|| Regex::new(r#"(?i)(^|[\s;&|("'/\\])pithio(\.exe)?["']?\s+(more|q|grep|recall)\b"#).unwrap());
     command.is_some_and(|c| r.is_match(c))
 }
 

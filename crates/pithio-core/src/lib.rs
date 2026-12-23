@@ -9,6 +9,7 @@ pub mod formats;
 pub mod hook;
 pub mod pipeline;
 pub mod query;
+pub mod recall;
 pub mod select;
 pub mod store;
 pub mod usage;
