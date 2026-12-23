@@ -3,6 +3,8 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+const SESSION_HOOK: &str = "codex-session-hook";
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Agent {
     Codex,
@@ -419,6 +421,7 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         Agent::Gemini => {}
     }
     let mut changed = serde_json::to_string(&*groups).unwrap_or_default() != before;
+    let mut approved_part_changed = changed;
     let installed = groups.iter().any(|g| {
         g["matcher"] == group["matcher"]
             && match agent {
@@ -437,8 +440,32 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         changed |= groups.len() != had;
     } else {
         changed |= !installed;
+        approved_part_changed |= !installed;
         if !installed {
             groups.push(group);
+        }
+    }
+    if agent == Agent::Codex {
+        let note = command.replace("codex-hook", SESSION_HOOK);
+        let wanted = json!({"matcher": "^compact$", "hooks": [{"type": "command", "command": note, "timeout": 10}]});
+        let list = hooks
+            .as_object_mut()
+            .unwrap()
+            .entry("SessionStart")
+            .or_insert(json!([]))
+            .as_array_mut()
+            .ok_or("expected a SessionStart hook array")?;
+        if !list.contains(&wanted) {
+            list.retain_mut(|g| match g.get_mut("hooks").and_then(Value::as_array_mut) {
+                Some(hs) => {
+                    let had = hs.len();
+                    hs.retain(|h| !h["command"].as_str().is_some_and(|c| ours(c, SESSION_HOOK)));
+                    had == hs.len() || !hs.is_empty()
+                }
+                None => true,
+            });
+            list.push(wanted);
+            changed = true;
         }
     }
     if agent == Agent::Copilot {
@@ -482,7 +509,7 @@ pub(crate) fn register(agent: Agent, path: &Path, write: bool) -> Result<(), Str
         }
     }
     let content = serde_json::to_string_pretty(&config).unwrap() + "\n";
-    if write && changed && agent == Agent::Codex {
+    if write && approved_part_changed && agent == Agent::Codex {
         let stale = crate::doctor::codex_trusted_hash(path).unwrap_or_default();
         let _ = std::fs::write(crate::doctor::codex_stale_approval_file(), stale);
     }
@@ -519,8 +546,11 @@ pub fn config_path(agent: Agent, project: &Path) -> PathBuf {
     }
 }
 
+fn ours(command: &str, sub: &str) -> bool {
+    command.contains("pithio") && command.trim_end().ends_with(sub)
+}
+
 fn unregister(agent: Agent, config: &mut Value) -> usize {
-    let ours = |c: &str, sub: &str| c.contains("pithio") && c.trim_end().ends_with(sub);
     let Some(hooks) = config.get_mut("hooks").and_then(Value::as_object_mut) else { return 0 };
     let mut removed = 0;
     for (event, sub) in [
@@ -528,6 +558,7 @@ fn unregister(agent: Agent, config: &mut Value) -> usize {
         ("postToolUse", "copilot-post-hook".into()),
         ("userPromptSubmitted", "copilot-prompt-hook".into()),
         ("AfterTool", "gemini-post-hook".into()),
+        ("SessionStart", SESSION_HOOK.into()),
     ] {
         let Some(groups) = hooks.get_mut(event).and_then(Value::as_array_mut) else { continue };
         let before = groups.len();
@@ -825,7 +856,9 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), once);
         let after: Value = serde_json::from_slice(&once).unwrap();
         assert_eq!(after["description"], "shared");
-        assert_eq!(after["hooks"]["SessionStart"], json!([]));
+        let note = after["hooks"]["SessionStart"].as_array().unwrap();
+        assert_eq!((note.len(), &note[0]["matcher"]), (1, &json!("^compact$")));
+        assert!(note[0]["hooks"][0]["command"].as_str().unwrap().ends_with("codex-session-hook"));
         assert_eq!(after["hooks"]["PreToolUse"][0], other);
         assert_eq!(after["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
         for invalid in ["{", "[]", "{\"hooks\":{\"PreToolUse\":false}}"] {

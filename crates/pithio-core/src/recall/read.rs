@@ -16,6 +16,7 @@ const SAID: &[&str] = &["description", "command", "cmd", "prompt"];
 const MEANT: &[&str] =
     &["file_path", "filePath", "path", "notebook_path", "pattern", "url", "query", "glob", "include", "subagent_type"];
 const ABOUT_CHARS: usize = 1000;
+const SHORT_COMMAND: usize = 80;
 const ANSWERED_CHARS: usize = 500;
 
 #[derive(Default)]
@@ -91,7 +92,9 @@ fn input_of(input: &Value) -> Input {
         given.map(|v| without_cd(&shown(v)).trim().to_string()).filter(|v| !v.is_empty()).collect()
     };
     let (said, meant) = (values(SAID), values(MEANT));
-    let label = one_line(&said.iter().take(1).chain(&meant).cloned().collect::<Vec<_>>().join(" "));
+    let command = values(&["command", "cmd"]).into_iter().find(|c| c.len() <= SHORT_COMMAND && !c.contains('\n'));
+    let told = command.as_ref().or(said.first());
+    let label = one_line(&told.into_iter().chain(&meant).cloned().collect::<Vec<_>>().join(" "));
     let about = said.iter().chain(&meant).flat_map(|v| v.chars().take(ABOUT_CHARS).chain([' '])).collect();
     let text = match o.iter().next() {
         Some((_, Value::String(only))) if o.len() == 1 => only.clone(),

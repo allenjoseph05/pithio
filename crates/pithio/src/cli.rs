@@ -1044,12 +1044,18 @@ pub fn terse_on() -> bool {
         .unwrap_or(false)
 }
 
-fn session_hook_main() -> i32 {
-    let mut sink = Vec::new();
-    let _ = std::io::stdin().take(1 << 20).read_to_end(&mut sink);
-    if terse_on() && !paused_for("claude-code") {
-        let reply =
-            serde_json::json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": TERSE}});
+fn session_hook_main(agent: &str) -> i32 {
+    let mut event = Vec::new();
+    let _ = std::io::stdin().take(1 << 20).read_to_end(&mut event);
+    if paused_for(agent) {
+        return 0;
+    }
+    let event: serde_json::Value = serde_json::from_slice(&event).unwrap_or_default();
+    let terse = (agent == "claude-code" && terse_on()).then(|| TERSE.to_string());
+    let parts: Vec<String> = terse.into_iter().chain(crate::recall::note_for(&event)).collect();
+    if !parts.is_empty() {
+        let reply = serde_json::json!({"hookSpecificOutput": {
+            "hookEventName": "SessionStart", "additionalContext": parts.join("\n\n")}});
         let _ = std::io::stdout().write_all(reply.to_string().as_bytes());
     }
     0
@@ -1146,6 +1152,7 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
         ["hook", ..] => Some(hook_main()),
         ["more", rest @ ..] => Some(more_main(rest)),
         ["recall", rest @ ..] => Some(crate::recall::main(rest)),
+        ["recall-note", id] => Some(crate::recall::summary_line(id)),
         ["q", rest @ ..] => Some(q_main(rest)),
         ["grep", rest @ ..] => Some(grep_main(rest)),
         ["doctor", rest @ ..] => Some(crate::doctor::main(rest)),
@@ -1177,7 +1184,8 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
             Some(0)
         }
         ["filter", rest @ ..] => Some(filter_main(rest)),
-        ["session-hook", ..] => Some(session_hook_main()),
+        ["session-hook", ..] => Some(session_hook_main("claude-code")),
+        ["codex-session-hook"] => Some(session_hook_main("codex")),
         ["droid-hook"] => Some(crate::hook_agents::hook("droid")),
         ["devin-hook"] => Some(crate::hook_agents::hook("devin")),
         ["vibe-hook"] => Some(crate::hook_agents::hook("vibe")),
@@ -1311,10 +1319,10 @@ mod tests {
         assert_eq!(allow[0], "Bash(ls)");
         assert!(allow.contains(&"Bash(pithio more:*)") && allow.iter().any(|r| r.starts_with("PowerShell(& \"")));
         assert!(
-            allow[1..].iter().all(|r| [" more:*)", " q:*)", " grep:*)"].iter().any(|s| r.contains(s))),
+            allow[1..].iter().all(|r| [" more:*)", " q:*)", " grep:*)", " recall:*)"].iter().any(|s| r.contains(s))),
             "{allow:?}"
         );
-        assert!(allow.contains(&"Bash(pithio q:*)") && allow.contains(&"Bash(pithio grep:*)"));
+        assert!(["q", "grep", "recall"].iter().all(|c| allow.contains(&format!("Bash(pithio {c}:*)").as_str())));
         let (_, again, _d2) = init_with(Some(&text));
         let v2: serde_json::Value = serde_json::from_str(&again).unwrap();
         assert_eq!(v2["permissions"]["allow"].as_array().unwrap().len(), allow.len());

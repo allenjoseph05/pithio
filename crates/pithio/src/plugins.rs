@@ -65,6 +65,14 @@ export default {
   },
   async server() {
     return {
+      "shell.env": async (input, output) => {
+        if (input && input.sessionID && output && output.env) output.env.PITHIO_SESSION_ID = input.sessionID;
+      },
+      "experimental.session.compacting": async (input, output) => {
+        if (!input || !input.sessionID || !output || !Array.isArray(output.context)) return;
+        const r = spawnSync(PITHIO, ["recall-note", input.sessionID], { encoding: "utf8", timeout: 10000, windowsHide: true });
+        if (r.status === 0 && r.stdout) output.context.push(r.stdout);
+      },
       "tool.execute.after": async (input, output) => {
         if (!output || typeof output.output !== "string") return;
         const s = shorten(input && input.tool, input && input.args, output.output);

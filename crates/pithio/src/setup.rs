@@ -164,13 +164,20 @@ fn codex_approval(home: &Path) {
     let hooks = shell_hook::user_config_path(Agent::Codex, home);
     if crate::doctor::codex_trusts(&hooks) {
         println!("\n  ok    Codex has approved the pithio hook.");
+        if crate::doctor::codex_approval_of(&hooks, "session_start").is_none() {
+            println!(
+                "  Also approve the second one, which tells Codex after a summary that the earlier conversation can be looked up:\n  \
+                 in Codex type /hooks, press Enter on SessionStart, select the pithio hook and press t."
+            );
+        }
         return;
     }
     println!(
         "\nOne more step for Codex: Codex runs only the hooks you approve, and until then it skips pithio silently.\n  \
          1. Open Codex and type /hooks\n  \
          2. Press Enter on PreToolUse (it shows 1 under Review)\n  \
-         3. Select the pithio hook (marked new or modified) and press t, then Esc\n\
+         3. Select the pithio hook (marked new or modified) and press t, then Esc\n  \
+         4. Do the same under SessionStart: it tells Codex after a summary that the earlier conversation can be looked up\n\
          You approve it once; it stays approved until the hook changes."
     );
     use std::io::IsTerminal;

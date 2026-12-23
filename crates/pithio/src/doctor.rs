@@ -212,9 +212,13 @@ fn hook_binary(command: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn codex_trusted_hash(hooks_json: &Path) -> Option<String> {
+    codex_approval_of(hooks_json, "pre_tool_use")
+}
+
+pub(crate) fn codex_approval_of(hooks_json: &Path, event: &str) -> Option<String> {
     let config = hooks_json.with_file_name("config.toml");
     let text = std::fs::read_to_string(&config).ok()?;
-    let key = format!("{}:pre_tool_use:", hooks_json.display());
+    let key = format!("{}:{event}:", hooks_json.display());
     let escaped = key.replace('\\', "\\\\");
     let value = |line: &str| {
         line.split_once("trusted_hash")
@@ -394,16 +398,19 @@ fn claude_code(r: &mut Report, project: &Path) {
                 None => r.add(Level::Warn, format!("Claude Code ({scope}): cannot read the hook command `{c}`")),
             }
         }
-        let allowed = cfg["permissions"]["allow"]
-            .as_array()
+        let allowed =
+            cfg["permissions"]["allow"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect::<Vec<_>>();
+        let asks: Vec<&str> = ["more", "recall"]
             .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str())
-            .any(|rule| rule.contains(" more:*)"));
-        if allowed {
-            r.add(Level::Ok, format!("Claude Code ({scope}): recovery (`pithio more`) runs without a prompt"));
+            .filter(|sub| !allowed.iter().any(|rule| rule.contains(&format!(" {sub}:*)"))))
+            .collect();
+        if asks.is_empty() {
+            r.add(
+                Level::Ok,
+                format!("Claude Code ({scope}): recovery (`pithio more`, `pithio recall`) runs without a prompt"),
+            );
         } else {
-            r.add(Level::Warn, format!("Claude Code ({scope}): Claude Code will ask before each recovery; rerun `pithio setup claude-code` to allow `pithio more`"));
+            r.add(Level::Warn, format!("Claude Code ({scope}): Claude Code will ask before each `pithio {}`; rerun `pithio setup claude-code` to allow it", asks.join("` and `pithio ")));
         }
     }
     if !found {
@@ -448,6 +455,13 @@ fn other_agents(r: &mut Report, project: &Path) {
                                 "{} ({scope}): the hook in {} works, but Codex has not approved it, and Codex skips hooks it has not approved: in Codex type /hooks, press Enter on PreToolUse (it shows 1 under Review), select the pithio hook (marked new or modified) and press t; then Esc",
                                 s.name,
                                 path.display()
+                            ),
+                        ),
+                        Ok(()) if agent == crate::shell_hook::Agent::Codex && codex_approval_of(&path, "session_start").is_none() => r.add(
+                            Level::Warn,
+                            format!(
+                                "{} ({scope}): hook works, but after a summary Codex is not told that the earlier conversation can be looked up (`pithio recall`): run `pithio setup codex` if you have not since the last update, then in Codex type /hooks, press Enter on SessionStart, select the pithio hook and press t",
+                                s.name
                             ),
                         ),
                         Ok(()) => r.add(

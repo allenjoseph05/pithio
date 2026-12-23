@@ -39,7 +39,8 @@ fn found(agent: &'static str, id: &str, path: PathBuf) -> Option<Found> {
     Some(Found { agent, id: id.to_string(), path, modified })
 }
 
-fn is_id(id: &str) -> bool {
+/// Whether `id` can be a session id: letters, digits, `-` and `_` only, so never a path or part of a command.
+pub fn is_id(id: &str) -> bool {
     (4..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 

@@ -7,7 +7,7 @@ mod opencode;
 mod rank;
 mod read;
 
-pub use find::{Found, Places};
+pub use find::{is_id, Found, Places};
 pub use read::conversation;
 
 use crate::formats::tokens::ntok;
@@ -25,6 +25,7 @@ const ROW_BYTES: usize = 2000;
 const SHORT_REPLY: usize = 200;
 const GREP_HITS: usize = 40;
 const GREP_CHARS: usize = 300;
+const ASKED_CHARS: usize = 2000;
 
 /// Who an entry of the conversation comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -181,6 +182,7 @@ impl Conversation {
     /// The passages that best match `question`, word for word, in the order of the conversation. Unless `all` is set,
     /// only what a summary replaced is searched: the rest is still in the agent's context.
     pub fn about(&self, question: &str, all: bool, pithio: &str) -> String {
+        let question: &str = &question.chars().take(ASKED_CHARS).collect::<String>();
         let found = rank::best(self, question, all, ANSWER_TOKENS);
         let asked = quoted(question);
         let absent = match found.absent.as_slice() {
@@ -224,7 +226,8 @@ impl Conversation {
         let (all, cut) = rows(&e.text);
         let first = start.max(1);
         if first > all.len() {
-            return Err(format!("[pithio: entry {number} ends at {}]", place(all.len(), all.len(), all.len(), cut)));
+            let what = if cut { "part" } else { "line" };
+            return Err(format!("[pithio: entry {number} ends at {what} {}]", all.len()));
         }
         let mut last = first;
         let mut used = ntok(&e.text[all[first - 1].clone()]);
@@ -248,40 +251,42 @@ impl Conversation {
 
     /// Every line that holds `text` (upper and lower case alike), newest entries first.
     pub fn grep(&self, text: &str, all: bool, pithio: &str) -> String {
-        let find = Regex::new(&format!("(?i){}", regex::escape(text.trim()))).unwrap();
-        let (mut hits, mut total) = (Vec::new(), 0);
-        for e in self.scope(all).collect::<Vec<_>>().into_iter().rev() {
+        let wanted: String = text.trim().chars().take(ASKED_CHARS).collect();
+        let asked = quoted(&wanted);
+        let nothing = || format!("[pithio: no line holds \"{asked}\"; {}]", self.whence(all));
+        let Ok(find) = Regex::new(&format!("(?i){}", regex::escape(&wanted))) else { return nothing() };
+        let (mut out, mut shown, mut total) = (String::new(), 0, 0);
+        let mut searched: Vec<&Entry> = self.scope(all).collect();
+        searched.reverse();
+        for e in searched {
             let (rows, cut) = rows(&e.text);
-            let mut lines = Vec::new();
-            for (i, r) in rows.iter().enumerate() {
+            let hits = rows.iter().enumerate().filter_map(|(i, r)| {
                 let line = &e.text[r.clone()];
-                let Some(m) = find.find(line) else { continue };
-                total += 1;
-                if hits.len() + lines.len() < GREP_HITS {
-                    lines.push(format!("{}: {}", i + 1, around(line, m.start())));
-                }
+                find.find(line).map(|m| (i + 1, around(line, m.start())))
+            });
+            let hits: Vec<(usize, String)> = hits.collect();
+            total += hits.len();
+            let room = GREP_HITS.saturating_sub(shown);
+            if hits.is_empty() || room == 0 {
+                continue;
             }
-            if !lines.is_empty() {
-                hits.push(lines.remove(0));
-                let first = hits.pop().unwrap();
-                let parts = if cut { " · numbers count parts of long lines" } else { "" };
-                hits.push(format!("[{}{parts}]\n{first}", e.title()));
-                hits.extend(lines);
-            }
+            let parts = if cut { " · numbers count parts of long lines" } else { "" };
+            out += &format!("[{}{parts}]\n", e.title());
+            hits.iter().take(room).for_each(|(n, line)| out += &format!("{n}: {line}\n"));
+            shown += hits.len().min(room);
         }
-        let asked = quoted(text);
-        if hits.is_empty() {
-            return format!("[pithio: no line holds \"{asked}\"; {}]", self.whence(all));
+        if total == 0 {
+            return nothing();
         }
-        let shown = hits.len();
         let rest = if total > shown { format!(", the newest {shown} shown") } else { String::new() };
-        format!(
-            "{}\n\n[pithio: {} lines hold \"{asked}\"{rest}; {}. Around one: {} --entry N --start LINE]",
-            hits.join("\n"),
+        let lines = if total == 1 { "line holds" } else { "lines hold" };
+        out += &format!(
+            "\n[pithio: {} {lines} \"{asked}\"{rest}; {}. Around one: {} --entry N --start LINE]",
             thousands(total),
             self.whence(all),
             self.command(pithio)
-        )
+        );
+        out
     }
 }
 
@@ -322,3 +327,6 @@ pub fn note(session: &str, pithio: &str) -> String {
          names you know\""
     )
 }
+
+#[cfg(test)]
+mod tests;
