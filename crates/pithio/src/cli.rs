@@ -263,6 +263,10 @@ fn q_main(args: &[&str]) -> i32 {
     const USAGE: &str = "usage: pithio q HANDLE [QUERY]   (or pithio q --file PATH [QUERY] for a local file)
   no QUERY: the tables in the output, their columns and example queries
   QUERY: SELECT ... (SQL, FROM optional), or count <condition>, find <column> = <value>, grep <text>";
+    if matches!(args.first(), Some(&"--help" | &"-h")) {
+        println!("{USAGE}");
+        return 0;
+    }
     #[cfg(feature = "dev")]
     if let ["--batch", file] = args {
         return q_batch(file);
@@ -499,6 +503,10 @@ fn q_batch(file: &str) -> i32 {
 fn more_main(args: &[&str]) -> i32 {
     const USAGE: &str = "usage: pithio more HANDLE [--start N --lines M | --record KEY VALUE [--field NAME]... | --item K [--field NAME]... | --grep TEXT | --about TEXT]
        (--record and --item take --path '$.a[0].b' for a list inside the data)";
+    if matches!(args.first(), Some(&"--help" | &"-h")) {
+        println!("{USAGE}");
+        return 0;
+    }
     let Some((handle, mut rest)) = args.split_first() else {
         eprintln!("{USAGE}");
         return 2;

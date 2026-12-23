@@ -34,8 +34,8 @@ fn more_tool() -> Value {
         "name": "pithio_more",
         "description": "Return the original, untrimmed output that pithio shortened. Use the handle from a \
     '[pithio: ... pithio_more(handle=...)]' note. Page by lines, search for the lines containing a text (query, \
-    case-insensitive, numbered lines; a table's header comes first), get the left-out paragraphs of a shortened document \
-    that best match a few words (about, about 1,200 tokens: try it before paging a document), select a unique JSON record, or take item number N \
+    case-insensitive, numbered lines; a table's header comes first), get the parts that best match a few words, \
+    each with its place: paragraphs, log lines or records (about, about 1,200 tokens: try it before paging), select a unique JSON record, or take item number N \
     of the list (item, 1 = the first). record.key names its exact string or integer ID field, record.value is its text, \
     and record.field optionally lists nested keys (list positions as numbers) to return one field. path (such as '$.items[2].tags') makes item and record use the list at that path instead of the main list. For exact counts, sums, filters or lookups over a JSON, JSON Lines or table output, give sql instead: a SQL query (SELECT ..., FROM optional) or a shortcut (count <condition>, find <column> = <value>, grep <text>), computed over all its rows; an empty sql lists the tables, columns and example queries.",
         "inputSchema": {"type": "object", "properties": {

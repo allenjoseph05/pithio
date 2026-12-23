@@ -20,3 +20,4 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0016-what-the-savings-log-counts](0016-what-the-savings-log-counts.md)
 - [0017-page-lines-already-seen](0017-page-lines-already-seen.md)
 - [0018-codex-scripts-that-compute](0018-codex-scripts-that-compute.md)
+- [0019-the-parts-that-match-a-question](0019-the-parts-that-match-a-question.md)

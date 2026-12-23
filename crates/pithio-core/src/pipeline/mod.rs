@@ -27,7 +27,7 @@ pub use self::documents::select_text;
 use self::documents::{html, prose_sel};
 pub(crate) use self::logs::line_kind;
 use self::logs::logs;
-pub(crate) use self::records::{facets, json_root, view_list, view_rows};
+pub(crate) use self::records::{facets, json_root, json_with_preamble, view_list, view_rows};
 use self::search_results::search_results;
 pub(crate) use self::tables::aligned_rows;
 use self::tables::{aligned_view, table};

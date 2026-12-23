@@ -173,7 +173,7 @@ test sample::reports_expired_session ... FAILED
 Anything left out comes back by its handle:
 
 ```sh
-pithio more HANDLE --about "retry policy"   # the left-out paragraphs that best match
+pithio more HANDLE --about "retry policy"   # the parts that best match, in any output
 pithio more HANDLE --grep timeout           # matching lines
 pithio q HANDLE "count status = 500"        # exact counts, sums, filters and lookups over tables
 pithio more HANDLE                          # the whole original, page by page

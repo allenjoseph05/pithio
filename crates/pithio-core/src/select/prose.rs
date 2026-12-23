@@ -114,11 +114,15 @@ fn standardised(x: &[f64]) -> Vec<f64> {
     x.iter().map(|v| (v - mean) / (sd + 1e-9)).collect()
 }
 
-pub fn relevance(us: &[String], is_head: &[bool], focus: &str) -> Vec<f64> {
+pub(crate) fn opens_section(unit: &str) -> bool {
+    heading().is_match(unit)
+}
+
+pub fn relevance<S: AsRef<str>>(us: &[S], is_head: &[bool], focus: &str) -> Vec<f64> {
     let mut section = String::new();
     let mut cand = Vec::new();
     let mut labelled = Vec::new();
-    for (i, u) in us.iter().enumerate() {
+    for (i, u) in us.iter().map(AsRef::as_ref).enumerate() {
         if is_head[i] {
             section = heading_text(u);
             continue;
@@ -244,57 +248,6 @@ pub fn select(text: &str, focus: &str, keep: f64) -> (String, usize, usize) {
         out.push(gap_line(gap));
     }
     (out.join("\n\n"), us.len(), chosen.len())
-}
-
-pub fn matching(text: &str, focus: &str, shown: &str, budget: usize) -> String {
-    let text = text.replace("\r\n", "\n");
-    let us = units(&text, 400);
-    let is_head: Vec<bool> = us.iter().map(|u| heading().is_match(text::strip(u))).collect();
-    let mut cursor = 0usize;
-    let line_of: Vec<Option<usize>> = us
-        .iter()
-        .map(|u| {
-            let first = text::strip(u).lines().next().unwrap_or("").trim();
-            let key: String = first.chars().take(60).collect();
-            let at = text[cursor..].find(&key).map(|p| p + cursor)?;
-            cursor = at + key.len();
-            Some(text[..at].matches('\n').count() + 1)
-        })
-        .collect();
-    let seen = |u: &str| !shown.is_empty() && shown.contains(text::strip(u));
-    let sc = relevance(&us, &is_head, focus);
-    let mut order: Vec<usize> = (0..us.len()).filter(|&i| !is_head[i] && !seen(&us[i])).collect();
-    let left_out = order.len();
-    order.sort_by(|&a, &b| (-sc[a]).partial_cmp(&-sc[b]).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
-    let mut chosen = BTreeSet::new();
-    let mut used = 0usize;
-    for i in order {
-        let t = ntok(&us[i]);
-        if used + t > budget && !chosen.is_empty() {
-            continue;
-        }
-        chosen.insert(i);
-        used += t;
-    }
-    if chosen.is_empty() {
-        return format!(
-            "[every paragraph of the original is already in the view; nothing left out matches \"{focus}\"]"
-        );
-    }
-    let parts: Vec<String> = chosen
-        .iter()
-        .map(|&i| match line_of[i] {
-            Some(l) => format!("[line {l}]\n{}", us[i]),
-            None => us[i].clone(),
-        })
-        .collect();
-    let scope = if shown.is_empty() { "paragraphs" } else { "paragraphs left out of the view" };
-    format!(
-        "{}\n\n[pithio: the {} of {left_out} {scope} that best match \"{focus}\", in document order; other words with \
---about find others, --start LINE reads around a line]",
-        parts.join("\n\n"),
-        chosen.len()
-    )
 }
 
 pub(crate) struct Block<'a> {
@@ -531,34 +484,6 @@ The engine valve was replaced after it leaked oil near the stern.
     let (out, _, _) = select(&doc, "engine valve oil leak", 0.02);
     assert!(out.contains("## Part 300") && out.contains("valve was replaced"), "{out}");
     assert!(out.matches("## Part").count() < 30, "{}", out.matches("## Part").count());
-}
-
-#[cfg(test)]
-#[test]
-fn matching_returns_left_out_paragraphs_about_the_request_with_their_lines() {
-    let mut doc = String::from(
-        "# Report
-
-",
-    );
-    for i in 0..30 {
-        doc += &format!(
-            "Paragraph {i} talks about weather and rainfall in the northern valley this season.
-
-"
-        );
-    }
-    doc += "The bridge was closed because the steel cables had corroded badly.
-
-";
-    doc += "Engineers replaced the corroded steel cables of the bridge in March.
-";
-    let shown = "The bridge was closed because the steel cables had corroded badly.";
-    let r = matching(&doc, "why were the bridge cables replaced", shown, 60);
-    assert!(r.contains("Engineers replaced the corroded steel cables"), "{r}");
-    assert!(!r.contains("The bridge was closed because"), "{r}");
-    assert!(r.contains("[line 65]"), "{r}");
-    assert!(r.contains("left out of the view"), "{r}");
 }
 
 #[cfg(test)]

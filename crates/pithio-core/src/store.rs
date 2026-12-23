@@ -540,12 +540,8 @@ meaning]",
         if crate::formats::text::strip(focus).is_empty() {
             return Err("the --about text is empty".into());
         }
-        let text = if crate::detect::detect(&text) == "html" {
-            crate::formats::html::main_content_markdown(&text, true).unwrap_or(text)
-        } else {
-            text
-        };
-        Ok(crate::select::prose::matching(&text, focus, &self.shown(handle).unwrap_or_default(), ABOUT_TOKENS))
+        let shown = self.shown(handle).unwrap_or_default();
+        Ok(crate::select::about::matching(&text, crate::detect::detect(&text), focus, &shown, ABOUT_TOKENS))
     }
 
     /// Lines `start_line..start_line+max_lines`, at most `PAGE_CHARS` characters, with a trailer
@@ -732,7 +728,7 @@ fn is_original(p: &Path) -> bool {
 pub const RECOVERY_CHARS: usize = 8192;
 /// The most one page of a stored original returns (characters): under the agents' own tool-output limits.
 pub const PAGE_CHARS: usize = 20_000;
-pub const ABOUT_TOKENS: usize = 1200;
+pub const ABOUT_TOKENS: usize = 1250;
 const SHORTEN_DEPTH: usize = 12;
 
 fn compact(v: &Val, s_max: usize, l_max: usize, depth: usize) -> Val {

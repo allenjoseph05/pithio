@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`pithio more HANDLE --about "question"` works on every kind of output and stays short.** On a log, a table or JSON it
+  returned the whole original, however large. It now gives the best-matching lines, rows or records in about 1,200
+  tokens, each with its line number or the number `--item` takes. For a stored web page the line numbers now lead to
+  the right place in the stored HTML. Very long originals take a second or two instead of half a minute.
+- **`pithio more --help` and `pithio q --help` print their usage** instead of looking for an original of that name.
 - **Rows of data are no longer folded as repeated log lines.** A printed table, a list of metrics, hashes or file names
   could be shortened to its first row and "more lines of the kinds shown above (other numbers)", although the numbers
   were the answer. Only log events, passing tests and progress lines are folded now, and never across a different
