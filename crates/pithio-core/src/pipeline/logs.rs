@@ -227,9 +227,9 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
         };
         (view, kept)
     };
-    let t1 = render(&with(&both), 400);
+    let t1 = render(&with(&both), LINE_CHARS);
     if ntok(&t1) <= budget {
-        let (view, kept) = with_traces(with(&both), t1, 400, 100);
+        let (view, kept) = with_traces(with(&both), t1, LINE_CHARS, 100);
         return (view, format!("{head}, every line naming a problem (fail, error, warn, denied, timeout, ...), and the first line of every other kind of line{kept}"));
     }
     let (lines_part, kept) = with_traces(with(&problem_firsts), render(&with(&problem_firsts), 300), 300, 65);
@@ -320,6 +320,28 @@ fn fit_traces(
     more
 }
 
+const LINE_CHARS: usize = 400;
+
+fn mostly_in_long_lines(lines: &[&str]) -> bool {
+    let (all, beyond) = lines
+        .iter()
+        .map(|l| text::len(l))
+        .fold((0, 0), |(all, beyond), n| (all + n, beyond + n.saturating_sub(LINE_CHARS)));
+    beyond * 10 >= all * 9
+}
+
+fn cut_lines(digest: &str, lines: &[&str]) -> String {
+    let cut = |l: &&str| {
+        let Some((n, shown)) = l.strip_suffix('…').and_then(|l| l.split_once(": ")) else { return false };
+        let source = n.parse::<usize>().ok().and_then(|n| lines.get(n.checked_sub(1)?));
+        source.and_then(|s| s.strip_prefix(shown)).is_some_and(|rest| !rest.is_empty() && rest != "…")
+    };
+    match digest.lines().filter(cut).count() {
+        0 => String::new(),
+        n => format!("; {} cut, marked with '…' at the end", text::count(n, "long line")),
+    }
+}
+
 pub(super) fn logs(inp: &Input) -> Res<Outcome> {
     let Input { text, t_in, store, settings, .. } = *inp;
     let ansi = crate::formats::patterns::terminal_codes();
@@ -368,11 +390,15 @@ pub(super) fn logs(inp: &Input) -> Res<Outcome> {
     };
     let level = if lossy || starts > 0 { LEVEL2 } else { LEVEL1 };
     if ntok(&body) > settings.full_view_tokens {
-        let (digest, how) = log_digest(&all, settings.full_view_tokens.saturating_sub(250));
+        if mostly_in_long_lines(&all) {
+            return Ok(same(text, t_in, "passthrough(a few very long lines)"));
+        }
+        let (digest, how) = log_digest(&all, settings.full_view_tokens.saturating_sub(270));
+        let cut = cut_lines(&digest, &all);
         let handle = put(store, text)?;
-        let out_text = format!("[pithio: NOTE level 3, focused: {} lines; shown with their line numbers: {how}; the rest is NOT shown \
+        let out_text = format!("[pithio: NOTE level 3, focused: {}; shown with their line numbers: {how}{cut}; the rest is NOT shown \
                                 here, do not guess it: fetch lines with --start LINE --lines COUNT]\n{digest}\n[pithio: original {t_in} tokens: {}]",
-                               all.len(), more(&handle));
+                               text::count(all.len(), "line"), more(&handle));
         let t_out = ntok(&out_text);
         if t_out < t_in {
             return Ok(Outcome { text: out_text, tokens_in: t_in, tokens_out: t_out, method: "logs-digest".into() });

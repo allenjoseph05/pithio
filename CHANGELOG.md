@@ -18,6 +18,7 @@
 - **Files read with line numbers are recognised.** They were taken for a table with two columns.
 - **Long logs keep their stack traces.** Every different line of a trace is shown, repeated traces once. If they do not
   fit, the note says how many lines are missing. Single hidden lines are shown instead of a note about them.
+  The note also says how many long lines were cut, and an output of a few huge lines passes whole.
 - **Notes say what is true for the view.** A view that shows everything says so, instead of "parts may be left out". Query
   examples appear only for larger tables. Notes also count correctly ("1 match in 1 file") and say each thing once.
 - **`pithio audit` separates "not checked" from "wrong".** It failed correct views it had no check for. It now also

@@ -21,6 +21,8 @@ A review of stored views found four faults with one cause: the text around a vie
 - **A gap is announced only when the note is shorter than what it hides.** Up to 60 characters are shown instead.
 - **Stack traces in a log digest are shown whole.** Each different line counts once, so a repeated or recursive trace costs
   nothing more. When they do not fit, the innermost and outermost frames come first and the note says how many lines are missing.
+- **A digest says how many long lines it cut.** When nine tenths of the text would be cut away, because it is a few huge
+  lines and not a log, the output passes whole.
 - **A view inside another names its original once**, with the size of the whole output.
 - **The audit has three results: verified, wrong, not checked.** A view without a check, or whose text was not kept, is
   counted as not checked and never as passed or failed. Every numbered line must be that line of the original, and every

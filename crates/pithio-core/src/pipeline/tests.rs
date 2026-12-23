@@ -604,6 +604,22 @@ fn a_log_digest_shows_every_different_line_of_its_stack_traces_or_says_how_many_
 }
 
 #[test]
+fn a_log_digest_says_which_lines_it_cut_and_a_few_huge_lines_pass_whole() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let settings = Settings { full_view_tokens: 3000, ..Settings::default() };
+    let mut log = log_with_traces(3);
+    log.push_str(&format!("2026-12-23 10:00:00 ERROR reply rejected: {}\n", "field 12 is wrong, ".repeat(60)));
+    let r = super::process(&log, &store, &settings, None).unwrap();
+    assert_eq!(r.method, "logs-digest");
+    assert!(r.text.contains("; 1 long line cut, marked with '…' at the end; "), "{}", &r.text[..600]);
+    let huge = format!("ERROR {{\"output\":\"{}\nWARN done\n", "part 7 failed, see the log; ".repeat(900));
+    let r = super::process(&huge, &store, &settings, None).unwrap();
+    assert_eq!((r.text.as_str(), r.tokens_in), (huge.as_str(), r.tokens_out), "{}", r.method);
+}
+
+#[test]
 fn a_view_inside_another_names_its_original_once() {
     use super::{Settings, Store};
     let dir = tempfile::tempdir().unwrap();
