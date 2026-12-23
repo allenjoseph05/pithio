@@ -82,8 +82,8 @@ pub fn differs(original: &str, shown: &str, gaps: bool, rewritten: bool) -> Opti
 /// Whether the note of a log digest declares that `line` is left out: it shows the first line of every kind (or says
 /// how many kinds it leaves out), every line naming a problem when it says so, and every different line of a stack
 /// trace unless it says that some are missing. A line that names no problem is declared when its kind is in the list of
-/// kinds, or when the list says that it leaves out the rarer ones. `held` are the lines of the original found in the
-/// view, `original` all of them.
+/// kinds, when the list says that it leaves out the rarer ones, or when the note promises no other kinds at all.
+/// `held` are the lines of the original found in the view, `original` all of them.
 pub fn declared_by_digest(line: &str, shown: &str, held: &HashSet<String>, original: &[&str]) -> bool {
     let note = shown.lines().find(|l| l.contains("shown with their line numbers: ")).unwrap_or("");
     if !note.contains("first line of") {
@@ -101,12 +101,15 @@ pub fn declared_by_digest(line: &str, shown: &str, held: &HashSet<String>, origi
     let kind = line_kind(line.trim_end());
     let listed = |c: regex::Captures| {
         let first = c[1].parse::<usize>().ok().and_then(|n| original.get(n.checked_sub(1)?));
-        let row = &c[2];
+        let row = c[2].trim_end();
         first.is_some_and(|l| line_kind(l.trim_end()) == kind)
             && (row == kind || row.strip_suffix('…').is_some_and(|start| kind.starts_with(start)))
     };
+    let lists_other_kinds = [" kinds of line with", "every kind of line with", "every other kind of line"];
     if !patterns::names_problem(line)
-        && (rarer().is_match(shown) || shown.lines().filter_map(|l| kind_row().captures(l)).any(listed))
+        && (!lists_other_kinds.iter().any(|said| note.contains(said))
+            || rarer().is_match(shown)
+            || shown.lines().filter_map(|l| kind_row().captures(l)).any(listed))
     {
         return true;
     }
@@ -159,8 +162,14 @@ mod tests {
         let partly = format!("{first}; 3 different lines of the stack traces NOT shown");
         assert!(declared("  File \"a.py\", line 9, in run", &partly));
         assert!(declared("disk full, failed", "the first line of 3 of the 9 kinds of line naming a problem"));
-        assert!(!declared("opened b.py:9", first));
-        assert!(declared("opened b.py:9", &format!("{first}]\n    2x lines 3-4: opened b.py:#\n[")));
+        assert!(declared("opened b.py:9", first), "the note promises nothing about other lines");
+        let first = format!("{first}; then every kind of line with its count and lines");
+        assert!(!declared("opened b.py:9", &first));
+        assert!(!declared(
+            "opened b.py:9",
+            "every line naming a problem, and the first line of every other kind of line"
+        ));
+        assert!(declared("opened b.py:9", &format!("{first}]\n    2x lines 3-4: opened b.py:# \n[")));
         assert!(!declared("opened b.py:9", &format!("{first}]\n    2x lines 1-4: opened b.py:#\n[")));
         let rarer = format!("{first}]\n[… 8 rarer kinds (8 lines) NOT listed");
         assert!(declared("opened c.rs:9", &rarer) && !declared("disk 2 failed at a.py:9:", &rarer));

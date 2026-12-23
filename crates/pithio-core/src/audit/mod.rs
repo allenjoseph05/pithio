@@ -46,6 +46,7 @@ re!(
         r#"|[^\s:"'()<>]{1,200}\.[A-Za-z]{1,5}:[0-9]+"#
     )
 );
+re!(half_code, r"(?:\x1b|\^(?:\[|$))(?:\[[0-9;?]*)?$");
 re!(match_index, r"^(\S.*) \(([0-9]+)\): ([0-9]+(?:[-,][0-9]+)*)$");
 re!(unlisted, r"(?m)^\[… ([0-9]+) more files? with ([0-9]+) match(?:es)? NOT listed\]$");
 re!(search_match, r"^((?:[A-Za-z]:)?[^:]+):([0-9]+):");
@@ -177,7 +178,7 @@ fn line_evidence(shown: &str, original: &[&str], numbered: bool) -> (HashSet<Str
         let at = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
         let Some(source) = at.and_then(|i| original.get(i).copied()) else { continue };
         let cut = text.strip_suffix('…').filter(|start| start.chars().count() >= CUT_AT);
-        if source == text || cut.is_some_and(|start| source.starts_with(start)) {
+        if source == text || cut.is_some_and(|start| source.starts_with(&*half_code().replace(start, ""))) {
             checked.insert(source.to_string());
         }
     }
@@ -471,6 +472,14 @@ FAIL";
     a_test.go:9: version 14
 FAIL";
         assert!(!answer_lines(original, dropped, "command(tests)").unwrap().missing.is_empty());
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_colour_code_counts_as_shown() {
+        let source = format!("ERROR {}", "x y ".repeat(40));
+        let (cut, other) = (format!("1: {source}^[[3…"), format!("1: {source}z^[[3…"));
+        assert!(line_evidence(&cut, &[&format!("{source}and more")], true).1.len() == 1);
+        assert!(line_evidence(&other, &[&format!("{source}and more")], true).1.is_empty());
     }
 
     #[test]
