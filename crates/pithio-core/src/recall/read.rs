@@ -316,7 +316,7 @@ impl Builder {
             (Some("derived-from"), _) => {
                 let own = r["sessionId"].as_str();
                 let from = r["sessions"].as_array().into_iter().flatten().filter_map(|s| s["id"].as_str());
-                self.out.continues = from.filter(|id| Some(*id) != own).last().map(String::from);
+                self.out.continues = from.rev().find(|id| Some(*id) != own).map(String::from);
             }
             (Some(_), None) => self.claude(r),
             (None, Some("user")) => {

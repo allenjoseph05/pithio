@@ -179,6 +179,21 @@ pithio q HANDLE "count status = 500"        # exact counts, sums, filters and lo
 pithio more HANDLE                          # the whole original, page by page
 ```
 
+### Details from before a summary
+
+When a long conversation is summarised, exact details drop out of the agent's context, but not out of the session file your agent keeps on your
+computer. pithio finds them again, word for word:
+
+```sh
+pithio recall "error of the login test"              # the earlier passages that best match
+pithio recall "what did the user decide about ports" # also what you said, with the question you answered
+pithio recall --grep session.rs:88                   # every line with this text
+pithio recall --entry 412                            # one message or output in full
+```
+
+This works with the conversations of Claude Code, Codex, Cursor and OpenCode (Cursor saves no tool outputs, so there only messages and
+calls are found). Claude Code, Codex and OpenCode are told about it right after each summary. pithio keeps no copy or index of your conversations.
+
 And you can always see what your agent received:
 
 ```sh

@@ -270,11 +270,11 @@ fn pages_of_an_entry_give_back_every_byte() {
     let talk = s.read();
     let (all, cut) = rows(&text);
     assert!(cut);
+    let next = Regex::new(r"\n\[pithio: goes on: .* --start (\d+)\]\n$").unwrap();
     let (mut start, mut seen) = (1, 0);
     loop {
         let page = talk.entry(2, start, None, "pithio").unwrap();
         let body = page.split_once("]\n").unwrap().1;
-        let next = Regex::new(r"\n\[pithio: goes on: .* --start (\d+)\]\n$").unwrap();
         let (body, to) = match next.captures(body) {
             Some(c) => (&body[..c.get(0).unwrap().start()], c[1].parse::<usize>().unwrap()),
             None => (body.strip_suffix('\n').unwrap(), all.len() + 1),

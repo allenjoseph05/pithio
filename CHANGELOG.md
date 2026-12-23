@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`pithio recall "question"`: exact details survive a summary.** When a long conversation is summarised, the agent loses error
+  messages, numbers and decisions that the summary leaves out. The agent's own session file still holds them. `pithio recall`
+  finds the matching passages and returns them word for word, with who said it and when; `--entry N` reads one in full,
+  `--grep TEXT` lists every line with a text. It works with Claude Code, Codex, Cursor and OpenCode. In Claude Code, Codex and
+  OpenCode the agent is told about it right after a summary. Nothing is copied or sent anywhere.
+  After the update run `pithio setup` once; Codex asks you to approve the new hook (`/hooks`, SessionStart).
 - **`pithio more HANDLE --about "question"` works on every kind of output and stays short.** On a log, a table or JSON it
   returned the whole original, however large. It now gives the best-matching lines, rows or records in about 1,200
   tokens, each with its line number or the number `--item` takes. For a stored web page the line numbers now lead to

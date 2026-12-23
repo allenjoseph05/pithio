@@ -13,13 +13,20 @@ fn open(path: &Path) -> Result<Connection, String> {
     Ok(db)
 }
 
-/// The sessions in the database: id, folder, last change in milliseconds.
-pub(super) fn sessions(path: &Path) -> Result<Vec<(String, String, i64)>, String> {
+pub(super) struct Session {
+    pub(super) id: String,
+    pub(super) folder: String,
+    pub(super) changed_ms: i64,
+}
+
+pub(super) fn sessions(path: &Path) -> Result<Vec<Session>, String> {
     let db = open(path)?;
     let mut q = db
         .prepare("SELECT id, directory, time_updated FROM session ORDER BY time_updated DESC, id")
         .map_err(|e| format!("this version of OpenCode saves its sessions in a form pithio does not know ({e})"))?;
-    let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
+    let rows = q
+        .query_map([], |r| Ok(Session { id: r.get(0)?, folder: r.get(1)?, changed_ms: r.get(2)? }))
+        .map_err(|e| e.to_string())?;
     Ok(rows.flatten().collect())
 }
 

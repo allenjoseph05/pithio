@@ -132,7 +132,7 @@ impl Places {
         }
         self.opencode
             .iter()
-            .find(|db| super::opencode::sessions(db).is_ok_and(|all| all.iter().any(|s| s.0 == id)))
+            .find(|db| super::opencode::sessions(db).is_ok_and(|all| all.iter().any(|s| s.id == id)))
             .and_then(|db| found("opencode", id, db.clone()))
     }
 
@@ -145,7 +145,7 @@ impl Places {
         codex.truncate(NEWEST);
         let codex: Vec<(PathBuf, String)> =
             codex.into_iter().filter_map(|p| codex_folder(&p).map(|c| (p, c))).collect();
-        let opencode: Vec<(&PathBuf, Vec<(String, String, i64)>)> =
+        let opencode: Vec<_> =
             self.opencode.iter().filter_map(|db| super::opencode::sessions(db).ok().map(|s| (db, s))).collect();
         for folder in start.ancestors().filter(|a| a.parent().is_some() || *a == start) {
             let folder = folder.display().to_string();
@@ -174,9 +174,9 @@ impl Places {
                 out.extend(codex_id(p).and_then(|id| found("codex", &id, p.clone())));
             }
             for (db, all) in &opencode {
-                for (id, _, at) in all.iter().filter(|s| same_folder(&s.1, &folder)) {
-                    let modified = UNIX_EPOCH + Duration::from_millis(u64::try_from(*at).unwrap_or(0));
-                    out.push(Found { agent: "opencode", id: id.clone(), path: db.to_path_buf(), modified });
+                for s in all.iter().filter(|s| same_folder(&s.folder, &folder)) {
+                    let modified = UNIX_EPOCH + Duration::from_millis(u64::try_from(s.changed_ms).unwrap_or(0));
+                    out.push(Found { agent: "opencode", id: s.id.clone(), path: db.to_path_buf(), modified });
                 }
             }
             if !out.is_empty() {
