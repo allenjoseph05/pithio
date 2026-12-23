@@ -2,6 +2,7 @@
 //! a log or table, records and values of JSON. Every part says where it stands, so the reader can get what is around it.
 
 use crate::formats::json::{self, Val};
+use crate::formats::patterns;
 use crate::formats::text;
 use crate::formats::tokens::ntok;
 use crate::pipeline::{json_root, json_with_preamble, line_kind, view_list};
@@ -10,12 +11,16 @@ use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
+use std::sync::OnceLock;
 
 const PART_TOKENS: usize = 400;
 const RECORD_TOKENS: usize = 200;
 const RANKED_BYTES: usize = 1_000_000;
 const SAME_KIND: usize = 3;
 const FILL_TRIES: usize = 40;
+const NAMED: f64 = 2.0;
+const FAILED: f64 = 2.5;
+const SURE: f64 = 6.0;
 const VALUE_CHARS: usize = 300;
 const QUOTED_CHARS: usize = 200;
 
@@ -85,12 +90,68 @@ impl Terms {
         seen
     }
 
-    fn scores(&self, found: &[BTreeMap<usize, f64>]) -> Vec<f64> {
+    fn weights(&self, found: &[BTreeMap<usize, f64>]) -> Vec<f64> {
         let mut df = vec![0usize; self.words.len()];
         found.iter().flat_map(|f| f.keys()).for_each(|&t| df[t] += 1);
         let n = found.len() as f64;
-        let weight: Vec<f64> = df.iter().map(|&d| (1.0 + (n - d as f64 + 0.5) / (d as f64 + 0.5)).ln()).collect();
+        df.iter().map(|&d| (1.0 + (n - d as f64 + 0.5) / (d as f64 + 0.5)).ln()).collect()
+    }
+
+    fn scores(&self, found: &[BTreeMap<usize, f64>]) -> Vec<f64> {
+        let weight = self.weights(found);
         found.iter().map(|f| f.iter().map(|(&t, share)| weight[t] * share).sum()).collect()
+    }
+}
+
+fn identifier(w: &str) -> bool {
+    let cs: Vec<char> = w.chars().collect();
+    let digits = cs.iter().filter(|c| c.is_ascii_digit()).count();
+    let humps = cs.windows(2).filter(|p| p[0].is_lowercase() && p[1].is_uppercase()).count();
+    let opens_low = cs.first().is_some_and(|c| c.is_lowercase());
+    digits >= 5
+        || (digits > 0 && digits < cs.len())
+        || cs.iter().any(|c| matches!(c, '_' | '/' | '\\'))
+        || humps >= 2
+        || (humps == 1 && opens_low)
+}
+
+fn exact_names(focus: &str) -> Vec<Regex> {
+    let mut names: Vec<&str> = focus
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '/'))
+        .filter(|w| identifier(w))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let edge = r"[^\p{L}\p{N}_]";
+    let whole = |n: &&str| Regex::new(&format!(r"(?i)(?:^|{edge}){}(?:$|{edge})", regex::escape(n))).ok();
+    names.iter().filter_map(whole).collect()
+}
+
+fn asks_what_failed(focus: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:fail|error|wrong|brok|crash|exception|panic|abort|problem|kill|cancel)",
+            r"|(?:\bnot|n[’']t)\s+(?:compile|build|start|run|work|pass|load)"
+        ))
+        .unwrap()
+    })
+    .is_match(focus)
+}
+
+fn colours() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?:\x1b|\^\[)\[[0-9;?]*[A-Za-z]").unwrap())
+}
+
+fn own_text(line: &str) -> &str {
+    let after = line.match_indices('\t').nth(1).map_or(line, |(i, _)| &line[i + 1..]);
+    let after = after.trim_start_matches('\u{feff}');
+    let stamped = after.len() > 20 && after.as_bytes()[4] == b'-' && after.as_bytes()[10] == b'T';
+    match after.find("Z ").filter(|&i| stamped && i < 32) {
+        Some(i) => &after[i + 2..],
+        None => line,
     }
 }
 
@@ -170,7 +231,9 @@ fn split_lines<'a>(block: &'a str, first: usize, out: &mut Vec<Part<'a>>) {
         let whole = small(l);
         let t = l.len() / 3 + 1;
         if let Some((from, line, depth, used)) = open {
-            if whole && indent(l) > depth && used + t <= PART_TOKENS {
+            let text = own_text(l);
+            let joined = text.len() == l.len() || patterns::names_problem(own_text(&block[from..a - 1]));
+            if whole && joined && indent(text) > depth && used + t <= PART_TOKENS {
                 open = Some((from, line, depth, used + t));
                 continue;
             }
@@ -178,7 +241,7 @@ fn split_lines<'a>(block: &'a str, first: usize, out: &mut Vec<Part<'a>>) {
             open = None;
         }
         if whole {
-            open = Some((a, first + k, indent(l), t));
+            open = Some((a, first + k, indent(own_text(l)), t));
         } else {
             out.extend(cut_long(l).into_iter().map(|(x, y)| part(Place::Within(first + k, x), a + x, a + y)));
         }
@@ -294,21 +357,74 @@ fn passage(s: &str, terms: &Terms) -> String {
     format!("{}{body}{}", if start > 0 { "…" } else { "" }, if start + VALUE_CHARS < n { "…" } else { "" })
 }
 
-fn best_values(v: &Val, skip: &str, terms: &Terms, budget: usize) -> (String, usize, usize) {
+struct Question {
+    terms: Terms,
+    words: HashSet<String>,
+    names: Vec<Regex>,
+    failure: bool,
+}
+
+impl Question {
+    fn new(focus: &str) -> Question {
+        Question {
+            terms: Terms::new(focus),
+            words: focus
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|w| !w.is_empty())
+                .map(str::to_lowercase)
+                .collect(),
+            names: exact_names(focus),
+            failure: asks_what_failed(focus),
+        }
+    }
+
+    fn reports_failure(&self, v: &Val) -> bool {
+        self.failure && matches!(v, Val::Str(s) if patterns::failure_status().is_match(s.trim()))
+    }
+
+    fn holds_failure(&self, v: &Val) -> bool {
+        match v {
+            Val::Dict(d) => d.values().any(|x| self.holds_failure(x)),
+            Val::List(l) => l.iter().any(|x| self.holds_failure(x)),
+            _ => self.reports_failure(v),
+        }
+    }
+}
+
+fn best_values(v: &Val, skip: &str, q: &Question, budget: usize) -> (String, usize, usize) {
     let mut all = Vec::new();
     leaves(v, "", skip, &mut all);
-    let found: Vec<BTreeMap<usize, f64>> = all
-        .iter()
-        .map(|(p, x)| match x {
-            Val::Str(s) | Val::Int(s) => terms.found(&format!("{p}: {s}")),
-            _ => terms.found(p),
+    let text = |i: usize| match &all[i] {
+        (p, Val::Str(s) | Val::Int(s)) => format!("{p}: {s}"),
+        (p, _) => p.clone(),
+    };
+    let found: Vec<BTreeMap<usize, f64>> = (0..all.len()).map(|i| q.terms.found(&text(i))).collect();
+    let weight = q.terms.weights(&found);
+    let mut keys: HashMap<String, usize> = HashMap::new();
+    let base = weight.len() + q.names.len() + 1;
+    let gains: Vec<Vec<(usize, f64)>> = (0..all.len())
+        .map(|i| {
+            let (path, value) = &all[i];
+            let mut g: Vec<(usize, f64)> = found[i].iter().map(|(&t, share)| (t, weight[t] * share)).collect();
+            let t = text(i);
+            let named = q.names.iter().enumerate().filter(|(_, n)| n.is_match(&t));
+            g.extend(named.map(|(k, _)| (weight.len() + k, SURE)));
+            if q.reports_failure(value) {
+                g.push((base - 1, SURE));
+            }
+            let key = path.rsplit('.').next().unwrap_or("").split('[').next().unwrap_or("").to_lowercase();
+            if q.words.contains(&key) {
+                let next = base + keys.len();
+                let id = *keys.entry(key).or_insert(next);
+                g.push((id, SURE / (1 + path.matches(['.', '[']).count()) as f64));
+            }
+            g
         })
         .collect();
-    let plain = terms.scores(&found);
     let row = |i: usize| {
         let (p, x) = &all[i];
         let value = match x {
-            Val::Str(s) => json::dumps(&Val::Str(passage(s, terms)), true),
+            Val::Str(s) => json::dumps(&Val::Str(passage(s, &q.terms)), true),
             other => json::dumps(other, true),
         };
         if p.is_empty() {
@@ -317,41 +433,58 @@ fn best_values(v: &Val, skip: &str, terms: &Terms, budget: usize) -> (String, us
             format!("{p}: {value}")
         }
     };
-    let score: Vec<f64> = (0..all.len())
+    let size: Vec<f64> = (0..all.len())
         .map(|i| {
             let long = match all[i].1 {
                 Val::Str(s) => s.len().min(VALUE_CHARS),
                 _ => 0,
             };
-            plain[i] / (0.6 + 0.4 * (all[i].0.len() + long) as f64 / 120.0)
+            0.6 + 0.4 * (all[i].0.len() + long) as f64 / 120.0
         })
         .collect();
-    let mut order: Vec<usize> = (0..all.len()).collect();
-    order.sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
     let mut rows = BTreeMap::new();
-    let mut used = 0;
-    for i in order {
+    let (mut used, mut misses) = (0, 0);
+    let mut told: BTreeSet<usize> = BTreeSet::new();
+    let mut left: BTreeSet<usize> = (0..all.len()).collect();
+    while misses < FILL_TRIES && used + 12 <= budget && !left.is_empty() {
+        let fresh =
+            |i: usize| gains[i].iter().map(|(t, g)| if told.contains(t) { 0.1 * g } else { *g }).sum::<f64>() / size[i];
+        let Some(i) = left.iter().copied().map(|i| (fresh(i), i)).reduce(|a, b| if b.0 > a.0 { b } else { a }) else {
+            break;
+        };
+        let i = i.1;
+        left.remove(&i);
         let r = row(i);
         let t = ntok(&r) + 1;
         if used + t > budget {
-            if budget - used < 12 {
-                break;
-            }
+            misses += 1;
             continue;
         }
         used += t;
+        told.extend(gains[i].iter().map(|g| g.0));
         rows.insert(i, r);
     }
     let shown = rows.len();
     (rows.into_values().collect::<Vec<_>>().join("\n"), shown, all.len())
 }
 
-fn narrowed(parts: &[Part], heads: &[bool], terms: &Terms) -> Vec<usize> {
+fn named(parts: &[Part], names: &[Regex]) -> Vec<f64> {
+    let mut out = vec![0.0; parts.len()];
+    for name in names {
+        let holds: Vec<bool> = parts.iter().map(|p| name.is_match(&p.body)).collect();
+        let share = holds.iter().filter(|h| **h).count() as f64 / parts.len() as f64;
+        out.iter_mut().zip(&holds).filter(|(_, h)| **h).for_each(|(o, _)| *o += 1.0 - share);
+    }
+    out
+}
+
+fn narrowed(parts: &[Part], heads: &[bool], terms: &Terms, named: &[f64]) -> Vec<usize> {
     let size: usize = parts.iter().map(|p| p.body.len()).sum();
     if size <= RANKED_BYTES {
         return (0..parts.len()).collect();
     }
-    let score = terms.scores(&parts.iter().map(|p| terms.found(&p.body)).collect::<Vec<_>>());
+    let mut score = terms.scores(&parts.iter().map(|p| terms.found(&p.body)).collect::<Vec<_>>());
+    score.iter_mut().zip(named).for_each(|(s, n)| *s += 100.0 * n);
     let mut order: Vec<usize> = (0..parts.len()).collect();
     order.sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
     let matching = order.iter().take_while(|&&i| score[i] > 0.0).count();
@@ -386,7 +519,7 @@ struct Source<'a> {
 }
 
 fn answer(src: Source, focus: &str, shown: &str, budget: usize) -> String {
-    let terms = Terms::new(focus);
+    let q = Question::new(focus);
     let Source { mut parts, list, page, header } = src;
     if parts.is_empty() {
         return "[the original holds no text]".into();
@@ -396,26 +529,40 @@ fn answer(src: Source, focus: &str, shown: &str, budget: usize) -> String {
     let all = parts.len();
     let heads: Vec<bool> =
         parts.iter().map(|p| matches!(p.place, Place::Paragraph(_)) && opens_section(text::strip(&p.body))).collect();
-    let kept = narrowed(&parts, &heads, &terms);
+    let mut named = named(&parts, &q.names);
+    let kept = narrowed(&parts, &heads, &q.terms, &named);
     let heads: Vec<bool> = kept.iter().map(|&i| heads[i]).collect();
     let mut some_values: HashMap<usize, (usize, usize)> = HashMap::new();
     for &i in &kept {
         let Some(v) = parts[i].value else { continue };
         let (skip, room) = match parts[i].place {
             Place::Item(_) => ("", RECORD_TOKENS),
-            _ if list.is_some() => (inner.as_str(), RECORD_TOKENS),
+            _ if list.is_some() => (inner.as_str(), 2 * RECORD_TOKENS),
             _ => ("", budget),
         };
         let whole = matches!(parts[i].place, Place::Item(_)) && parts[i].body.len() <= 20 * RECORD_TOKENS;
         if whole && ntok(&parts[i].body) <= RECORD_TOKENS {
             continue;
         }
-        let (body, n, of) = best_values(v, skip, &terms, room);
+        let (body, n, of) = best_values(v, skip, &q, room);
+        if parts[i].place == Place::Outside {
+            named[i] = q.names.iter().filter(|n| n.is_match(&body)).count() as f64;
+        }
         some_values.insert(i, (n, of));
         parts[i].body = Cow::Owned(body);
     }
     let bodies: Vec<&str> = kept.iter().map(|&i| parts[i].body.as_ref()).collect();
-    let score = relevance(&bodies, &heads, focus);
+    let mut score = relevance(&bodies, &heads, focus);
+    score.iter_mut().zip(&kept).for_each(|(s, &i)| *s += NAMED * named[i]);
+    if q.failure {
+        let line = |l: &str| patterns::decisive().is_match(&colours().replace_all(l, " "));
+        let failed = |i: usize, b: &str| match parts[i].value {
+            Some(v) => matches!(parts[i].place, Place::Item(_)) && q.holds_failure(v),
+            None => b.split('\n').any(line),
+        };
+        let hits = kept.iter().zip(&bodies).map(|(&i, b)| failed(i, b)).collect::<Vec<_>>();
+        score.iter_mut().zip(hits).filter(|(_, h)| *h).for_each(|(s, _)| *s += FAILED);
+    }
     let seen = |p: &Part| p.value.is_none() && !shown.is_empty() && shown.contains(text::strip(&p.body));
     let render = |i: usize| {
         let p = &parts[i];
@@ -471,7 +618,7 @@ fn answer(src: Source, focus: &str, shown: &str, budget: usize) -> String {
                 continue;
             }
             if matches!(p.place, Place::Lines(_)) {
-                let n = kinds.entry(line_kind(&p.body)).or_insert(0);
+                let n = kinds.entry(line_kind(own_text(&p.body))).or_insert(0);
                 *n += 1;
                 if *n > SAME_KIND {
                     later.push(j);
@@ -508,14 +655,19 @@ fn answer(src: Source, focus: &str, shown: &str, budget: usize) -> String {
         out.push_str(row);
         last = Some(tight);
     }
-    let n = chosen.len();
+    let items = chosen.keys().filter(|&&i| matches!(parts[i].place, Place::Item(_))).count();
+    let n = if list.is_some() { items } else { chosen.len() };
     let s = |word: &str| format!("{word}{}", if n == 1 { "" } else { "s" });
     let other = "other words with --about find others";
     let note = match &list {
-        Some((path, of)) => format!(
-            "the {n} of {of} {} in {path} that best match \"{asked}\"; --item K returns one in full, {other}",
-            s("item")
-        ),
+        Some((path, _)) if n == 0 => format!("the parts outside {path} that best match \"{asked}\"; {other}"),
+        Some((path, of)) => {
+            let more = if chosen.len() > items { " and the parts outside it" } else { "" };
+            format!(
+                "the {n} of {of} {} in {path}{more} that best match \"{asked}\"; --item K returns one in full, {other}",
+                s("item")
+            )
+        }
         None if parts[0].value.is_some() => format!("the values that best match \"{asked}\"; {other}"),
         None => {
             let tight = chosen.keys().all(|&i| matches!(parts[i].place, Place::Lines(_)));
@@ -599,12 +751,12 @@ impl PageLines {
 }
 
 fn clock() -> &'static Regex {
-    static R: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"\d:\d\d").unwrap())
 }
 
 fn link_targets() -> &'static Regex {
-    static R: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"!\[[^\]]*\]\([^)]*\)|\]\([^)]*\)").unwrap())
 }
 
@@ -758,6 +910,81 @@ mod tests {
         lines[2001] = "    at com.shop.InvoiceMapper.map(InvoiceMapper.java:41)".into();
         let r = about(&lines.join("\n"), "NullPointerException invoice");
         assert!(r.contains("2001: ERROR Null") && r.contains("2002:     at com.shop"), "{r}");
+    }
+
+    #[test]
+    fn a_question_about_a_failure_finds_the_failure_line() {
+        let job = |name: &str, i: usize, l: &str| {
+            format!("{name}\tUNKNOWN STEP\t2026-12-01T10:{:02}:{:02}.1234567Z {l}", i / 60 % 60, i % 60)
+        };
+        let mut lines: Vec<String> = Vec::new();
+        for name in "abcdefghijklmnopqrstuvwxyz".chars().flat_map(|c| [format!("test ({c})"), format!("lint ({c})")]) {
+            lines.extend((0..90).map(|i| job(&name, i, &format!("test parser::failed_{i}_is_reported ... ok"))));
+            lines.push(job(&name, 901, "^[[31m^[[1mERROR: ^[[0mBuild did NOT complete successfully"));
+        }
+        let at = lines.len();
+        lines.push(job("test (arm)", 902, "FAILED:"));
+        lines.push(job("test (arm)", 902, "  I0104   MAP with read only flag then unmap"));
+        lines.push(job("test (arm)", 903, "##[error]Process completed with exit code 1."));
+        let text = lines.join("\n");
+        for q in ["which test failed", "why does the build not pass"] {
+            let r = about(&text, q);
+            assert!(r.contains(&format!("{}: test (arm)", at + 1)) && r.contains("I0104   MAP with read"), "{r}");
+            assert!(r.contains("Build did NOT complete") && r.contains("##[error]Process"), "{r}");
+        }
+    }
+
+    #[test]
+    fn an_exact_version_or_address_wins_over_its_digits() {
+        let rows: Vec<String> = (0..900)
+            .map(|i| format!(r#""{}.{}.{}":{{"version":"v","sum":"s{i}"}}"#, i / 100, i / 10 % 10, i % 10))
+            .collect();
+        let r = about(&format!(r#"{{"versions":{{{}}}}}"#, rows.join(",")), "sum of version 4.6.4");
+        assert!(r.contains(r#"{"4.6.4":{"version":"v","sum":"s464"}}"#), "{r}");
+        let lines: Vec<String> = (0..3000).map(|i| format!("peer 10.0.{}.{} joined", i / 250, i % 250)).collect();
+        assert!(about(&lines.join("\n"), "when did 10.0.7.31 join").contains("1782: peer 10.0.7.31 joined"));
+    }
+
+    #[test]
+    fn the_value_asked_for_is_shown_next_to_many_like_links() {
+        let row = |i: usize| {
+            let base = format!("https://api.test/repos/shop/app/issues/{}", 35000 + i);
+            let links: Vec<String> = (0..12).map(|k| format!(r#""link{k}_url":"{base}/part{k}""#)).collect();
+            let filler: Vec<String> = (0..40).map(|k| format!(r#""x{k}":{k}"#)).collect();
+            format!(r#"{{"url":"{base}",{},{},"title":"Title {i}"}}"#, links.join(","), filler.join(","))
+        };
+        let text = format!("[{}]", (0..90).map(row).collect::<Vec<_>>().join(","));
+        let r = about(&text, "title of the one whose url is https://api.test/repos/shop/app/issues/35037");
+        let own = &r[r.find("[item 38 of 90 in $").unwrap()..];
+        assert!(own.contains("title: \"Title 37\""), "{r}");
+    }
+
+    #[test]
+    fn a_question_about_a_failure_finds_the_failed_record() {
+        let row = |i: usize| {
+            let end = if i == 61 { "failure" } else { "success" };
+            let title = if i % 9 == 0 { "fix failed login" } else { "add page" };
+            let filler: Vec<String> = (0..60).map(|k| format!(r#""x{k}":"https://x.test/{i}/{k}""#)).collect();
+            format!(r#"{{"id":{i},"title":"{title}",{},"conclusion":"{end}"}}"#, filler.join(","))
+        };
+        let text = format!("[{}]", (0..100).map(row).collect::<Vec<_>>().join(","));
+        let r = about(&text, "which run failed");
+        assert!(r.contains("[item 62 of 100 in $, ") && r.contains("conclusion: \"failure\""), "{r}");
+    }
+
+    #[test]
+    fn values_outside_a_nested_list_are_found_and_not_counted_as_items() {
+        let version = |v: usize| {
+            let people = if v == 1 { 12 } else { 2 };
+            let people: Vec<String> = (0..people).map(|k| format!(r#"{{"name":"dev{k}"}}"#)).collect();
+            format!(r#""0.1.{v}":{{"dist":{{"shasum":"sum{v}","size":{v}}},"maintainers":[{}]}}"#, people.join(","))
+        };
+        let versions: Vec<String> = (0..9).map(version).collect();
+        let text = format!(r#"{{"name":"router","versions":{{{}}}}}"#, versions.join(","));
+        let r = about(&text, "dist shasum of version 0.1.4");
+        assert!(r.contains("versions.0.1.4.dist.shasum: \"sum4\""), "{r}");
+        assert!(r.contains("of 12 items in $.versions.0.1.1.maintainers and the parts outside it"), "{r}");
+        assert!(!r.contains("the 13 of 12"), "{r}");
     }
 
     #[test]

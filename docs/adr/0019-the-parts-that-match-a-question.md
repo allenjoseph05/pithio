@@ -22,7 +22,13 @@ the line of every paragraph also took time that grew with the square of the leng
 - **Large originals are narrowed first.** Above 1 MB, the parts that hold the question's words (or words that start the
   same) are ranked, with rare words counting more. If they are few, evenly spaced other parts join them. The ranking
   itself is the one documents use.
-- **At most three lines of one kind come first.** Lines that differ only in numbers would otherwise fill the answer.
+- **At most three lines of one kind come first.** Lines that differ only in numbers, or only in the CI job they come
+  from, would otherwise fill the answer.
+- **Exact names count more than their pieces.** A version, address, path, long number or code name in the question is
+  looked for as a whole. A field of a record that the question names comes before look-alike values.
+- **A question about a failure looks for failures.** If it asks what failed or went wrong, lines that the log view treats
+  as decisive, and records with a failed status, rank higher. In a CI log the indented lines under such a line stay with
+  it.
 
 ## Consequences
 - In very large originals a part that shares no word with the question can be missed, although its meaning fits.
