@@ -653,6 +653,7 @@ fn line_numbers_in_a_digest_of_a_rewritten_log_are_those_of_the_original() {
     for (i, l) in log.lines().enumerate() {
         maven.push_str(&if i % 7 == 0 { "[INFO] \n".to_string() } else { format!("{l}\n") });
     }
+    let gap = regex::Regex::new(r"(?m)^\[… lines ([0-9]+)-([0-9]+) NOT shown: ([0-9]+) lines").unwrap();
     for (text, step) in [(ci, "ci+"), (maven, "build+")] {
         let r = super::process(&text, &store, &settings, None).unwrap();
         assert_eq!(r.method, format!("{step}logs-digest"));
@@ -660,7 +661,6 @@ fn line_numbers_in_a_digest_of_a_rewritten_log_are_those_of_the_original() {
         let checked = crate::audit::contract::check(&text, &r.text, &r.method, &Store::handle(&text));
         assert_eq!(checked.failure, None);
         assert!(crate::audit::answer_lines(&text, &r.text, &r.method).unwrap().missing.is_empty());
-        let gap = regex::Regex::new(r"(?m)^\[… lines ([0-9]+)-([0-9]+) NOT shown: ([0-9]+) lines").unwrap();
         for c in gap.captures_iter(&r.text) {
             let n = |k: usize| c[k].parse::<usize>().unwrap();
             assert_eq!(n(2) + 1 - n(1), n(3));
@@ -713,7 +713,7 @@ fn a_view_inside_another_names_its_original_once() {
     let text = format!("\rLoading:   0%\rLoading: 100%\r\nLoaded the jobs\r\n{{\r\n{rows}  \"end\": 1\r\n}}\r\n");
     let r = super::process(&text, &store, &Settings::default(), None).unwrap();
     assert_eq!(r.method, "crlf+cr+preamble+shaped");
-    assert_eq!(r.text.matches("pithio_more(handle=").count(), 1, "{}", &r.text);
+    assert_eq!(r.text.matches("pithio_more(handle=").count(), 1, "{}", r.text);
     assert!(r.text.contains(&format!("original {} tokens", r.tokens_in)));
     assert!(!r.text.contains(") ("), "{}", &r.text[..400]);
     let shown = crate::pipeline::more(&Store::handle(&text));

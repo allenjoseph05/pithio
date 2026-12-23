@@ -963,7 +963,7 @@ mod tests {
     fn a_question_about_a_failure_finds_the_failed_record() {
         let row = |i: usize| {
             let end = if i == 61 { "failure" } else { "success" };
-            let title = if i % 9 == 0 { "fix failed login" } else { "add page" };
+            let title = if i.is_multiple_of(9) { "fix failed login" } else { "add page" };
             let filler: Vec<String> = (0..60).map(|k| format!(r#""x{k}":"https://x.test/{i}/{k}""#)).collect();
             format!(r#"{{"id":{i},"title":"{title}",{},"conclusion":"{end}"}}"#, filler.join(","))
         };
