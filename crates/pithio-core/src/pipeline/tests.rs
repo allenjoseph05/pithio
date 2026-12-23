@@ -695,6 +695,9 @@ fn a_search_with_too_many_files_says_how_many_it_lists_and_the_audit_counts_the_
         .contains("\nrg: ./secret: Access is denied. (os error 5)\n[… 1 line around the matches NOT shown]\n"));
     let missing = |view: &str| crate::audit::answer_lines(&hits, view, &r.method).unwrap().missing.len();
     assert_eq!(missing(&r.text), 0);
+    let with_one_shown = format!("services/part-99/src/handlers/failed_job_x.rs:3:a line shown as it is\n{}", r.text);
+    let one_more = format!("{hits}services/part-99/src/handlers/failed_job_x.rs:3:a line shown as it is\n");
+    assert!(crate::audit::answer_lines(&one_more, &with_one_shown, &r.method).unwrap().missing.is_empty());
     let more = regex::Regex::new(r"\[… ([0-9]+) more files").unwrap();
     assert!(missing(&more.replace(&r.text, "[… 7 more files")) > 0, "a wrong count is not a declaration");
 }

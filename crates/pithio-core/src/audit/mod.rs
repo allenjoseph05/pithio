@@ -283,7 +283,10 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
     if route == "search-focused" && !missing.is_empty() {
         let listed = listed_matches(&shown);
         let files: HashSet<&str> = listed.iter().map(|(f, _)| f.as_str()).collect();
-        let others = || plain.lines().filter_map(|l| search_match().captures(l)).filter(|c| !files.contains(&c[1]));
+        let others = || {
+            let hidden = plain.lines().filter(|l| !out_lines.contains(l.trim_end()));
+            hidden.filter_map(|l| search_match().captures(l)).filter(|c| !files.contains(&c[1]))
+        };
         let left: HashSet<String> = others().map(|c| c[1].to_string()).collect();
         let said = unlisted().captures(&shown);
         if said.is_some_and(|c| c[1] == left.len().to_string() && c[2] == others().count().to_string()) {
