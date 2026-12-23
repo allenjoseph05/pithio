@@ -17,6 +17,15 @@ pub(super) fn unwrap(inp: &Input) -> Res<Option<Outcome>> {
     Ok(None)
 }
 
+fn once_named(inner: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        Regex::new(r"\n\[pithio: original [0-9]+ tokens(?:, [0-9]+ lines)?: pithio_more\(handle='\w+'\)\]$|(?P<note>(?m:^\[pithio: ).*); original [0-9]+ tokens: pithio_more\(handle='\w+'\)\]").unwrap()
+    });
+    r.replace_all(inner, |c: &regex::Captures| c.name("note").map_or(String::new(), |n| format!("{}]", n.as_str())))
+        .into_owned()
+}
+
 fn crlf(inp: &Input) -> Res<Option<Outcome>> {
     let Input { text, plain, t_in, store, settings, focus, .. } = *inp;
     if !settings.nested
@@ -33,8 +42,12 @@ fn crlf(inp: &Input) -> Res<Option<Outcome>> {
             static UNSTORED_REF: OnceLock<Regex> = OnceLock::new();
             let re = UNSTORED_REF.get_or_init(|| Regex::new(r"pithio_more\(handle='unstored'").unwrap());
             let out = re.replace_all(&inner.text, format!("pithio_more(handle='{handle}'").as_str()).into_owned();
+            let size = |n: usize| format!("original {n} tokens");
+            let out = out.replacen(&size(inner.tokens_in), &size(t_in), 1);
             let out = if out.contains("CRLF rendered as LF") {
                 out
+            } else if out.contains(&format!("{LEVEL1} (")) {
+                out.replacen(&format!("{LEVEL1} ("), &format!("{LEVEL1} (CRLF rendered as LF; "), 1)
             } else {
                 out.replacen(LEVEL1, &format!("{LEVEL1} (CRLF rendered as LF)"), 1)
             };
@@ -70,7 +83,7 @@ fn ci(inp: &Input) -> Res<Option<Outcome>> {
         let out = format!(
             "[pithio: NOTE level 3, focused: {note}; per-line timestamps omitted; original {t_in} tokens: {}]\n{}",
             more(&handle),
-            inner.text
+            once_named(&inner.text)
         );
         let t_out = ntok(&out);
         if t_out < t_in {
@@ -93,7 +106,7 @@ fn carriage_returns(inp: &Input) -> Res<Option<Outcome>> {
             return Ok(Some(r));
         }
         let handle = put(store, text)?;
-        let out = format!("[pithio: NOTE level 2, repeats only: progress updates (carriage returns) shown as a terminal finally displays each line; original {t_in} tokens: {}]\n{}", more(&handle), inner.text);
+        let out = format!("[pithio: NOTE level 2, repeats only: progress updates (carriage returns) shown as a terminal finally displays each line; original {t_in} tokens: {}]\n{}", more(&handle), once_named(&inner.text));
         let t_out = ntok(&out);
         if t_out < t_in {
             return Ok(Some(Outcome {
@@ -118,7 +131,7 @@ fn runner_noise(inp: &Input) -> Res<Option<Outcome>> {
         let out = format!(
             "[pithio: NOTE level 3, focused: {note}; original {t_in} tokens: {}]\n{}",
             more(&handle),
-            inner.text
+            once_named(&inner.text)
         );
         let t_out = ntok(&out);
         if t_out < t_in {
@@ -149,7 +162,7 @@ fn preamble(inp: &Input) -> Res<Option<Outcome>> {
             };
             let out = format!(
                 "{pre}\n{}{tail}\n{post}\n[pithio: JSON after a preamble shortened; original {t_in} tokens: {}]",
-                inner.text,
+                once_named(&inner.text),
                 more(&handle)
             );
             let t_out = ntok(&out);
@@ -177,10 +190,10 @@ fn ndjson_lines(inp: &Input) -> Res<Option<Outcome>> {
         if inner.tokens_out < inner.tokens_in {
             let handle = put(store, text)?;
             let out = format!(
-                "[pithio: NOTE one JSON object per line ({} lines), shown as one list; original {t_in} tokens: {}]\n{}",
-                n + 1,
+                "[pithio: NOTE one JSON object per line ({}), shown as one list; original {t_in} tokens: {}]\n{}",
+                crate::formats::text::count(n + 1, "line"),
                 more(&handle),
-                inner.text
+                once_named(&inner.text)
             );
             let t_out = ntok(&out);
             if t_out < t_in {
@@ -207,7 +220,7 @@ fn build_noise(inp: &Input) -> Res<Option<Outcome>> {
         let out = format!(
             "[pithio: NOTE level 3, focused: {note}; original {t_in} tokens: {}]\n{}",
             more(&handle),
-            inner.text
+            once_named(&inner.text)
         );
         let t_out = ntok(&out);
         if t_out < t_in {

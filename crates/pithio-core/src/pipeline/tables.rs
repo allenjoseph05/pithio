@@ -183,10 +183,11 @@ pub(super) fn table(inp: &Input) -> Res<Outcome> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let named = |list: String| format!("column{} {list}", if list.contains(',') { "s" } else { "" });
         let handle = put(store, text)?;
-        let out = format!("[pithio: {LEVEL1}: every row is shown; columns {} are written once on each \"> \" line for the rows \
-                           under it ({groups} groups), and each row line gives columns {}{}]\n{pre}{grouped}\n[pithio: original {t_in} tokens: {}]",
-                          cols(true), cols(false), if text.ends_with('\n') { "; trailing line ending omitted" } else { "" }, more(&handle));
+        let out = format!("[pithio: {LEVEL1}: every row is shown; {} {} written once on each \"> \" line for the rows \
+                           under it ({}), and each row line gives {}{}]\n{pre}{grouped}\n[pithio: original {t_in} tokens: {}]",
+                          named(cols(true)), if keys.len() == 1 { "is" } else { "are" }, text::count(groups, "group"), named(cols(false)), if text.ends_with('\n') { "; trailing line ending omitted" } else { "" }, more(&handle));
         let t_out = ntok(&out);
         if t_out * 100 <= t_in * 85 && t_out <= settings.full_view_tokens {
             return Ok(Outcome {
@@ -285,13 +286,8 @@ pub(super) fn table(inp: &Input) -> Res<Outcome> {
     }
 }
 
-pub(super) fn aligned(text: &str) -> Option<(String, String)> {
-    let (lines, h, header, rows) = aligned_rows(text)?;
-    let mut table = vec![header.join("|")];
-    for (_, r) in &rows {
-        table.push(r.join("|"));
-    }
-    Some((lines[..h].join("\n"), table.join("\n")))
+fn joined(header: &[String], rows: &[(usize, Vec<String>)]) -> String {
+    std::iter::once(header).chain(rows.iter().map(|(_, r)| &r[..])).map(|r| r.join("|")).collect::<Vec<_>>().join("\n")
 }
 
 #[allow(clippy::type_complexity)]
@@ -375,7 +371,8 @@ pub(crate) fn aligned_rows(text: &str) -> Option<(Vec<&str>, usize, Vec<String>,
 
 pub(super) fn aligned_view(inp: &Input) -> Res<Option<Outcome>> {
     let Input { text, plain, t_in, store, .. } = *inp;
-    if let Some((pre, table_text)) = aligned(plain) {
+    if let Some((lines, h, header, rows)) = aligned_rows(plain) {
+        let (pre, table_text) = (lines[..h].join("\n"), joined(&header, &rows));
         let inner = table(&Input {
             text: &table_text,
             plain: &table_text,
@@ -385,7 +382,17 @@ pub(super) fn aligned_view(inp: &Input) -> Res<Option<Outcome>> {
         })?;
         let handle = put(store, text)?;
         let pre = if pre.trim().is_empty() { String::new() } else { format!("{pre}\n") };
-        let end = if text.ends_with('\n') { "; trailing line ending omitted" } else { "" };
+        let mut end = String::new();
+        if rows[0].0 > h + 1 {
+            end.push_str("; the rule under the header omitted");
+        }
+        let after = plain.trim_end_matches('\n').split('\n').skip(h + 1);
+        if after.filter(|l| l.trim().is_empty()).count() > 0 {
+            end.push_str("; blank lines omitted");
+        }
+        if text.ends_with('\n') {
+            end.push_str("; trailing line ending omitted");
+        }
         let (out, method) = if inner.text == table_text {
             (format!("[pithio: {LEVEL1}: a space-aligned table, its columns written with | between them; every value as shown{end}]\n\
                       {pre}{table_text}\n[pithio: original {t_in} tokens: {}]", more(&handle)), "aligned-table(lossless)".to_string())

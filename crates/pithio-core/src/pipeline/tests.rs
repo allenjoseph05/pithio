@@ -558,6 +558,94 @@ fn a_log_too_large_for_its_repeats_view_gets_a_digest_within_the_budget() {
     );
 }
 
+fn log_with_traces(frames: usize) -> String {
+    let mut log = String::new();
+    for i in 0..900usize {
+        let name: String = (0..6).map(|k| char::from(b'a' + ((i * 7 + k * k * 5 + i / 26 * k) % 26) as u8)).collect();
+        log.push_str(&format!("2026-12-23 10:00:00 INFO loaded plugin {name} for the {name} job in its own folder\n"));
+        if i == 400 || i == 600 {
+            log.push_str("Traceback (most recent call last):\n");
+            for f in 0..frames {
+                log.push_str(&format!(
+                    "  File \"/srv/app/step_{f}.py\", line {}, in step_{f}\n    run_{f}(job)\n",
+                    f + 10
+                ));
+            }
+            log.push_str("ValueError: the job has no owner\n");
+        }
+    }
+    log
+}
+
+#[test]
+fn a_log_digest_shows_every_different_line_of_its_stack_traces_or_says_how_many_are_missing() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let settings = Settings { full_view_tokens: 3000, ..Settings::default() };
+    for (frames, complete) in [(12, true), (400, false)] {
+        let log = log_with_traces(frames);
+        let r = super::process(&log, &store, &settings, None).unwrap();
+        assert_eq!(r.method, "logs-digest");
+        assert!(r.tokens_out <= settings.full_view_tokens, "{} tokens", r.tokens_out);
+        let shown = (0..frames).filter(|f| r.text.contains(&format!("step_{f}.py\", line "))).count();
+        assert_eq!(shown == frames, complete, "{shown} of {frames} frames");
+        assert_eq!(r.text.contains("; every different line of the stack traces"), complete);
+        assert_eq!(r.text.contains(" of the stack traces NOT shown"), !complete);
+        assert!(r.text.contains("ValueError: the job has no owner"));
+        assert_eq!(r.text.matches("File \"/srv/app/step_0.py\"").count(), 1, "a repeated trace is shown once");
+        let checked = crate::audit::contract::check(&log, &r.text, &r.method, &Store::handle(&log));
+        assert_eq!(checked.failure, None);
+        assert!(crate::audit::answer_lines(&log, &r.text, &r.method).unwrap().missing.is_empty());
+        let unsaid = r.text.replace(" of the stack traces NOT shown", "");
+        let missing = crate::audit::answer_lines(&log, &unsaid, &r.method).unwrap().missing;
+        assert_eq!(missing.is_empty(), complete, "a hidden frame must be announced");
+    }
+}
+
+#[test]
+fn a_view_inside_another_names_its_original_once() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let rows: String = (0..40)
+        .map(|i| format!("  \"job-{i}\": {{\r\n    \"local\": {i},\r\n    \"offered\": 4\r\n  }},\r\n"))
+        .collect();
+    let text = format!("\rLoading:   0%\rLoading: 100%\r\nLoaded the jobs\r\n{{\r\n{rows}  \"end\": 1\r\n}}\r\n");
+    let r = super::process(&text, &store, &Settings::default(), None).unwrap();
+    assert_eq!(r.method, "crlf+cr+preamble+shaped");
+    assert_eq!(r.text.matches("pithio_more(handle=").count(), 1, "{}", &r.text);
+    assert!(r.text.contains(&format!("original {} tokens", r.tokens_in)));
+    assert!(!r.text.contains(") ("), "{}", &r.text[..400]);
+    let shown = crate::pipeline::more(&Store::handle(&text));
+    assert!(r.text.contains(&shown));
+}
+
+#[test]
+fn an_aligned_table_says_that_its_rule_and_blank_lines_are_left_out() {
+    use super::{Settings, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let row = |a: &str, b: &str, c: &str| format!("{a:<40}{b:<40}{c}\n");
+    let mut text = row("Directory", "Name", "Mode") + &row("---------", "----", "----");
+    for i in 0..60 {
+        text += &row(&format!("src/part-{}", i / 20), &format!("file-{i}.rs"), "-a---");
+        if i == 30 {
+            text.push('\n');
+        }
+    }
+    let r = super::process(&text, &store, &Settings::default(), None).unwrap();
+    assert!(r.method.starts_with("aligned"), "{}", r.method);
+    let said = "; the rule under the header omitted; blank lines omitted; trailing line ending omitted";
+    assert!(r.text.contains(said), "{}", &r.text[..300]);
+    let view =
+        r.text.replace(&crate::pipeline::more(&Store::handle(&text)), &format!("handle {}", Store::handle(&text)));
+    let check = |shown: &str| crate::audit::contract::check(&text, shown, &r.method, &Store::handle(&text)).failure;
+    assert_eq!(check(&view), None);
+    assert!(check(&view.replace("; blank lines omitted", "")).is_some());
+    assert!(check(&view.replace("file-7.rs", "file-8.rs")).is_some());
+}
+
 #[test]
 fn nested_lists_are_cut_with_paths_that_fetch_the_rest() {
     use super::{Settings, Store};

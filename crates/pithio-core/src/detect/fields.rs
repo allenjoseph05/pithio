@@ -183,6 +183,10 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
     let total = lines.len();
     let edges: Vec<usize> = (0..total.min(3)).chain(total.saturating_sub(3)..total).filter(|i| !blank[*i]).collect();
     let problems: Vec<usize> = (0..total).filter(|&i| !blank[i] && problem(lines[i])).collect();
+    let gap = |a: usize, z: usize| {
+        let named = problems.iter().filter(|&&i| i >= a && i < z).count();
+        crate::detect::gaps::left_out(lines, a, z, named, 0)
+    };
     let render = |sel: &BTreeSet<usize>, idx_chars: usize| -> String {
         let mut out =
             vec![format!("[{} lines of {width} fields; values per field, most frequent first, with their counts]", n)];
@@ -190,13 +194,13 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
         let mut next = 0;
         for &i in sel {
             if i > next {
-                out.push(gap(&blank, &problems, next, i));
+                out.extend(gap(next, i));
             }
             out.push(format!("{}: {}", i + 1, cut(lines[i], 400)));
             next = i + 1;
         }
         if next < total {
-            out.push(gap(&blank, &problems, next, total));
+            out.extend(gap(next, total));
         }
         if let (Some(k), true) = (ident, idx_chars > 0) {
             let mut list = String::new();
@@ -261,13 +265,6 @@ pub fn digest(lines: &[&str], rows: &[Option<Vec<&str>>], budget: usize) -> (Str
                        lines worth reading (the first and last, lines naming a problem, lines with a rare value, rarest first) shown \
                        exactly{}", lo, wanted.len(), if idx > 0 { "; the identifying field and the addresses of the lines not shown" } else { "" });
     (render(&sel, idx), how)
-}
-
-fn gap(blank: &[bool], problems: &[usize], a: usize, z: usize) -> String {
-    let k = (a..z).filter(|&i| !blank[i]).count();
-    let p = problems.iter().filter(|&&i| i >= a && i < z).count();
-    let p = if p > 0 { format!(", {p} of them naming a problem") } else { String::new() };
-    format!("[… lines {}-{} NOT shown: {k} lines{p}]", a + 1, z)
 }
 
 pub fn cut(s: &str, max: usize) -> String {

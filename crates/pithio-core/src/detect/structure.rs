@@ -3,9 +3,11 @@
 //! contract's level 3 outline: every line down to the indentation depth that fits, exactly and with its line number,
 //! each collapsed part marked with its lines.
 
+use crate::detect::gaps::{left_out, NOTE_CHARS};
 use crate::formats::text;
 use crate::formats::tokens::ntok;
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 struct Res {
@@ -38,7 +40,7 @@ fn res() -> &'static Res {
 pub fn kind(text: &str) -> Option<&'static str> {
     let r = res();
     let lines: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
-    if lines.len() < 8 {
+    if lines.len() < 8 || crate::formats::patterns::run_output().is_match(text) {
         return None;
     }
     let n = lines.len();
@@ -91,13 +93,28 @@ pub fn kind(text: &str) -> Option<&'static str> {
     }
     let content: Vec<&&str> = lines.iter().filter(|l| !l.trim_start().starts_with('#')).collect();
     let keys = content.iter().filter(|l| r.yaml_key.is_match(l)).count();
-    if share(&|l| r.yaml.is_match(l)) >= 70 && content.len() >= 5 && keys * 100 / content.len() >= 50 {
+    if share(&|l| r.yaml.is_match(l)) >= 70
+        && content.len() >= 5
+        && keys * 100 / content.len() >= 50
+        && !repeats_a_key(&lines)
+    {
         return Some("yaml");
     }
     if lines.iter().filter(|l| r.heading.is_match(l)).count() >= 2 && share(&|l| text::split_ws(l).len() >= 8) >= 20 {
         return Some("markdown");
     }
     None
+}
+
+fn repeats_a_key(lines: &[&str]) -> bool {
+    let documents = 1 + lines.iter().filter(|l| l.starts_with("---")).count();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for l in lines.iter().filter(|l| !l.starts_with([' ', '\t', '-', '#'])) {
+        if let Some((key, _)) = l.split_once(':') {
+            *seen.entry(key).or_insert(0) += 1;
+        }
+    }
+    seen.values().any(|&n| n >= 5 && n > documents)
 }
 
 fn indent(l: &str) -> usize {
@@ -124,10 +141,7 @@ pub fn outline(text: &str, budget: usize) -> (String, Option<usize>) {
         let mut out: Vec<String> = Vec::new();
         let mut next = 0;
         let mut shown = 0;
-        let gap = |a: usize, z: usize| {
-            let k = (a..z).filter(|&i| !blank[i]).count();
-            format!("[… lines {}-{} NOT shown: {k} lines]", a + 1, z)
-        };
+        let gap = |a: usize, z: usize| left_out(&lines, a, z, 0, NOTE_CHARS);
         for i in 0..n {
             if blank[i] || !keep(i) {
                 continue;
@@ -135,16 +149,12 @@ pub fn outline(text: &str, budget: usize) -> (String, Option<usize>) {
             if limit.is_some_and(|m| shown >= m) {
                 break;
             }
-            if i > next && (next..i).any(|j| !blank[j]) {
-                out.push(gap(next, i));
-            }
+            out.extend(gap(next, i));
             out.push(format!("{}: {}", i + 1, cut(lines[i])));
             shown += 1;
             next = i + 1;
         }
-        if (next..n).any(|j| !blank[j]) {
-            out.push(gap(next, n));
-        }
+        out.extend(gap(next, n));
         out.join("\n")
     };
     let mut best: Option<(String, usize)> = None;

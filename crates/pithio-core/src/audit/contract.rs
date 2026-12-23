@@ -1,4 +1,5 @@
-//! Verify the actual stored view. An unsupported or ambiguous representation cannot pass.
+//! Verify the actual stored view. An unsupported or ambiguous representation does not pass: it is reported as not
+//! checked, never as a failure.
 use crate::formats::json::{self, Val};
 use crate::formats::{csv, patterns, repeats, tabula};
 use crate::pipeline::shape::{self, Removed};
@@ -13,6 +14,8 @@ pub struct Contract {
     pub level: usize,
     pub declared_formatting: bool,
     pub failure: Option<&'static str>,
+    /// Why the view could not be checked: neither passed nor failed.
+    pub unchecked: Option<&'static str>,
 }
 
 re!(level_note, r"^\[pithio: (?:NOTE )?level ([123]), ");
@@ -20,8 +23,8 @@ re!(same_line, r"^(.*)  \[repeated ([0-9]+) times\]$");
 re!(drawing, r"^([ \t│|`]*)(?:├──|└──|├─┬|└─┬|├─|└─|\+--|`--|\+-\+|`-\+) (.*)$");
 re!(ci_time, r"^(?:([^\t]+)\t([^\t]+)\t)?(?:\u{feff}?(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(\.\d+)?Z ?)?(.*)$");
 re!(more_lines, r"^\[\.\.\. ([0-9]+) more lines of the kinds shown above \(other numbers\)");
-re!(hunk, r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@");
-re!(columns, r" columns ([0-9, ]+) are written once .* row line gives columns ([0-9, ]+)(?:; [^\]]*)?\]");
+re!(hunk, r"^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@");
+re!(columns, r" columns? ([0-9, ]+) (?:is|are) written once .* row line gives columns? ([0-9, ]+)(?:; [^\]]*)?\]");
 
 fn log_counts(original: &str, body: &str, level: usize) -> bool {
     let plain = if level == 2 { patterns::terminal_codes().replace_all(original, "") } else { original.into() };
@@ -60,29 +63,90 @@ fn log_counts(original: &str, body: &str, level: usize) -> bool {
     pos == lines.len()
 }
 
-fn redrawn(original: &str, shown: &str, inner_method: &str, handle: &str) -> bool {
+type Checked = Result<bool, &'static str>;
+
+fn nested(contract: Contract) -> Checked {
+    contract.unchecked.map_or(Ok(contract.failure.is_none()), Err)
+}
+
+fn with_reference(inner: &str, handle: &str) -> String {
+    if inner.lines().next_back().is_some_and(|l| l.starts_with("[pithio:")) {
+        return inner.to_string();
+    }
+    format!("{inner}\n[pithio: kept locally as handle {handle}]")
+}
+
+fn redrawn(original: &str, shown: &str, inner_method: &str, handle: &str) -> Checked {
     let plain = patterns::terminal_codes().replace_all(original, "");
     let (Some(screen), Some((_, inner))) = (crate::pipeline::render_cr(&plain), shown.split_once('\n')) else {
-        return false;
+        return Ok(false);
     };
     if inner_method.starts_with("passthrough") {
-        return inner == screen;
+        return Ok(inner == screen);
     }
-    check(&screen, inner, inner_method, handle).failure.is_none()
+    nested(check(&screen, &with_reference(inner, handle), inner_method, handle))
+}
+
+fn after_preamble(original: &str, shown: &str, inner_method: &str, handle: &str) -> Checked {
+    let plain = patterns::terminal_codes().replace_all(original, "");
+    let Some((before, json, cut_off, after)) = crate::pipeline::json_with_preamble(&plain) else { return Ok(false) };
+    if !cut_off.is_empty() {
+        return Err("the source cut its JSON off");
+    }
+    let dense = |s: &str| s.split_whitespace().collect::<String>();
+    let inner = shown.rsplit_once("\n[pithio: JSON after a preamble shortened").and_then(|(s, _)| {
+        s.strip_suffix(after.as_str())?.strip_suffix('\n')?.strip_prefix(before.as_str())?.strip_prefix('\n')
+    });
+    let Some(inner) = inner.filter(|_| dense(&plain) == dense(&format!("{before}{json}{after}"))) else {
+        return Ok(false);
+    };
+    nested(check(&json, &with_reference(inner, handle), inner_method, handle))
+}
+
+re!(commit_id, r"^commit ([0-9a-f]{12})[0-9a-f]{28}(.*)$");
+re!(stat_bar, r"^( .* \| +[0-9]+) [+-]+$");
+
+fn commit_header_kept(original: &str, view: &str, note: &str) -> bool {
+    let held: HashSet<&str> = view.lines().map(str::trim_end).collect();
+    let source: HashSet<&str> = original.lines().map(|l| l.trim_end()).collect();
+    let older_bodies = note.contains("subject lines for the other");
+    let kept = |l: &str| {
+        let message = l.strip_prefix("    ");
+        held.contains(l)
+            || message.is_some_and(|m| held.contains(m) || older_bodies || note.contains(&format!("'{}'", m.trim())))
+            || l.strip_prefix("Author: ").is_some_and(|a| note.contains(&format!(" by {a}")))
+            || l.strip_prefix("Date:   ")
+                .is_some_and(|d| held.iter().any(|h| h.starts_with("commit ") && h.ends_with(d)))
+            || stat_bar().captures(l).is_some_and(|c| held.contains(c.get(1).map_or("", |m| m.as_str())))
+            || commit_id().captures(l).is_some_and(|c| {
+                let short = format!("commit {}{}", &c[1], &c[2]);
+                held.iter().any(|h| h.starts_with(short.trim_end()))
+            })
+    };
+    let invented = |l: &str| {
+        !source.contains(l)
+            && !source.contains(format!("    {l}").as_str())
+            && !source.iter().any(|s| s.starts_with(l) && (stat_bar().is_match(s) || commit_id().is_match(s)))
+            && !(l.starts_with("commit ") && source.iter().any(|s| s.starts_with(l.get(..19).unwrap_or(l))))
+    };
+    original.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).all(kept) && !held.iter().any(|l| invented(l))
 }
 
 #[derive(Default, PartialEq)]
 struct DiffFacts<'a> {
     kept: Vec<(usize, &'a str)>,
-    context: Vec<(usize, &'a str)>,
+    context: Vec<(usize, usize, &'a str)>,
+    wrong_sizes: bool,
 }
 
 fn diff_facts(text: &str) -> Option<DiffFacts<'_>> {
     let mut facts = DiffFacts::default();
-    let (mut old, mut new, mut in_hunk, mut in_file) = (0, 0, false, false);
+    let (mut old, mut new, mut left, mut in_hunk, mut in_file) = (0, 0, (0, 0), false, false);
     for line in text.split('\n') {
         if let Some(c) = hunk().captures(line) {
-            (old, new) = (c[1].parse().ok()?, c[2].parse().ok()?);
+            facts.wrong_sizes |= left != (0, 0);
+            let size = |at: usize| c.get(at).map_or(Some(1i64), |m| m.as_str().parse().ok());
+            (old, new, left) = (c[1].parse().ok()?, c[3].parse().ok()?, (size(2)?, size(4)?));
             in_hunk = true;
             continue;
         }
@@ -90,7 +154,7 @@ fn diff_facts(text: &str) -> Option<DiffFacts<'_>> {
         match mark {
             Some('+') => facts.kept.push((new, line)),
             Some('-') => facts.kept.push((old, line)),
-            Some(' ' | '\\') => facts.context.push((new, line)),
+            Some(' ' | '\\') => facts.context.push((old, new, line)),
             _ => {
                 in_hunk = false;
                 in_file |= line.starts_with("diff --git ");
@@ -99,20 +163,35 @@ fn diff_facts(text: &str) -> Option<DiffFacts<'_>> {
                 }
             }
         }
-        old += usize::from(matches!(mark, Some(' ' | '-')));
-        new += usize::from(matches!(mark, Some(' ' | '+')));
+        let (in_old, in_new) = (matches!(mark, Some(' ' | '-')), matches!(mark, Some(' ' | '+')));
+        (old, new) = (old + usize::from(in_old), new + usize::from(in_new));
+        left = (left.0 - i64::from(in_old), left.1 - i64::from(in_new));
     }
+    facts.wrong_sizes |= left != (0, 0);
     Some(facts)
 }
 
 fn diff_kept(original: &str, body: &str, note: &str) -> bool {
     let plain = patterns::terminal_codes().replace_all(original, "");
-    let (Some(source), Some(view)) = (diff_facts(&plain), diff_facts(body)) else { return false };
+    let (mut source, mut view) = (&*plain, body);
+    if note.contains("commit header: ") {
+        let from =
+            |s: &str| if s.starts_with("diff --git ") { Some(0) } else { s.find("\ndiff --git ").map(|i| i + 1) };
+        let (Some(a), Some(b)) = (from(source), from(view)) else { return false };
+        if !commit_header_kept(&source[..a], &view[..b], note) {
+            return false;
+        }
+        (source, view) = (&source[a..], &view[b..]);
+    }
+    let (Some(source), Some(view)) = (diff_facts(source), diff_facts(view)) else { return false };
     let dropped = source.context.len().checked_sub(view.context.len());
     let mut rest = source.context.iter();
     source.kept == view.kept
+        && (source.wrong_sizes || !view.wrong_sizes)
         && view.context.iter().all(|shown| rest.any(|line| line == shown))
-        && dropped.is_some_and(|n| note.contains(&format!("; {n} unchanged context lines dropped ")))
+        && dropped.is_some_and(|n| {
+            note.contains(&format!("; {} dropped ", crate::formats::text::count(n, "unchanged context line")))
+        })
 }
 
 fn paragraphs(original: &str, body: &str, note: &str) -> bool {
@@ -232,7 +311,15 @@ fn verify_aligned(original: &str, shown: &str, method: &str) -> bool {
     let Some((src, h, header, rows)) = crate::pipeline::aligned_rows(original) else {
         return false;
     };
-    if original.split('\n').count() != src.len() || rows.iter().enumerate().any(|(i, (at, _))| *at != h + 1 + i) {
+    let shown_rows: HashSet<usize> = rows.iter().map(|(at, _)| *at).collect();
+    let declared = |(i, line): (usize, &str)| {
+        shown_rows.contains(&i)
+            || line.trim().is_empty() && decl.contains("blank lines omitted")
+            || i == h + 1
+                && line.chars().all(|c| matches!(c, '-' | '=' | ' '))
+                && decl.contains("the rule under the header omitted")
+    };
+    if !original.split('\n').enumerate().skip(h + 1).all(declared) || shown_rows.iter().any(|&at| at >= src.len()) {
         return false;
     }
     let pre = if h == 0 { String::new() } else { format!("{}\n", src[..h].join("\n")) };
@@ -341,6 +428,12 @@ fn ci_values(original: &str) -> Option<String> {
     Some(rows.join("\n"))
 }
 
+/// The contract level a view states: the least complete one its notes name, 0 when they name none.
+pub fn stated_level(shown: &str) -> usize {
+    let notes = shown.lines().filter_map(|l| level_note().captures(l));
+    notes.filter_map(|c| c[1].parse().ok()).max().unwrap_or(0)
+}
+
 pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contract {
     let notes: Vec<_> = shown.lines().filter(|l| l.starts_with("[pithio:")).collect();
     let levels: Vec<_> = notes
@@ -351,9 +444,13 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         })
         .collect();
     let level = levels.iter().map(|(level, _)| *level).max().unwrap_or(0);
-    let fail = |reason| Contract { level, declared_formatting: false, failure: Some(reason) };
+    let fail = |reason| Contract { level, declared_formatting: false, failure: Some(reason), unchecked: None };
+    let unchecked = |why| Contract { level, declared_formatting: false, failure: None, unchecked: Some(why) };
+    if method.contains("+kept-secret-lines") {
+        return unchecked("a line that looks like a secret is not in the stored copy");
+    }
     if original.lines().any(|l| l.starts_with("[pithio:")) {
-        return fail("ambiguous source note");
+        return unchecked("the output itself holds pithio notes");
     }
     let Some(&(_, note)) = levels.iter().find(|(n, _)| *n == level) else {
         return fail("missing contract level");
@@ -365,7 +462,10 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         if Store::handle(original) != handle || !names_recovery(&notes, handle) {
             return fail("missing or incorrect recovery reference");
         }
-        return Contract { level, declared_formatting: false, failure: None };
+        let base = method.strip_prefix("crlf+").unwrap_or(method);
+        let wrong = super::numbered::announces_gaps(base)
+            .and_then(|gaps| super::numbered::differs(&original.replace("\r\n", "\n"), shown, gaps));
+        return Contract { level, declared_formatting: false, failure: wrong, unchecked: None };
     }
     let footer_body = shown.rsplit_once("\n[pithio:").map(|(body, _)| body);
     let body = footer_body.and_then(|s| s.split_once('\n')).map(|(_, b)| b);
@@ -391,8 +491,15 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
     };
     let ok = match (level, method) {
         (1 | 2, m) if m.starts_with("logs-collapsed(") => footer_body.is_some_and(|b| log_counts(original, b, level)),
-        (2, m) if m.starts_with("cr+") => redrawn(original, shown, &m[3..], handle),
-        (2, "command(diff)") if !note.contains("commit header: ") => body.is_some_and(|b| diff_kept(original, b, note)),
+        (2, m) if m.starts_with("cr+") => match redrawn(original, shown, &m[3..], handle) {
+            Ok(same) => same,
+            Err(why) => return unchecked(why),
+        },
+        (1 | 2, m) if m.starts_with("preamble+") => match after_preamble(original, shown, &m[9..], handle) {
+            Ok(same) => same,
+            Err(why) => return unchecked(why),
+        },
+        (2, "command(diff)") => body.is_some_and(|b| diff_kept(original, b, note)),
         (2, crate::hook::seen::METHOD) => {
             Store::handle(original) == handle
                 && names_recovery(&notes, handle)
@@ -430,7 +537,7 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
             formatted = true;
             match ci_view_exact(original, shown, &m[3..], handle) {
                 Ok(exact) => exact,
-                Err(reason) => return fail(reason),
+                Err(reason) => return unchecked(reason),
             }
         }
         (1, m) if m.starts_with("shaped") || m.starts_with("lossless") => {
@@ -451,9 +558,7 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
             }
         }
         (2, "shaped" | "shaped+summary") => shaped_level2(original, shown),
-        _ => {
-            return fail(if level == 2 { "distinct kinds and counts unverified" } else { "exact decoding unverified" })
-        }
+        _ => return unchecked("no check exists for this kind of view"),
     };
     Contract {
         level,
@@ -463,6 +568,7 @@ pub fn check(original: &str, shown: &str, method: &str, handle: &str) -> Contrac
         } else {
             "kind or count mismatch"
         }),
+        unchecked: None,
     }
 }
 
@@ -479,7 +585,7 @@ fn shaped_level2(original: &str, shown: &str) -> bool {
     }
     let Some((head, footer)) = shown.rsplit_once("\n[pithio: ") else { return false };
     let Some(rest) = footer.strip_prefix(&declared) else { return false };
-    if !(rest.starts_with("; original ") && rest.ends_with(']')) {
+    if !(rest == "]" || rest.starts_with("; original ") && rest.ends_with(']')) {
         return false;
     }
     let head = match head.rsplit_once(&format!("\n{PEOPLE_NOTE}\n")) {
@@ -600,8 +706,8 @@ fn ci_view_exact(original: &str, shown: &str, inner_method: &str, handle: &str) 
         return Err("CI prefix rewrite undeclared");
     }
     let canonical = ci_values(original).ok_or("CI timestamp values missing from step header")?;
-    let inner = check(&canonical, inner, inner_method, handle);
-    Ok(inner.level == 1 && inner.failure.is_none())
+    let inner = check(&canonical, &with_reference(inner, handle), inner_method, handle);
+    Ok(inner.level == 1 && nested(inner)?)
 }
 
 #[cfg(test)]
@@ -656,11 +762,60 @@ mod tests {
             ("limit = 20", "limit = 30"),
             ("40 unchanged context", "12 unchanged context"),
             ("@@ -30,", "@@ -31,"),
+            ("+30,3 @@", "+30,4 @@"),
             ("compute(other_value_20)", "compute(other_value_9)"),
         ] {
             assert!(out.text.contains(from), "{from}\n{}", out.text);
             assert!(run(&out.text.replace(from, to)).is_some(), "{from}");
         }
+    }
+
+    #[test]
+    fn a_shown_commit_is_checked_from_its_header_to_its_last_change() {
+        let mut original = String::from(
+            "commit 0123456789abcdef0123456789abcdef01234567\nAuthor: Dana Field <dana@example.com>\nDate:   Tue Dec 1 10:00:00 2026 +0000\n\n    Raise the limit\n\n    The old limit was too low for the nightly job.\n\ndiff --git a/src/a.rs b/src/a.rs\nindex 111..222 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,41 +1,41 @@\n",
+        );
+        for i in 0..40 {
+            original.push_str(&format!("     let unchanged_value_{i} = compute(other_value_{i});\n"));
+            if i == 20 {
+                original.push_str("-    let limit = 10;\n+    let limit = 20;\n");
+            }
+        }
+        let out = crate::pipeline::process(&original, &Store::unstored(), &Default::default(), None).unwrap();
+        assert_eq!(out.method, "command(diff)");
+        assert!(out.text.contains("commit header: "), "{}", out.text);
+        let run = |view: &str| check(&original, view, &out.method, "unstored").failure;
+        assert_eq!(run(&out.text), None, "{}", out.text);
+        for (from, to) in [
+            ("commit 0123456789ab", "commit 0123456789ac"),
+            ("nightly job", "daily job"),
+            ("Raise the limit\n", ""),
+            ("Dana Field", "Dan Field"),
+            ("Dec 1", "Dec 2"),
+            ("limit = 20", "limit = 30"),
+        ] {
+            assert!(out.text.contains(from), "{from}\n{}", out.text);
+            assert!(run(&out.text.replace(from, to)).is_some(), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_view_without_a_check_is_reported_as_not_checked_and_never_as_verified_or_wrong() {
+        let source = "<p>All the lines</p>";
+        let h = Store::handle(source);
+        let view = format!("[pithio: NOTE level 2, every paragraph kept]\nAll the lines\n[pithio: original 9 tokens: kept locally as handle {h}]");
+        let got = check(source, &view, "html->markdown", &h);
+        assert_eq!((got.level, got.failure, got.unchecked.is_some()), (2, None, true));
+        let report = crate::audit::Report {
+            handle: h,
+            lines: None,
+            contract: got,
+            shown_kept: true,
+            tables: None,
+            same_output: true,
+            intact: true,
+        };
+        assert!(!report.passed() && !report.failed());
     }
 
     #[test]

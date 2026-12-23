@@ -1,4 +1,5 @@
 use super::{pytest_start_re, tap_ok_re};
+use crate::formats::text;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -246,9 +247,12 @@ pub fn tests(text: &str) -> Option<(String, String)> {
         Some("rspec") => "passing example lines, and progress lines made only of dots / stars",
         _ => "'ok'/'PASSED' lines",
     };
-    let extra = if markers > 0 { format!(", {markers} start markers") } else { String::new() };
+    let extra = if markers > 0 { format!(", {}", text::count(markers, "start marker")) } else { String::new() };
     let mut note = if passed > 0 {
-        format!("{passed} passing tests not listed{extra} ({what} removed); failures, errors, skips, output and summaries kept in full")
+        format!(
+            "{} not listed{extra} ({what} removed); failures, errors, skips, output and summaries kept in full",
+            text::count(passed, "passing test")
+        )
     } else {
         ALL_SHOWN.to_string()
     };
@@ -263,14 +267,18 @@ pub fn tests(text: &str) -> Option<(String, String)> {
         ));
     }
     if !plugins.is_empty() {
-        note.push_str(&format!("; {} start-up lines on plugins, their settings and the cache left out", plugins.len()));
+        note.push_str(&format!(
+            "; {} on plugins, their settings and the cache left out",
+            text::count(plugins.len(), "start-up line")
+        ));
     }
     if unpadded > 0 {
         note.push_str("; padding before the progress percentage removed");
     }
     if squeezed > 0 {
         note.push_str(&format!(
-            "; {squeezed} separator lines (runs of one character such as '=====') shortened to 10 characters"
+            "; {} (runs of one character such as '=====') shortened to 10 characters",
+            text::count(squeezed, "separator line")
         ));
     }
     Some((out.join("\n"), note))
@@ -334,7 +342,10 @@ fn fold_same_shape(lines: Vec<String>) -> (Vec<String>, usize) {
             let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
             out.extend(lines[i..i + SHAPE_KEEP_HEAD].iter().cloned());
             let cut = n - SHAPE_KEEP_HEAD - SHAPE_KEEP_TAIL;
-            out.push(format!("{indent}[... {cut} more lines like the ones above, with other numbers]"));
+            out.push(format!(
+                "{indent}[... {} like the ones above, with other numbers]",
+                text::count(cut, "more line")
+            ));
             out.extend(lines[j - SHAPE_KEEP_TAIL..j].iter().cloned());
             removed += cut;
         } else {

@@ -1,5 +1,7 @@
 use super::Input;
 use super::{more, put, same, Outcome, Res, LEVEL1};
+use crate::detect::gaps::{left_out, numbered, NOTE_CHARS};
+use crate::detect::traces::{traces, Trace};
 use crate::formats::tokens::ntok;
 use crate::formats::{repeats, text};
 use indexmap::IndexMap;
@@ -143,21 +145,13 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
     let render = |sel: &BTreeSet<usize>, max_chars: usize| -> String {
         let mut out: Vec<String> = Vec::new();
         let mut next = 0;
-        let gap = |a: usize, z: usize| -> String {
-            let p = (a..z).filter(|&i| prob[i]).count();
-            let p = if p > 0 { format!(", {p} of them naming a problem") } else { String::new() };
-            format!("[… lines {}-{} NOT shown: {} lines{p}]", a + 1, z, z - a)
-        };
+        let gap = |a: usize, z: usize| left_out(lines, a, z, (a..z).filter(|&i| prob[i]).count(), NOTE_CHARS);
         for &i in sel {
-            if i > next {
-                out.push(gap(next, i));
-            }
-            out.push(format!("{}: {}", i + 1, cut(lines[i], max_chars)));
+            out.extend(gap(next, i));
+            out.push(numbered(i, &cut(lines[i], max_chars)));
             next = i + 1;
         }
-        if next < n {
-            out.push(gap(next, n));
-        }
+        out.extend(gap(next, n));
         out.join("\n")
     };
     let mut by_count: Vec<(&str, (usize, usize, usize))> = kind_of.iter().map(|(k, v)| (*k, *v)).collect();
@@ -216,14 +210,32 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
     let head = "the first and last 3 lines";
     let mut both = every_problem.clone();
     both.extend(&all_firsts);
+    let found = in_order_of_use(traces(lines));
+    let with_traces = |sel: BTreeSet<usize>, view: String, max_chars: usize, share: usize| -> (String, String) {
+        if found.is_empty() {
+            return (view, String::new());
+        }
+        let room = budget.saturating_sub(ntok(&view) + 60) * share / 100;
+        let more = fit_traces(&found, &sel, room, |i| ntok(&numbered(i, &cut(lines[i], max_chars))) + 1);
+        let fuller = render(&more, max_chars);
+        let (view, sel) = if ntok(&fuller) <= budget { (fuller, more) } else { (view, sel) };
+        let hidden = found.iter().flat_map(|t| &t.lines).filter(|i| !sel.contains(i)).count();
+        let kept = match hidden {
+            0 => "; every different line of the stack traces".to_string(),
+            1 => "; 1 line of the stack traces NOT shown".to_string(),
+            n => format!("; {n} different lines of the stack traces NOT shown"),
+        };
+        (view, kept)
+    };
     let t1 = render(&with(&both), 400);
     if ntok(&t1) <= budget {
-        return (t1, format!("{head}, every line naming a problem (fail, error, warn, denied, timeout, ...), and the first line of every other kind of line"));
+        let (view, kept) = with_traces(with(&both), t1, 400, 100);
+        return (view, format!("{head}, every line naming a problem (fail, error, warn, denied, timeout, ...), and the first line of every other kind of line{kept}"));
     }
-    let lines_part = render(&with(&problem_firsts), 300);
+    let (lines_part, kept) = with_traces(with(&problem_firsts), render(&with(&problem_firsts), 300), 300, 65);
     let t2 = format!("{lines_part}\n{}", table(by_count.len()));
     if ntok(&t2) <= budget {
-        return (t2, format!("{head} and the first line of every kind of line naming a problem; then every kind of line with its count and lines"));
+        return (t2, format!("{head} and the first line of every kind of line naming a problem; then every kind of line with its count and lines{kept}"));
     }
     if ntok(&lines_part) + 60 <= budget {
         let (mut lo, mut hi) = (0, by_count.len());
@@ -238,15 +250,16 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
         }
         return (format!("{lines_part}\n{}", table(lo)),
                 format!("{head} and the first line of every kind of line naming a problem; then the {lo} most frequent of the {} kinds of line with \
-                         their counts and lines", by_count.len()));
+                         their counts and lines{kept}", by_count.len()));
     }
     let last = (0..n).rev().find(|&i| dec[i]).and_then(|i| kind_of.get(kinds[i].as_str())).map(|v| v.0);
     let (ranked, decisive_kinds) = errors_first(&problem_firsts, &dec, last);
     let fitp = |k: usize| render(&with(&ranked[..k]), 160);
+    let room = if found.is_empty() { budget } else { budget * 2 / 3 };
     let (mut lo, mut hi) = (0, ranked.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if ntok(&fitp(mid)) <= budget {
+        if ntok(&fitp(mid)) <= room {
             lo = mid
         } else {
             hi = mid - 1
@@ -260,10 +273,51 @@ fn log_digest(lines: &[&str], budget: usize) -> (String, String) {
             lo.min(decisive_kinds)
         )
     };
+    let (view, kept) = with_traces(with(&ranked[..lo]), fitp(lo), 160, 100);
     (
-        fitp(lo),
-        format!("{head} and the first line of {lo} of the {} kinds of line naming a problem{errors}", ranked.len()),
+        view,
+        format!(
+            "{head} and the first line of {lo} of the {} kinds of line naming a problem{errors}{kept}",
+            ranked.len()
+        ),
     )
+}
+
+fn in_order_of_use(mut found: Vec<Trace>) -> Vec<Trace> {
+    if found.len() > 2 {
+        let last = found.remove(found.len() - 1);
+        found.insert(1, last);
+    }
+    found
+}
+
+fn fit_traces(
+    found: &[Trace],
+    shown: &BTreeSet<usize>,
+    mut room: usize,
+    cost: impl Fn(usize) -> usize,
+) -> BTreeSet<usize> {
+    const GAP: usize = 16;
+    let mut more = shown.clone();
+    for t in found {
+        let mut missing: Vec<usize> = t.lines.iter().copied().filter(|i| !more.contains(i)).collect();
+        if t.innermost_last {
+            missing.reverse();
+        }
+        let mut last: Option<usize> = None;
+        let mut spent = 0;
+        let mut within = Vec::new();
+        for i in missing {
+            spent += cost(i) + if last.is_none_or(|l| l.abs_diff(i) > 1) { GAP } else { 0 };
+            last = Some(i);
+            within.push((i, spent));
+        }
+        let limit = if spent <= room { room } else { room / 2 };
+        let picked: Vec<_> = within.into_iter().take_while(|(_, spent)| *spent <= limit).collect();
+        room -= picked.last().map_or(0, |(_, spent)| *spent);
+        more.extend(picked.into_iter().map(|(i, _)| i));
+    }
+    more
 }
 
 pub(super) fn logs(inp: &Input) -> Res<Outcome> {

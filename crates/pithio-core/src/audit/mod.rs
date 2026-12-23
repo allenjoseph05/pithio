@@ -31,6 +31,7 @@ macro_rules! re {
 }
 
 pub mod contract;
+pub mod numbered;
 
 re!(ansi, r"(?:\x1b|\^\[)\[[0-9;?]*[ -/]*[@-~]");
 re!(
@@ -93,7 +94,7 @@ fn declared(route: &str) -> Option<&'static Regex> {
     }
 }
 
-const RENDERED: [&str; 10] = [
+const RENDERED: [&str; 11] = [
     "shaped",
     "lossless",
     "table",
@@ -104,6 +105,7 @@ const RENDERED: [&str; 10] = [
     "command(a11y)",
     "command(paths)",
     "command(psql)",
+    "search-grouped",
 ];
 
 fn rspec_passing(text: &str) -> HashSet<String> {
@@ -237,8 +239,10 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
     let plain = ansi().replace_all(&text, "").into_owned();
     let original: Vec<&str> = plain.split('\n').map(|l| l.trim_end()).collect();
     let (out_lines, numbered) = line_evidence(&shown, &original, route == "logs-digest");
+    let outline = matches!(route.as_str(), "code-outline" | "config-outline");
     let mut must: Vec<String> = plain
         .split('\n')
+        .filter(|l| !outline || crate::formats::patterns::run_output().is_match(l))
         .filter(|l| !l.trim().is_empty() && l.chars().count() <= LONG && must().is_match(l))
         .map(|l| l.trim_end().to_string())
         .collect();
@@ -257,6 +261,9 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
         let passing = rspec_passing(&plain);
         let shortened = |l: &str| pipeline::squeeze_rule(l).or_else(|| pipeline::without_percent_padding(l));
         missing.retain(|l| !passing.contains(l) && !shortened(l).is_some_and(|s| out_lines.contains(s.trim_end())));
+    }
+    if route == "logs-digest" && !missing.is_empty() {
+        missing.retain(|l| !numbered::declared_by_digest(l, &shown, &numbered, &original));
     }
     if frames && !missing.is_empty() {
         let stripped: HashSet<&str> = out_lines.iter().map(|x| x.trim()).collect();
@@ -280,7 +287,7 @@ pub fn answer_lines(original: &str, shown: &str, method: &str) -> Option<Lines> 
                 .is_none_or(|c| c[2].parse::<usize>().map_or(true, |line| !listed.contains(&(c[1].to_string(), line))))
         });
     }
-    if shown.contains("more lines like the ones above, with other numbers") && !missing.is_empty() {
+    if shown.contains(" like the ones above, with other numbers]") && !missing.is_empty() {
         let masked: HashSet<String> = out_lines.iter().map(|l| digits().replace_all(l, "#").into_owned()).collect();
         missing.retain(|l| !masked.contains(digits().replace_all(l, "#").as_ref()));
     }
@@ -329,11 +336,16 @@ pub struct Report {
 
 impl Report {
     pub fn passed(&self) -> bool {
-        self.contract.failure.is_none()
+        self.contract.unchecked.is_none() && !self.failed()
+    }
+
+    /// Something is wrong, as opposed to not checked.
+    pub fn failed(&self) -> bool {
+        !(self.contract.failure.is_none()
             && self.intact
             && self.same_output
             && self.tables != Some(false)
-            && self.lines.as_ref().is_none_or(|l| l.missing.is_empty())
+            && self.lines.as_ref().is_none_or(|l| l.missing.is_empty()))
     }
 }
 
@@ -354,7 +366,8 @@ pub fn audit(store: &Store, handle: &str, method: &str, settings: &Settings) -> 
         contract: if shown_kept {
             contract::check(&original, &shown, &method, handle)
         } else {
-            contract::Contract { level: 0, declared_formatting: false, failure: Some("historical view was not stored") }
+            let why = "the text the agent was given was not kept (it held a secret, or an earlier version wrote it); only a new shortening of the original was checked";
+            contract::Contract { level: 0, declared_formatting: false, failure: None, unchecked: Some(why) }
         },
         handle: handle.into(),
         intact,

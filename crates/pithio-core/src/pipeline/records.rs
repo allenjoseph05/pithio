@@ -865,8 +865,15 @@ fn capped(
                 if fits || kk == 1 {
                     body = b2;
                     m.push_str("+nested");
-                    let c = format!("{cuts} lists and objects inside the data cut to their first {kk} entr{}, each cut saying how many were \
-                                     left out", if kk == 1 { "y" } else { "ies" });
+                    let what = if cuts == 1 {
+                        "1 list or object inside the data cut to its first".to_string()
+                    } else {
+                        format!("{cuts} lists and objects inside the data cut to their first")
+                    };
+                    let c = format!(
+                        "{what} {kk} entr{}, each cut saying how many were left out",
+                        if kk == 1 { "y" } else { "ies" }
+                    );
                     note = Some(match note {
                         Some(n) => format!("{n}; {c}"),
                         None => c,
@@ -883,8 +890,14 @@ fn capped(
                     if ntok(&b4) + 80 <= room || kk == 3 {
                         body = b4;
                         m.push_str("+fields");
-                        let c = format!("long text anywhere cut to previews of ~{pc} characters; {cuts} objects cut to their first {kk} \
-                                         fields, each cut naming the fields left out");
+                        let fields = match cuts {
+                            0 => String::new(),
+                            1 => format!("; 1 object cut to its first {kk} fields, naming the fields left out"),
+                            n => format!(
+                                "; {n} objects cut to their first {kk} fields, each cut naming the fields left out"
+                            ),
+                        };
+                        let c = format!("long text anywhere cut to previews of ~{pc} characters{fields}");
                         note = Some(match note {
                             Some(n) => format!("{n}; {c}"),
                             None => c,

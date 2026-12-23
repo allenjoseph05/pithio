@@ -58,6 +58,11 @@ fn is_digit_char(c: char) -> bool {
     get_general_category(c) == G::DecimalNumber || DIGIT_EXTRA.iter().any(|(a, b)| (*a..=*b).contains(&(c as u32)))
 }
 
+/// `1 line`, `2 lines`: a count with its noun, which takes an `s`.
+pub fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 /// Python `s.isdigit()` (False for "").
 pub fn isdigit(s: &str) -> bool {
     !s.is_empty() && s.chars().all(is_digit_char)

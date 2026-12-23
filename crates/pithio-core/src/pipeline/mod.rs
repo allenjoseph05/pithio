@@ -238,7 +238,8 @@ fn by_kind(inp: &Input) -> Res<Outcome> {
     if kind == "prose" {
         return Ok(prose_sel(inp, None, "text")?.unwrap());
     }
-    if kind == "code" && !settings.source_file && !settings.in_ci_log && t_in > settings.full_view_tokens {
+    let outlined = !settings.source_file && !settings.in_ci_log && t_in > settings.full_view_tokens;
+    if kind == "code" && outlined && crate::detect::codeview::looks_like_source(s) {
         if let Some((body, n, how)) = crate::detect::codeview::outline(text, settings.full_view_tokens) {
             let handle = put(store, text)?;
             let out = format!("[pithio: NOTE level 3, outline of source code: {how} ({n} listed); the code itself is NOT shown here, \

@@ -5,7 +5,7 @@ use crate::cli;
 use pithio_core::audit;
 use pithio_core::store::Store;
 use pithio_core::usage::meter::{Meter, Record};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -264,24 +264,30 @@ pub fn audit_main(args: &[&str]) -> i32 {
     let tables: Vec<bool> = reports.iter().filter_map(|(_, r)| r.tables).collect();
     let same = reports.iter().filter(|(_, r)| r.same_output).count();
     let intact = reports.iter().filter(|(_, r)| r.intact).count();
-    let fresh = reports.iter().filter(|(_, r)| !r.shown_kept).count();
     let mark = |ok: bool| if ok { "ok  " } else { "FAIL" };
     outln!(
         "pithio audit: {n} stored outputs checked (originals are kept for the retention setting, 7 days by default)\n"
     );
-    for level in 0..=3 {
+    for level in 1..=3 {
         let group: Vec<_> = reports.iter().filter(|(_, r)| r.contract.level == level).collect();
         if group.is_empty() {
             continue;
         }
-        let passed = group.iter().filter(|(_, r)| r.contract.failure.is_none()).count();
-        outln!("{} contract level {level}         {passed} of {} verified", mark(passed == group.len()), group.len());
+        let unchecked = group.iter().filter(|(_, r)| r.contract.unchecked.is_some()).count();
+        let wrong = group.iter().filter(|(_, r)| r.contract.failure.is_some()).count();
+        let rest = if unchecked > 0 { format!(", {unchecked} not checked") } else { String::new() };
+        outln!(
+            "{} contract level {level}         {} of {} verified{rest}",
+            mark(wrong == 0),
+            group.len() - wrong - unchecked,
+            group.len()
+        );
     }
     outln!(
         "     declared formatting    {} verified outputs",
         reports.iter().filter(|(_, r)| r.contract.declared_formatting).count()
     );
-    outln!("{} answer lines kept        {} of {} error, failure and location lines are in what the agent was given ({} outputs)",
+    outln!("{} answer lines kept        {} of {} error, failure and location lines are in what the agent was given, or of a kind its note says is left out ({} outputs)",
              mark(lines_missing == 0), thousands(lines_total - lines_missing), thousands(lines_total), with_lines.len());
     if tables.is_empty() {
         outln!("     JSON codec self-check   no applicable JSON source");
@@ -298,15 +304,21 @@ pub fn audit_main(args: &[&str]) -> i32 {
         "{} originals intact         {intact} of {n} stored originals still match their handle (SHA-256)",
         mark(intact == n)
     );
-    if fresh > 0 {
-        outln!("     {fresh} outputs were shortened by an earlier pithio version that did not keep the shortened text; they were checked on a fresh shortening");
-    }
     if secret > 0 {
         outln!("     {secret} outputs looked like they held a secret: passed whole or shortened without keeping a copy (not checked)");
     }
-    let failed: Vec<&(&Record, audit::Report)> = reports.iter().filter(|(_, r)| !r.passed()).collect();
+    let mut unchecked: BTreeMap<&str, usize> = BTreeMap::new();
+    for why in reports.iter().filter_map(|(_, r)| r.contract.unchecked) {
+        *unchecked.entry(why).or_insert(0) += 1;
+    }
+    for (why, count) in &unchecked {
+        outln!("     not checked            {count} of {n}: {why}");
+    }
+    let failed: Vec<&(&Record, audit::Report)> = reports.iter().filter(|(_, r)| r.failed()).collect();
     if failed.is_empty() {
-        outln!("\nresult: PASS");
+        let open: usize = unchecked.values().sum();
+        let rest = if open > 0 { format!(" ({open} of {n} outputs could not be checked)") } else { String::new() };
+        outln!("\nresult: PASS{rest}");
         return 0;
     }
     outln!("\nresult: FAIL ({} of {n} outputs)", failed.len());

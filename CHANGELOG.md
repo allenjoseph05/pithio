@@ -12,6 +12,16 @@
 - **Short pytest runs are shortened too.** Wide separator lines, padding and the start-up lines on plugins and the cache are
   left out. Platform, random seed, root folder, configuration file, warnings, results and failures stay.
 - **`pithio audit` no longer fails a pytest view because its separator lines were shortened.**
+- **Web pages and failing test runs are no longer outlined as source code.** A fetched page with many links, or a pytest
+  failure, could be cut to a few unimportant lines. Pages are now shortened as documents and test failures as logs. Such
+  outputs save less than before.
+- **Files read with line numbers are recognised.** They were taken for a table with two columns.
+- **Long logs keep their stack traces.** Every different line of a trace is shown, repeated traces once. If they do not
+  fit, the note says how many lines are missing. Single hidden lines are shown instead of a note about them.
+- **Notes say what is true for the view.** A view that shows everything says so, instead of "parts may be left out". Query
+  examples appear only for larger tables. Notes also count correctly ("1 match in 1 file") and say each thing once.
+- **`pithio audit` separates "not checked" from "wrong".** It failed correct views it had no check for. It now also
+  verifies search results, commits, outlines, and JSON after other lines, and notices a wrong line number.
 - **Rows of data are no longer folded as repeated log lines.** A printed table, a list of metrics, hashes or file names
   could be shortened to its first row and "more lines of the kinds shown above (other numbers)", although the numbers
   were the answer. Only log events, passing tests and progress lines are folded now, and never across a different

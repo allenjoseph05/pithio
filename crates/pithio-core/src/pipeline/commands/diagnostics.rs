@@ -131,6 +131,6 @@ pub fn diagnostics(text: &str) -> Option<(String, String)> {
     }
     let n_warn: usize = repeated.iter().map(|k| groups[*k].len()).sum();
     let wher = if prefix.is_empty() { String::new() } else { format!(" (locations relative to {prefix})") };
-    let note = format!("{} warning kinds that occur more than once ({n_warn} occurrences): the first occurrence of each is shown in full; later occurrences with the same message are listed by location{wher}; later occurrences whose message differs keep their own message and location lines; code snippets and help lines of later occurrences are not shown; errors and warnings that occur once are kept in full; any totals printed by the tool itself are kept as printed", repeated.len());
+    let note = format!("{} more than once ({n_warn} occurrences): the first occurrence of each is shown in full; later occurrences with the same message are listed by location{wher}; later occurrences whose message differs keep their own message and location lines; code snippets and help lines of later occurrences are not shown; errors and warnings that occur once are kept in full; any totals printed by the tool itself are kept as printed", if repeated.len() == 1 { "1 kind of warning occurs".to_string() } else { format!("{} kinds of warning occur", repeated.len()) });
     Some((out.join("\n"), note))
 }

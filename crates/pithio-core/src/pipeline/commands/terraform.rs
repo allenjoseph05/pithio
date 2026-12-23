@@ -1,4 +1,5 @@
 use super::{blank, digits_re};
+use crate::formats::text;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -94,11 +95,15 @@ pub fn terraform(text: &str) -> Option<(String, String)> {
     }
     let mut parts = Vec::new();
     if folded > 0 {
-        parts.push(format!("{folded} plan blocks of counted instances shown by name only (each the same as its neighbours apart from numbers)"));
+        parts.push(format!(
+            "{} of counted instances shown by name only (each the same as its neighbours apart from numbers)",
+            text::count(folded, "plan block")
+        ));
     }
     if progress > 0 {
         parts.push(format!(
-            "{progress} 'Creating... / Still creating...' lines of resources whose 'complete' line is kept"
+            "{} of resources whose 'complete' line is kept",
+            text::count(progress, "'Creating... / Still creating...' line")
         ));
     }
     let note = format!("{}; errors, the plan summary and outputs kept in full", parts.join("; "));

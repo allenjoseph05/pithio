@@ -86,7 +86,12 @@ pub fn gitlog(text: &str) -> (String, String) {
     }
     let mut parts: Vec<String> = Vec::new();
     if one_author {
-        parts.push(format!("all {} commits by {}", commits.len(), &authors.iter().next().unwrap()[8..]));
+        let all = if commits.len() == 1 { "" } else { "all " };
+        parts.push(format!(
+            "{all}{} by {}",
+            text::count(commits.len(), "commit"),
+            &authors.iter().next().unwrap()[8..]
+        ));
     }
     for t in &common {
         parts.push(format!("{} commits carry the trailer '{}'", trailer_count[t], text::strip(t)));
@@ -196,6 +201,8 @@ pub fn diff(text: &str) -> Option<(String, String)> {
         i += 1;
     }
     let n_files = lines.iter().filter(|l| diff_git_re().is_match(l)).count();
-    let note = format!("{head_note}{n_files} files; every added and removed line kept; {dropped_ctx} unchanged context lines dropped (at most {DIFF_CONTEXT} kept around each change); index and ---/+++ header lines removed");
+    let files = text::count(n_files, "file");
+    let context = text::count(dropped_ctx, "unchanged context line");
+    let note = format!("{head_note}{files}; {context} dropped (at most {DIFF_CONTEXT} kept around each change); index and ---/+++ header lines removed");
     Some((out.join("\n"), note))
 }

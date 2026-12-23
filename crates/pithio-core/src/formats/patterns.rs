@@ -35,6 +35,13 @@ pattern!(
     r"(?i)^(fail|failed|failing|failure|startup_failure|error|errored|timed[_ -]?out|timeout|crashed|crashloopbackoff|oomkilled|unhealthy)$"
 );
 pattern!(location, r#"^\s*--> \S|^\s+at \S|^\s*File "[^"\n]+", line [0-9]+"#);
+pattern!(
+    run_output,
+    concat!(
+        r"(?m)^(?:E {2,}\S|(?:FAILED|ERROR) \S+::\S|Traceback \(most recent call last\):|thread '[^'\n]*' .*panicked at|npm ERR! ",
+        r"|={3,} (?:FAILURES|ERRORS|short test summary info) ={3,}$|={3,} .*\b(?:passed|failed|errors?)\b.* in [0-9.]+m?s)"
+    )
+);
 /// A log line names a problem: one of the problem words, or a sign of failure without one (`exit code 1`, a pytest
 /// `E   ...` line, `Segmentation fault`, `Killed`).
 pub fn names_problem(line: &str) -> bool {

@@ -22,3 +22,4 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0018-codex-scripts-that-compute](0018-codex-scripts-that-compute.md)
 - [0019-the-parts-that-match-a-question](0019-the-parts-that-match-a-question.md)
 - [0020-path-lists-and-pytest-start-up](0020-path-lists-and-pytest-start-up.md)
+- [0021-what-a-view-says-about-itself](0021-what-a-view-says-about-itself.md)

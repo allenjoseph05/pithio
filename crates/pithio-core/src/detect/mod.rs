@@ -3,8 +3,10 @@
 
 pub mod codeview;
 pub mod fields;
+pub mod gaps;
 pub mod search;
 pub mod structure;
+pub mod traces;
 
 use crate::formats::json::{self, Val};
 use crate::formats::text::{self, NS, S};
@@ -166,6 +168,27 @@ pub fn quoted_records(lines: &[&str]) -> Option<char> {
     None
 }
 
+/// The contents of a file with a number before every line (`cat -n`, a file-reading tool, a page viewer): the numbers
+/// only go up, and what follows has no usual count of tabs. A tab-separated table with a counting first column is one
+/// only when it has at least three columns.
+pub fn numbered_file(text: &str) -> bool {
+    static NUMBERED: OnceLock<Regex> = OnceLock::new();
+    let numbered = NUMBERED.get_or_init(|| Regex::new(r"^ *L?([0-9]{1,7})(\t|\x{2192}|: |:$)").unwrap());
+    let lines: Vec<&str> = text.split('\n').filter(|l| !text::strip(l).is_empty()).collect();
+    let (mut last, mut found, mut rising) = (None, 0, 0);
+    for c in lines.iter().filter_map(|l| numbered.captures(l)) {
+        let number = c[1].parse::<usize>().unwrap_or(0);
+        found += 1;
+        rising += usize::from(last.is_none_or(|n| number == n + 1));
+        last = Some(number);
+    }
+    if lines.len() < 8 || found * 10 < lines.len() * 8 || rising * 10 < found * 9 {
+        return false;
+    }
+    let (tabs, usual) = crate::formats::csv::usual_count(&lines, '\t');
+    !(tabs >= 2 && usual * 10 >= lines.len() * 9)
+}
+
 fn repetitive_starts(lines: &[&str]) -> f64 {
     let mut keys = Vec::new();
     for l in lines {
@@ -207,7 +230,7 @@ pub fn detect(text: &str) -> &'static str {
     if r.html_start.is_match(head) {
         return "html";
     }
-    if crate::detect::codeview::looks_like_source(s) {
+    if r.diff.find_iter(s).count() >= 2 || numbered_file(s) || crate::detect::codeview::looks_like_source(s) {
         return "code";
     }
     if let Some(k) = crate::detect::structure::kind(s) {
@@ -221,7 +244,7 @@ pub fn detect(text: &str) -> &'static str {
     }
     let lines: Vec<&str> = s.split('\n').collect();
     let n = lines.len().max(1) as f64;
-    if r.diff.find_iter(s).count() >= 2 || r.grep.find_iter(s).count() as f64 >= 0.5 * n {
+    if r.grep.find_iter(s).count() as f64 >= 0.5 * n {
         return "code";
     }
     if quoted_records(&lines).is_some() {
@@ -254,6 +277,13 @@ pub fn detect(text: &str) -> &'static str {
     if numbered > 0.6 {
         return "code";
     }
+    let links = lines.iter().filter(|l| l.contains("](")).count();
+    if links >= 8 && links as f64 >= 0.05 * n {
+        return "prose";
+    }
+    if crate::formats::patterns::run_output().is_match(s) {
+        return "logs";
+    }
     if log_frac > 0.15 || (code_frac <= 0.25 && repetitive_starts(&lines) >= 0.5) {
         return "logs";
     }
@@ -270,5 +300,71 @@ pub fn detect(text: &str) -> &'static str {
         "prose"
     } else {
         "logs"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detect, numbered_file};
+
+    #[test]
+    fn a_file_read_with_line_numbers_is_not_a_table() {
+        let source: String =
+            (1..=60).map(|n| format!("{n:>6}\tlet value_{n} = read(path, {n}, true); // step {n}\n")).collect();
+        assert!(numbered_file(&source));
+        assert_eq!(detect(&source), "code");
+        let table: String = (1..=60).map(|n| format!("{n}\tuser-{n}\t2026-12-{:02}\n", n % 28 + 1)).collect();
+        assert!(!numbered_file(&table), "an id column that counts up, with two more columns, is a table");
+        let gaps: String = (1..=60).map(|n| format!("{}\tuser-{n}\n", n * 7)).collect();
+        assert!(!numbered_file(&gaps), "numbers that do not rise one by one are values");
+    }
+
+    #[test]
+    fn a_web_page_with_links_is_prose_and_never_an_outline_of_code() {
+        let page: String = (0..60)
+            .map(|i| match i % 4 {
+                0 => format!("## Section {i}: install (Linux and macOS)\n"),
+                1 => format!("- [Release notes {i}](https://example.com/notes/{i})\n* `tool run {i}` (optional)\n"),
+                2 => format!("Class {i} of settings (see [the guide](https://example.com/g/{i})) controls retries.\n"),
+                _ => "def is a word used here (in Python, for instance): it names a function.\n\n".to_string(),
+            })
+            .collect();
+        assert_eq!(detect(&page), "prose");
+        assert!(!super::codeview::looks_like_source(&page));
+    }
+
+    #[test]
+    fn a_failing_test_run_is_a_log_even_when_it_prints_source() {
+        let mut run =
+            String::from("=================================== FAILURES ===================================\n");
+        for i in 0..20 {
+            run.push_str(&format!(
+                "____ test_case_{i} ____\n\n    def test_case_{i}():\n        value = compute({i})\n>       assert value == {i}\nE       assert 0 == {i}\n\ntests/test_a.py:{i}: AssertionError\n"
+            ));
+        }
+        assert_eq!(detect(&run), "logs");
+        assert!(!super::codeview::looks_like_source(&run));
+        assert!(super::structure::kind(&run).is_none());
+    }
+
+    #[test]
+    fn a_diff_is_never_read_as_a_config_file_or_a_table() {
+        let mut diff = String::new();
+        for i in 0..12 {
+            diff.push_str(&format!(
+                "diff --git a/c{i}.yml b/c{i}.yml\nindex 1111111..2222222 100644\n--- a/c{i}.yml\n+++ b/c{i}.yml\n@@ -1,3 +1,3 @@\n name: app\n-port: {i}\n+port: 9{i}\n debug: false\n"
+            ));
+        }
+        assert_eq!(detect(&diff), "code");
+    }
+
+    #[test]
+    fn repeated_labels_are_a_log_but_several_yaml_documents_are_a_config() {
+        let log: String = (0..40).map(|i| format!("LOG: request {i} took {i} ms\nWARN: slow disk {i}\n")).collect();
+        assert_ne!(super::structure::kind(&log), Some("yaml"));
+        let docs: String = (0..12)
+            .map(|i| format!("---\napiVersion: v1\nkind: Service\nmetadata:\n  name: s{i}\nspec:\n  port: {i}\n"))
+            .collect();
+        assert_eq!(super::structure::kind(&docs), Some("yaml"));
     }
 }

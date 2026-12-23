@@ -19,6 +19,7 @@ struct Res {
     diff: Regex,
     grep: Regex,
     numbered: Regex,
+    page: Regex,
 }
 
 fn res() -> &'static Res {
@@ -41,13 +42,16 @@ fn res() -> &'static Res {
             diff: r(r"(?m)^(?:diff --git |@@ -\d)"),
             grep: r(r"^(?:\./)?[\w./\-]+\.\w{1,8}:\d+[:\-]"),
             numbered: r(r"^\s*\d+(?:\t|: )"),
+            page: r(r"\]\(|https?://|^\s*(?:[*+-]|[0-9]+\.)\s|[\w.?!]\s+\([^)]*\)?\s*$"),
         }
     })
 }
 
 fn is_def(l: &str) -> bool {
     let r = res();
-    !r.control.is_match(l) && (r.def.is_match(l) || r.arrow.is_match(l) || r.method.is_match(l) || r.typed.is_match(l))
+    !r.control.is_match(l)
+        && !r.page.is_match(l)
+        && (r.def.is_match(l) || r.arrow.is_match(l) || r.method.is_match(l) || r.typed.is_match(l))
 }
 
 fn indent(l: &str) -> usize {
@@ -72,7 +76,7 @@ pub fn looks_like_source(text: &str) -> bool {
     let shaped = SHAPED.get_or_init(|| Regex::new(concat!(
         r"[{};),:(\[]\s*$|^\s*(?://|#|/\*|\*|--|\x22\x22\x22|'''|@\w)|^\s*\}",
         r"|^\s*(?:return|if|for|while|import|from|let|const|var|self\.|this\.|end\b|elsif|else|try|catch|except|raise|throw)\b")).unwrap());
-    if text.matches("\n```").count() >= 2 {
+    if text.matches("\n```").count() >= 2 || crate::formats::patterns::run_output().is_match(text) {
         return false;
     }
     let lines: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
@@ -80,7 +84,7 @@ pub fn looks_like_source(text: &str) -> bool {
         return false;
     }
     let defs = lines.iter().filter(|l| is_def(l)).count();
-    let code = lines.iter().filter(|l| is_def(l) || shaped.is_match(l)).count();
+    let code = lines.iter().filter(|l| is_def(l) || shaped.is_match(l) && !res().page.is_match(l)).count();
     static LOGGY: OnceLock<Regex> = OnceLock::new();
     let loggy = LOGGY.get_or_init(|| Regex::new(concat!(
         r"^\s*\[?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\s*\[?\d{2}:\d{2}:\d{2}|^\s*(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\b",
@@ -98,7 +102,7 @@ pub fn looks_like_source(text: &str) -> bool {
                 || (!l.starts_with([' ', '\t']) && !shaped.is_match(l) && !is_def(l) && text::split_ws(l).len() >= 6)
         })
         .count();
-    if margin_prose * 4 >= lines.len() {
+    if margin_prose * 10 >= lines.len() {
         return false;
     }
     defs >= 3 && code * 100 >= lines.len() * 35
@@ -144,12 +148,11 @@ pub fn outline(src: &str, budget: usize) -> Option<(String, usize, &'static str)
             if import_lines {
                 out.extend(imports.iter().map(|&i| format!("{:>5}: {}", i + 1, cut(lines[i]))));
             } else {
-                out.push(format!(
-                    "[{} import lines, lines {}-{}]",
-                    imports.len(),
-                    imports[0] + 1,
-                    imports[imports.len() - 1] + 1
-                ));
+                let (first, last) = (imports[0] + 1, imports[imports.len() - 1] + 1);
+                out.push(match imports.len() {
+                    1 => format!("[1 import line, line {first}]"),
+                    n => format!("[{n} import lines, lines {first}-{last}]"),
+                });
             }
         }
         out.extend(picked.iter().map(|&i| format!("{:>5}: {}", i + 1, cut(lines[i]))));

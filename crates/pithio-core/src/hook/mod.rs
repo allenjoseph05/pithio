@@ -43,6 +43,8 @@ pub struct Note {
     pub tokens_out: usize,
     pub method: String,
     pub handle: Option<String>,
+    /// The contract level the view states (1 = nothing left out), 0 when it states none.
+    pub level: usize,
     pub whole_file: bool,
     /// The original is a JSON record list, so `more --record` can fetch one record.
     pub records: bool,
@@ -251,6 +253,7 @@ fn trim_text(text: &str, tool: &str, command: Option<&str>, ctx: &mut Ctx) -> Re
         tokens_out: t_out,
         method: r.method,
         handle,
+        level: crate::audit::contract::stated_level(&out),
         whole_file: false,
         records,
         query,
@@ -288,6 +291,7 @@ impl Note {
             tokens_out: tokens,
             method: why.into(),
             handle: None,
+            level: 0,
             whole_file: false,
             records: false,
             query: None,
@@ -299,34 +303,52 @@ impl Note {
     }
 }
 
-/// The hook's own message to the model (shown by Claude Code as coming from a hook, not from the tool output).
+/// The hook's own message to the model (shown by Claude Code as coming from a hook, not from the tool output). It says
+/// that parts are left out only when the view's own level says so.
 pub fn context_note(notes: &[Note], more_cmd: &str) -> String {
-    notes.iter().filter(|n| n.shortened()).map(|n| {
-        let how = match &n.handle {
-            Some(h) if n.records => format!(" The full original is stored on this machine: `{more_cmd} {h}` reads it (add --start N to page, --grep TEXT for matching lines, --item N for item N of the list the view counts (1 = first), --record FIELD VALUE for one record, --field NAME for one field of it)."),
-            Some(h) if n.method.contains("prose-") => format!(" The full original is stored on this machine. To get left-out parts, first run `{more_cmd} {h} --about \"WHAT YOU NEED\"`: it returns only the left-out paragraphs that best match (about 1,200 tokens); `--grep TEXT` gives matching lines, and `{more_cmd} {h}` reads it all (add --start N to page)."),
-            Some(h) if n.method == seen::METHOD => format!(" The lines left out are the same as in a page you already fetched; each note says which lines of which result. If you cannot find them there, `{more_cmd} {h}` reads the full page."),
-            Some(h) => format!(" The full original is stored on this machine: `{more_cmd} {h}` reads it (add --start N to page, --grep TEXT for matching lines)."),
-            None => String::new(),
-        };
-        let ask = match (&n.handle, &n.query) {
-            (Some(h), Some((rows, example))) => {
-                let q_cmd = more_cmd.strip_suffix(" more").map_or_else(|| format!("{more_cmd} q"), |b| format!("{b} q"));
-                format!(" For exact counts, sums, filters or lookups over its {} rows, query it instead of reading: `{q_cmd} {h} \"{}\"` (SQL, FROM optional; the query can also be `count <condition>`, `find <column> = <value>` or `grep <text>`, as in `{q_cmd} {h} \"grep timeout\"`; `{q_cmd} {h}` lists the columns).",
-                        thousands(*rows), example.replace('"', "\\\""))
-            }
-            _ => String::new(),
-        };
-        let absent = if n.handle.is_some() && n.method != seen::METHOD {
-            " Parts may be left out of this view: if what you need is not shown, check the original before answering that it is absent or unknown."
-        } else { "" };
-        let ask = ask + absent;
-        let whole = if n.whole_file {
-            " Claude Code had shown only part of this file; pithio read the whole file, so its counts and summary cover all of it (any 'PARTIAL view' notice refers to the original file, not to this summary)."
-        } else { "" };
-        format!("pithio (a token-saving hook the user installed) shortened this {} result from {} to {} tokens; lines starting with '[pithio:' are its notes, not data.{whole}{how}",
-                n.tool, thousands(n.tokens_in), thousands(n.tokens_out)) + &ask
-    }).collect::<Vec<_>>().join(" ")
+    notes.iter().filter(|n| n.shortened()).map(|n| one_note(n, more_cmd)).collect::<Vec<_>>().join(" ")
+}
+
+const QUERY_FROM_ROWS: usize = 20;
+const RERUN: &str = "rerun(identical)";
+
+fn one_note(n: &Note, more_cmd: &str) -> String {
+    let (tool, a, b) = (&n.tool, thousands(n.tokens_in), thousands(n.tokens_out));
+    let mut out = format!(
+        "pithio (a token-saving hook the user installed) shortened this {tool} result from {a} to {b} tokens; lines starting with '[pithio:' are its notes, not data."
+    );
+    if n.whole_file {
+        out.push_str(" Claude Code had shown only part of this file; pithio read the whole file, so its counts and summary cover all of it (any 'PARTIAL view' notice refers to the original file, not to this summary).");
+    }
+    let Some(h) = &n.handle else { return out };
+    let read = format!("`{more_cmd} {h}`");
+    if n.method == seen::METHOD {
+        out.push_str(&format!(" The lines left out are the same as in a page you already fetched; each note says which lines of which result. If you cannot find them there, {read} reads the full page."));
+        return out;
+    }
+    if n.method == RERUN {
+        out.push_str(&format!(" {read} reads the full text."));
+        return out;
+    }
+    let document = n.method.contains("prose-") && n.level != 2;
+    if n.level == 1 {
+        out.push_str(&format!(" Nothing is left out; {read} reads the original text."));
+    } else if n.records {
+        out.push_str(&format!(" The full original is stored on this machine: {read} reads it (add --start N to page, --grep TEXT for matching lines, --item N for item N of the list the view counts (1 = first), --record FIELD VALUE for one record, --field NAME for one field of it)."));
+    } else if document {
+        out.push_str(&format!(" The full original is stored on this machine. To get left-out parts, first run `{more_cmd} {h} --about \"WHAT YOU NEED\"`: it returns only the left-out paragraphs that best match (about 1,200 tokens); `--grep TEXT` gives matching lines, and {read} reads it all (add --start N to page)."));
+    } else {
+        out.push_str(&format!(" The full original is stored on this machine: {read} reads it (add --start N to page, --grep TEXT for matching lines)."));
+    }
+    if let Some((rows, example)) = n.query.as_ref().filter(|q| q.0 >= QUERY_FROM_ROWS && !document) {
+        let q = more_cmd.strip_suffix(" more").map_or_else(|| format!("{more_cmd} q"), |b| format!("{b} q"));
+        out.push_str(&format!(" For exact counts, sums, filters or lookups over its {} rows, query it instead of reading: `{q} {h} \"{}\"` (SQL, or `count <condition>`, `find <column> = <value>`, `grep <text>`; with no query it lists the columns).",
+                              thousands(*rows), example.replace('"', "\\\"")));
+    }
+    if n.level != 1 {
+        out.push_str(" Parts may be left out of this view: if what you need is not shown, check the original before answering that it is absent or unknown.");
+    }
+    out
 }
 
 fn read_full(path: &str) -> Option<String> {
@@ -569,6 +591,7 @@ fn without_seen(
         tokens_out: ntok(&out),
         method: seen::METHOD.into(),
         handle: Some(handle),
+        level: 2,
         whole_file: false,
         records: false,
         query: None,
@@ -610,8 +633,9 @@ fn shell_output(
                 tool: tool.to_string(),
                 tokens_in: ntok(&text),
                 tokens_out: ntok(&shown),
-                method: "rerun(identical)".into(),
+                method: RERUN.into(),
                 handle: Some(handle),
+                level: 0,
                 whole_file: false,
                 records: false,
                 query: None,
@@ -978,6 +1002,44 @@ why does login fail on Safari
     }
 
     #[test]
+    fn the_hint_says_parts_are_left_out_only_when_the_view_leaves_parts_out() {
+        let paths: String = (0..120).map(|i| format!("src/features/orders/components/part_{i}.tsx\n")).collect();
+        let log: String =
+            (0..900).map(|i| format!("step {i}: {} finished\n", ["copy", "link", "scan"][i % 3])).collect();
+        for (text, complete) in [(paths, true), (log, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path()).unwrap();
+            let settings = Settings::default();
+            let mut ctx = Ctx { store: &store, settings: &settings, notes: Vec::new() };
+            trim_from(&text, "Bash", Some("make list"), &mut ctx).unwrap().expect("shortened");
+            let hint = context_note(&ctx.notes, "pithio more");
+            assert_eq!(hint.contains("Nothing is left out"), complete, "{hint}");
+            assert_eq!(hint.contains("Parts may be left out"), !complete, "{hint}");
+            assert!(hint.contains(&format!("`pithio more {}`", Store::handle(&text))), "{hint}");
+        }
+    }
+
+    #[test]
+    fn a_query_is_offered_only_over_enough_rows_and_never_over_paragraphs() {
+        let n = |method: &str, rows: usize| Note {
+            tool: "Bash".into(),
+            tokens_in: 9000,
+            tokens_out: 4000,
+            method: method.into(),
+            handle: Some("0123456789abcdef".into()),
+            level: 3,
+            whole_file: false,
+            records: false,
+            query: Some((rows, "SELECT status, COUNT(*) GROUP BY status".into())),
+        };
+        let hint = |method: &str, rows: usize| context_note(&[n(method, rows)], "pithio more");
+        assert!(hint("table-capped", 400)
+            .contains("`pithio q 0123456789abcdef \"SELECT status, COUNT(*) GROUP BY status\"`"));
+        assert!(!hint("table-capped", 5).contains("pithio q"));
+        assert!(!hint("prose-selected(bm25+static)", 400).contains("pithio q"));
+    }
+
+    #[test]
     fn a_shortened_document_points_the_agent_to_about_first() {
         let n = |method: &str| Note {
             tool: "Bash".into(),
@@ -985,6 +1047,7 @@ why does login fail on Safari
             tokens_out: 4000,
             method: method.into(),
             handle: Some("0123456789abcdef".into()),
+            level: 3,
             whole_file: false,
             records: false,
             query: None,

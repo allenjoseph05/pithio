@@ -8,7 +8,8 @@ An output is classified in this order, each rule before the ones it can resemble
 2. GitHub Actions logs (`job<TAB>step<TAB>timestamp` prefixes, or a timestamp on most lines).
 3. Search results (`path:line:` on most lines).
 4. HTML documents (a doctype or root element).
-5. Source code by its own signals, then config and build files by their syntax (YAML, TOML, INI, XML, Makefiles):
+5. Diffs, files read with line numbers, then source code by its own signals
+   ([0021](0021-what-a-view-says-about-itself.md) says what is not code), then config and build files by their syntax (YAML, TOML, INI, XML, Makefiles):
    source code can look like YAML (`Field: value,`), config can look like logs (repeated starts).
 6. CSV records whose quoted fields span lines: decided by records, not lines, before the line-based rules (a
    continuation line can open with a date).

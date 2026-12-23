@@ -1,4 +1,5 @@
 use super::digits_re;
+use crate::formats::text;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -53,12 +54,12 @@ pub fn gradle(text: &str) -> Option<(String, String)> {
     if tasks + hints == 0 && !banner {
         return None;
     }
-    let mut parts = vec![format!("{tasks} '> Task' lines of tasks that did not fail")];
+    let mut parts = vec![format!("{} of tasks that did not fail", text::count(tasks, "'> Task' line"))];
     if banner {
         parts.push("the welcome banner".into());
     }
     if hints > 0 {
-        parts.push(format!("{hints} generic '* Try:' hints"));
+        parts.push(text::count(hints, "generic '* Try:' hint"));
     }
     let note = format!("{} removed; failures, 'What went wrong' and the build summary kept in full", parts.join(", "));
     Some((out.join("\n"), note))
@@ -98,7 +99,13 @@ pub fn docker_build(text: &str) -> Option<(String, String)> {
     if layer + quiet == 0 {
         return None;
     }
-    let note = format!("steps that finished: {quiet} routine output lines and {layer} layer-progress lines removed (lines mentioning warnings, errors or deprecations kept); failed steps and the error report kept in full");
+    let removed: Vec<String> = [(quiet, "routine output line"), (layer, "layer-progress line")]
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, noun)| text::count(*n, noun))
+        .collect();
+    let removed = removed.join(" and ");
+    let note = format!("steps that finished: {removed} removed (lines mentioning warnings, errors or deprecations kept); failed steps and the error report kept in full");
     Some((out.join("\n"), note))
 }
 
@@ -163,10 +170,15 @@ pub fn runner_noise(text: &str) -> Option<(String, String)> {
     }
     let mut parts = Vec::new();
     if frames > 0 {
-        parts.push(format!("{frames} stack frames of the test runner's own machinery (JUnit / Surefire / Gradle / reflection) omitted, the first frame of every trace and all project frames kept"));
+        parts.push(format!("{} of the test runner's own machinery (JUnit / Surefire / Gradle / reflection) omitted, the first frame of every trace and all project frames kept", text::count(frames, "stack frame")));
     }
     if dup + froms > 0 {
-        parts.push(format!("{dup} repeated failure-message lines and {froms} repeated 'from <dll>' lines removed"));
+        let removed: Vec<String> = [(dup, "repeated failure-message line"), (froms, "repeated 'from <dll>' line")]
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, noun)| text::count(*n, noun))
+            .collect();
+        parts.push(format!("{} removed", removed.join(" and ")));
     }
     Some((out.join("\n"), parts.join("; ")))
 }
@@ -238,13 +250,16 @@ pub fn build_noise(text: &str) -> Option<(String, String)> {
     }
     let mut parts = Vec::new();
     if downloads > 0 {
-        parts.push(format!("{downloads} composer '- Downloading' lines removed (each package's '- Installing' line with the same version kept)"));
+        parts.push(format!(
+            "{} removed (each package's '- Installing' line with the same version kept)",
+            text::count(downloads, "composer '- Downloading' line")
+        ));
     }
     if info > 0 {
         parts.push(format!("{info} routine Maven [INFO] lines (separators, plugin banners, 'Compiling N source files' and the like) removed; every [ERROR], [WARNING], test and build result kept"));
     }
     if snaps > 0 {
-        parts.push(format!("{snaps} progress snapshots removed (the last of each kind kept)"));
+        parts.push(format!("{} removed (the last of each kind kept)", text::count(snaps, "progress snapshot")));
     }
     Some((out.join("\n"), parts.join("; ")))
 }
@@ -271,7 +286,10 @@ pub fn msbuild(text: &str) -> Option<(String, String)> {
     }
     let mut note = format!("{removed} warnings / errors repeated in MSBuild's end summary removed (each is shown once, where it was first reported); counts kept");
     if progress > 0 {
-        note.push_str(&format!("; {progress} routine lines removed (restore status, 'Project -> output.dll')"));
+        note.push_str(&format!(
+            "; {} removed (restore status, 'Project -> output.dll')",
+            text::count(progress, "routine line")
+        ));
     }
     Some((out.join("\n"), note))
 }
