@@ -7,13 +7,13 @@
     "url": "https://github.com/allenjoseph05/pithio",
     "source": "github"
   },
-  "version": "0.1.9",
+  "version": "0.1.10",
   "websiteUrl": "https://pithio.dev",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "pithio",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "transport": {
         "type": "stdio"
       },

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10 (2026-12-24)
 
 - **`pithio recall "question"`: exact details survive a summary.** When a long conversation is summarised, the agent loses error
   messages, numbers and decisions that the summary leaves out. The agent's own session file still holds them. `pithio recall`
@@ -58,6 +58,9 @@
   stamp never moved, so every hook call read the whole store. The stamp now moves.
 - **`pithio doctor` says when an agent has put its own files in `~/.pithio/sandbox`.** pithio neither counts nor deletes
   them.
+- **The installers check the download.** `install.sh` and `install.ps1` compare the archive with the release's `SHA256SUMS`
+  before unpacking it, and install nothing if it does not match. Contributed by [ojassug](https://github.com/ojassug)
+  (#14, fixes #5).
 
 ## 0.1.9 (2026-12-14)
 

@@ -1,6 +1,6 @@
 {
   "name": "pithio",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "mcpName": "io.github.allenjoseph05/pithio",
   "description": "Shorter tool output for AI coding agents, without losing the answer",
   "license": "Apache-2.0",
@@ -33,11 +33,11 @@
     "prompt-compression"
   ],
   "optionalDependencies": {
-    "@pithio/win32-x64": "0.1.9",
-    "@pithio/darwin-arm64": "0.1.9",
-    "@pithio/darwin-x64": "0.1.9",
-    "@pithio/linux-x64": "0.1.9",
-    "@pithio/linux-arm64": "0.1.9"
+    "@pithio/win32-x64": "0.1.10",
+    "@pithio/darwin-arm64": "0.1.10",
+    "@pithio/darwin-x64": "0.1.10",
+    "@pithio/linux-x64": "0.1.10",
+    "@pithio/linux-arm64": "0.1.10"
   },
   "repository": {
     "type": "git",
