@@ -36,4 +36,4 @@ A review of stored views found four faults with one cause: the text around a vie
 
 ## Consequences
 Large web pages and test runs save less than before, because the earlier saving left out what was asked for. `pithio audit`
-fails only for a view that is wrong.
+no longer fails a view only because it has no check for it.

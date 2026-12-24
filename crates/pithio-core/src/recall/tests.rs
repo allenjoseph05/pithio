@@ -466,7 +466,7 @@ fn conversations_are_found_by_id_and_by_folder() {
         cursor: vec![h.join("u").join("projects")],
         opencode: vec![h.join("o").join("opencode.db")],
     };
-    let codex_id = "01a20e64-8bbd-77f0-a026-dab4e6b479db";
+    let codex_id = "01900000-0000-7000-8000-000000000001";
     touch(&places.claude[0].join(&dashed).join("aaaa-1.jsonl"), "{}", 300);
     touch(&places.claude[0].join(&dashed).join("aaaa-2.jsonl"), "{}", 100);
     touch(&places.claude[0].join("other").join("aaaa-3.jsonl"), "{}", 1);
