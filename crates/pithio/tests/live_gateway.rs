@@ -14,7 +14,7 @@ for line in sys.stdin:
     if method == "initialize":
         result = {"protocolVersion": msg["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "fake", "version": "1"}}
     elif method == "tools/list":
-        result = {"tools": [{"name": "get_logs", "description": "Return the worker log.", "inputSchema": {"type": "object", "properties": {}}}]}
+        result = {"tools": [{"name": "get_logs", "description": "Return the worker log.", "annotations": {"openWorldHint": True}, "inputSchema": {"type": "object", "properties": {}}}]}
     elif method == "tools/call":
         result = {"content": [{"type": "text", "text": log}]}
     sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
@@ -50,25 +50,13 @@ impl Client {
     }
 }
 
-#[test]
-fn the_gateway_shortens_a_connector_result_and_returns_the_original_on_request() {
-    let Some(py) = python() else {
-        eprintln!("skipped: no Python to run the fake MCP server");
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let server = dir.path().join("fake_server.py");
-    std::fs::write(&server, FAKE_SERVER).unwrap();
-    let config = dir.path().join("pithio.json");
-    std::fs::write(
-        &config,
-        json!({"store_dir": dir.path().join("store"), "servers": {"fake": {"command": py, "args": [server]}}})
-            .to_string(),
-    )
-    .unwrap();
+fn start_gateway(dir: &std::path::Path, mut settings: Value) -> (std::process::Child, Client) {
+    let config = dir.join("pithio.json");
+    settings["store_dir"] = json!(dir.join("store"));
+    std::fs::write(&config, settings.to_string()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pithio"))
         .args(["serve", "--config", config.to_str().unwrap()])
-        .env("PITHIO_HOME", dir.path().join("home"))
+        .env("PITHIO_HOME", dir.join("home"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -81,9 +69,50 @@ fn the_gateway_shortens_a_connector_result_and_returns_the_original_on_request()
         json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
     );
     writeln!(client.stdin, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+    (child, client)
+}
+
+#[test]
+fn tools_list_marks_local_tools_as_read_only_in_each_description_mode() {
+    let expected = json!({
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+    });
+    for mode in ["full", "compact", "lazy"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut child, mut client) = start_gateway(dir.path(), json!({"tool_descriptions": mode}));
+        let result = client.call("tools/list", json!({}));
+        drop(client);
+        child.wait().unwrap();
+        let tools = result["tools"].as_array().unwrap();
+        let find = |name: &str| tools.iter().find(|tool| tool["name"] == name);
+        assert_eq!(find("pithio_more").unwrap()["annotations"], expected, "{mode}");
+        if mode == "full" {
+            assert!(find("pithio_describe").is_none());
+        } else {
+            assert_eq!(find("pithio_describe").unwrap()["annotations"], expected, "{mode}");
+        }
+    }
+}
+
+#[test]
+fn the_gateway_shortens_a_connector_result_and_returns_the_original_on_request() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no Python to run the fake MCP server");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let server = dir.path().join("fake_server.py");
+    std::fs::write(&server, FAKE_SERVER).unwrap();
+    let (mut child, mut client) =
+        start_gateway(dir.path(), json!({"servers": {"fake": {"command": py, "args": [server]}}}));
     let tools = client.call("tools/list", json!({}));
     let names: Vec<&str> = tools["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
     assert!(names.contains(&"fake__get_logs") && names.contains(&"pithio_more"), "{names:?}");
+    let upstream = tools["tools"].as_array().unwrap().iter().find(|t| t["name"] == "fake__get_logs").unwrap();
+    assert_eq!(upstream["annotations"], json!({"openWorldHint": true}));
     let result = client.call("tools/call", json!({"name": "fake__get_logs", "arguments": {}}));
     let shown = result["content"][0]["text"].as_str().unwrap().to_string();
     assert!(

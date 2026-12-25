@@ -29,9 +29,19 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 const FOCUS_DESC: &str = "Optional. In a few words, what you need from this result (e.g. 'failing test names', \
 'who decided the release date'). Used only to keep the most relevant items when the result is large.";
 
+fn local_tool_annotations() -> Value {
+    json!({
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+    })
+}
+
 fn more_tool() -> Value {
     json!({
         "name": "pithio_more",
+        "annotations": local_tool_annotations(),
         "description": "Return the original, untrimmed output that pithio shortened. Use the handle from a \
     '[pithio: ... pithio_more(handle=...)]' note. Page by lines, search for the lines containing a text (query, \
     case-insensitive, numbered lines; a table's header comes first), get the parts that best match a few words, \
@@ -77,6 +87,7 @@ const SUMMARY_MAX: usize = 160;
 fn describe_tool() -> Value {
     json!({
         "name": "pithio_describe",
+        "annotations": local_tool_annotations(),
         "description": "Return a tool's full description and input schema. The other tools are listed by pithio \
     with a one-line summary only; call this before using a tool whose summary or arguments are not enough.",
         "inputSchema": {"type": "object", "properties": {"tool": {"type": "string", "description": "the tool's name as listed"}},
