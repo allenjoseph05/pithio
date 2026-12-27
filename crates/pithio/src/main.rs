@@ -5,6 +5,7 @@ mod antigravity;
 mod cli;
 mod codex_sandbox;
 mod codex_script;
+mod commands;
 mod dashboard;
 #[cfg(feature = "dev")]
 mod dev;
@@ -51,7 +52,7 @@ fn main() {
         ["--help"] | ["-h"] | ["help"] => println!("{USAGE}"),
         ["--version"] | ["-V"] => println!("pithio {}", env!("CARGO_PKG_VERSION")),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", commands::unknown(&a).unwrap_or_else(|| USAGE.into()));
             std::process::exit(2);
         }
     }
