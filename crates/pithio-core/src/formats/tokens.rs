@@ -50,6 +50,37 @@ fn bpe() -> &'static Bpe {
     })
 }
 
+const LONG_PIECE: usize = 128;
+
+fn merged_len_long(ranks: &FxHashMap<&'static [u8], u32>, piece: &[u8]) -> usize {
+    use std::cmp::Reverse;
+    let end = piece.len();
+    let mut next: Vec<usize> = (1..=end).collect();
+    let mut previous: Vec<Option<usize>> = (0..end).map(|i| i.checked_sub(1)).collect();
+    let mut alive = vec![true; end];
+    let mut pairs = std::collections::BinaryHeap::with_capacity(end);
+    let pair = |a: usize, b: usize| ranks.get(&piece[a..b]).map(|&rank| Reverse((rank, a, b)));
+    pairs.extend((0..end - 1).filter_map(|i| pair(i, i + 2)));
+    let mut parts = end;
+    while let Some(Reverse((_, start, stop))) = pairs.pop() {
+        let middle = next[start];
+        if !alive[start] || middle == end || next[middle] != stop {
+            continue;
+        }
+        alive[middle] = false;
+        next[start] = stop;
+        parts -= 1;
+        if stop < end {
+            previous[stop] = Some(start);
+            pairs.extend(pair(start, next[stop]));
+        }
+        if let Some(before) = previous[start] {
+            pairs.extend(pair(before, stop));
+        }
+    }
+    parts
+}
+
 fn merged_len(ranks: &FxHashMap<&'static [u8], u32>, piece: &[u8]) -> usize {
     if piece.len() == 1 {
         return 1;
@@ -130,7 +161,11 @@ fn count(text: &str) -> usize {
     let mut n = 0;
     for m in b.split.find_iter(text) {
         let piece = m.expect("o200k split pattern cannot fail on valid UTF-8").as_str().as_bytes();
-        n += if b.ranks.contains_key(piece) { 1 } else { merged_len(&b.ranks, piece) };
+        n += match piece {
+            _ if b.ranks.contains_key(piece) => 1,
+            _ if piece.len() >= LONG_PIECE => merged_len_long(&b.ranks, piece),
+            _ => merged_len(&b.ranks, piece),
+        };
     }
     n
 }
@@ -145,5 +180,30 @@ mod tests {
         assert_eq!(ntok("hello world"), 2);
         assert!(ntok("<|endoftext|>") > 1);
         assert_eq!(bpe().ranks.len(), 199_998);
+    }
+
+    #[test]
+    fn both_ways_of_merging_give_the_same_count() {
+        let ranks = &bpe().ranks;
+        let mut seed = 7u64;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for alphabet in ["a", "ab", "=-", "abcdefghijklmnopqrstuvwxyz", "ACGT", "的是不了人", "éàü "] {
+            let letters: Vec<char> = alphabet.chars().collect();
+            for size in [2, 3, 5, 17, 64, 127, 128, 400, 1500] {
+                let piece: String = (0..size).map(|_| letters[random(letters.len())]).collect();
+                let bytes = piece.as_bytes();
+                assert_eq!(merged_len_long(ranks, bytes), merged_len(ranks, bytes), "{piece}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_run_without_spaces_is_counted_quickly() {
+        let started = std::time::Instant::now();
+        assert!(ntok(&"abcdefghij".repeat(30_000)) > 1000);
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 }

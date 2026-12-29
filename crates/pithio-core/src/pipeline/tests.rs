@@ -221,6 +221,47 @@ fn a_secret_line_is_shown_as_is_and_never_stored_while_the_rest_is_shortened() {
 }
 
 #[test]
+fn a_secret_line_that_the_digest_leaves_out_does_not_stop_the_rest() {
+    use super::{Settings, Store};
+    let secret = "export DB_PASSWORD=Zx81qPw7mN4/rT2#9q";
+    let words = ["alpha", "bravo", "cedar", "delta", "ember", "fjord", "grove", "haven", "inlet", "joker"];
+    let word = |n: usize| words[n % 10];
+    let mut lines: Vec<String> = (0..3000)
+        .map(|i| {
+            let (a, b, c, d) = (word(i), word(i / 10), word(i / 100), word(i / 1000));
+            format!("Dec 28 10:{:02}:{:02} host {a}{b}[{i}]: {c} {d} finished the {a} step of {b}", i / 60 % 60, i % 60)
+        })
+        .collect();
+    lines[1400] = secret.to_string();
+    let text = lines.join("\n") + "\n";
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let r = super::process(&text, &store, &Settings::default(), None).unwrap();
+    assert!(r.method.contains("digest+kept-secret-lines"), "{}", r.method);
+    assert!(r.tokens_out < r.tokens_in / 4, "{} -> {}", r.tokens_in, r.tokens_out);
+    assert!(r.text.contains(&format!("1401: {secret}")) && !r.text.contains("pithio-kept-line"), "{}", r.text);
+    for file in std::fs::read_dir(dir.path()).unwrap().flatten().filter(|f| f.path().is_file()) {
+        assert!(!std::fs::read_to_string(file.path()).unwrap_or_default().contains("Zx81qPw7mN4"), "{file:?}");
+    }
+}
+
+#[test]
+fn many_failed_items_with_their_own_names_are_counted_by_status() {
+    use super::{Settings, Store};
+    let rows: Vec<String> = (0..400)
+        .map(|i| {
+            let status = if i % 4 == 0 { "failed" } else { "ok" };
+            format!(r#"{{"id": {i}, "name": "job-{i}", "status": "{status}", "ms": {}, "host": "h{}"}}"#, i * 7, i % 9)
+        })
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let room = Settings { full_view_tokens: 1500, ..Settings::default() };
+    let out = super::process(&rows.join("\n"), &store, &room, None).unwrap();
+    assert!(out.text.contains("by kind: failed x100 (first: item 1)"), "{}", &out.text[..800]);
+}
+
+#[test]
 fn a_capped_list_says_which_items_are_not_shown() {
     use super::{Settings, Store};
     let items: Vec<String> =
@@ -543,7 +584,7 @@ fn a_log_too_large_for_its_repeats_view_gets_a_digest_within_the_budget() {
     let r = super::process(&log, &store, &Settings::default(), None).unwrap();
     assert!(r.method == "logs-digest" || r.method == "fields-digest", "{}", r.method);
     assert!(r.tokens_out <= Settings::default().full_view_tokens, "{} tokens", r.tokens_out);
-    assert!(r.text.starts_with("[pithio: NOTE level 3, focused: 1501 lines"), "{}", &r.text[..200]);
+    assert!(r.text.starts_with("[pithio: NOTE level 3, focused: 1500 lines"), "{}", &r.text[..200]);
     let lines: Vec<&str> = log.split('\n').collect();
     for (i, l) in lines.iter().enumerate().filter(|(_, l)| l.contains(" ERROR ")) {
         assert!(

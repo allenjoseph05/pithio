@@ -3,7 +3,7 @@ export interface CompressOptions {
   query?: string | null;
   /** "auto" detects the kind of text (JSON, logs, test runs, web pages, prose); "text" is for documents. */
   mode?: 'auto' | 'text';
-  /** Share of the text to keep where the method is question-aware (0.5 is about 2x, 0.25 about 4x). */
+  /** Share of the text to keep where the method is question-aware (0.5 is about 2x, 0.25 about 4x); a long text is also held to about 6,000 tokens. */
   keep?: number;
   /** Texts shorter than this many tokens come back unchanged (default 300). */
   minTokens?: number;

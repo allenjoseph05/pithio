@@ -516,10 +516,13 @@ fn failed_item(v: &Val, depth: usize) -> bool {
     })
 }
 
-fn failure_kind(v: &Val) -> String {
+const KINDS_SHOWN: usize = 30;
+
+fn failure_kind(v: &Val, named: bool) -> String {
     let Val::Dict(d) = v else { return String::new() };
     let name = ["name", "workflow_name", "path", "job", "title", "kind"]
         .iter()
+        .filter(|_| named)
         .find_map(|k| d.get(*k).filter(|x| matches!(x, Val::Str(_))).map(to_text))
         .unwrap_or_default();
     let status = d
@@ -538,18 +541,29 @@ fn failure_kind(v: &Val) -> String {
 }
 
 fn failure_summary(items: &[Val]) -> Option<String> {
-    let mut kinds: IndexMap<String, (usize, usize)> = IndexMap::new();
-    for (i, x) in items.iter().enumerate().filter(|(_, x)| failed_item(x, 0)) {
-        kinds.entry(failure_kind(x)).or_insert((i + 1, 0)).1 += 1;
+    let failed: Vec<(usize, &Val)> = items.iter().enumerate().filter(|(_, x)| failed_item(x, 0)).collect();
+    let by = |named: bool| {
+        let mut kinds: IndexMap<String, (usize, usize)> = IndexMap::new();
+        for (i, x) in &failed {
+            kinds.entry(failure_kind(x, named)).or_insert((i + 1, 0)).1 += 1;
+        }
+        kinds
+    };
+    let mut kinds = by(true);
+    if kinds.len() > KINDS_SHOWN {
+        kinds = by(false);
     }
     let total: usize = kinds.values().map(|v| v.1).sum();
     if total == 0 {
         return None;
     }
     let list: Vec<String> =
-        kinds.iter().take(30).map(|(k, (first, c))| format!("{k} x{c} (first: item {first})")).collect();
-    let more =
-        if kinds.len() > 30 { format!(", and {}", text::count(kinds.len() - 30, "more kind")) } else { String::new() };
+        kinds.iter().take(KINDS_SHOWN).map(|(k, (first, c))| format!("{k} x{c} (first: item {first})")).collect();
+    let more = if kinds.len() > KINDS_SHOWN {
+        format!(", and {}", text::count(kinds.len() - KINDS_SHOWN, "more kind"))
+    } else {
+        String::new()
+    };
     Some(format!(
         "{total} item{} ha{} a status saying {} failed, by kind: {}{more}",
         if total == 1 { "" } else { "s" },
