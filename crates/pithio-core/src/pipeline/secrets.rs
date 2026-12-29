@@ -30,7 +30,8 @@ pub(super) fn keep_secret_lines(inp: &Input, strong: bool, why: &str) -> Res<Opt
     };
     let marker = |i: usize| format!("{}<<pithio-kept-line-{}>>", prefix(i), i + 1);
     let secret: Vec<usize> = (0..lines.len()).filter(|&i| check(plain_lines[i]).is_some()).collect();
-    if secret.is_empty() || secret.len() * 4 > lines.len() {
+    let private_key = plain_lines.iter().any(|l| l.contains("-----") && l.contains("PRIVATE KEY"));
+    if private_key || secret.is_empty() || secret.len() * 4 > lines.len() {
         return Ok(None);
     }
     let mut redacted: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
@@ -42,12 +43,21 @@ pub(super) fn keep_secret_lines(inp: &Input, strong: bool, why: &str) -> Res<Opt
         return Ok(None);
     }
     let r = process(&redacted, store, settings, focus)?;
-    if r.text == redacted || !secret.iter().all(|&i| r.text.matches(&marker(i)).count() == 1) {
+    let shown = |i: usize| r.text.matches(marker(i).trim_start()).count();
+    if r.text == redacted || secret.iter().any(|&i| shown(i) > 1) {
         return Ok(None);
     }
-    let mut out = r.text;
+    let left_out: Vec<String> =
+        secret.iter().filter(|&&i| shown(i) == 0).map(|&i| format!("{}: {}", i + 1, lines[i])).collect();
+    let mut out = r.text.replace("<<pithio-kept-line-#>>", "(a line that looks like it holds a secret)");
     for &i in &secret {
-        out = out.replace(&marker(i), lines[i]);
+        out = out.replace(marker(i).trim_start(), lines[i].trim_start());
+    }
+    if !left_out.is_empty() {
+        out = format!(
+            "{out}\n[pithio: the lines that look like they hold a secret, with their line numbers]\n{}",
+            left_out.join("\n")
+        );
     }
     let n = secret.len();
     out = format!(

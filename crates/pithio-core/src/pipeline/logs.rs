@@ -371,7 +371,7 @@ pub(super) fn logs(inp: &Input) -> Res<Outcome> {
         let handle = put(store, text)?;
         let out = format!("[pithio: NOTE level 3, focused: {} lines with the same fields; shown: {how}; the other lines are NOT shown \
                            here, do not guess them: fetch lines with --start LINE --lines COUNT]\n{view}\n[pithio: original {t_in} tokens: {}]",
-                          all.len(), more(&handle));
+                          text::line_count(&cleaned), more(&handle));
         let t_out = ntok(&out);
         if t_out < t_in {
             return Ok(Outcome { text: out, tokens_in: t_in, tokens_out: t_out, method: "fields-digest".into() });
@@ -410,7 +410,7 @@ pub(super) fn logs(inp: &Input) -> Res<Outcome> {
         let handle = put(store, text)?;
         let out_text = format!("[pithio: NOTE level 3, focused: {}; shown with their line numbers: {how}{cut}; the rest is NOT shown \
                                 here, do not guess it: fetch lines with --start LINE --lines COUNT]\n{digest}\n[pithio: original {t_in} tokens: {}]",
-                               text::count(all.len(), "line"), more(&handle));
+                               text::count(text::line_count(&cleaned), "line"), more(&handle));
         let t_out = ntok(&out_text);
         if t_out < t_in {
             return Ok(Outcome { text: out_text, tokens_in: t_in, tokens_out: t_out, method: "logs-digest".into() });

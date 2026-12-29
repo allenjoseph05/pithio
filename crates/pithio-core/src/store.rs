@@ -459,7 +459,7 @@ text, not of the stored HTML)]",
                 "[no line of {} matches \"{query}\" (case ignored; also tried with runs of spaces as one and as \
 separate words). Try a shorter or different text, alternatives as \"a|b\", or --about \"what you need\" to match by \
 meaning]",
-                lines.len()
+                crate::formats::text::line_count(&text)
             ));
         }
         if hits.iter().any(|&i| lines[i].chars().count() > SEARCH_CHARS) {
@@ -477,7 +477,11 @@ meaning]",
         let (rows, shown) = render_hits(&lines, &hits, &needles, &q, around);
         out.extend(rows);
         let context = if around { "; 'N-' lines are the lines around each match" } else { "" };
-        let mut tail = format!("[{} of {} lines match \"{query}\"{how}{context}", hits.len(), lines.len());
+        let mut tail = format!(
+            "[{} of {} lines match \"{query}\"{how}{context}",
+            hits.len(),
+            crate::formats::text::line_count(&text)
+        );
         tail += &if shown == hits.len() {
             "]".to_string()
         } else {

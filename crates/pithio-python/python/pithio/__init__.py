@@ -43,7 +43,8 @@ class Compressed:
 def compress(text: str, query: Optional[str] = None, *, mode: str = "auto", keep: float = 0.5, min_tokens: int = 300,
              store: bool = True, store_dir: Optional[str] = None) -> Compressed:
     """Shorten one text. `query`: what it is needed for (the user's question, the tool call); `keep`: the share to
-    keep where the method is question-aware (0.5 is about 2x, 0.25 about 4x)."""
+    keep where the method is question-aware (0.5 is about 2x, 0.25 about 4x); a long text is also held to about 6,000
+    tokens."""
     return Compressed(**_native.compress(text, query, mode, keep, min_tokens, store, store_dir))
 
 
