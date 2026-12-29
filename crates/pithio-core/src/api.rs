@@ -21,6 +21,7 @@ pub struct Options {
     /// What the text is needed for (the user's question, the tool call). Required for question-aware selection.
     pub query: Option<String>,
     /// Share of the text to keep where the method is question-aware (0 < keep <= 1; 0.5 is about 2x, 0.25 about 4x).
+    /// It is an upper limit: a long text is also held to `Settings::full_view_tokens` (6,000 tokens unless changed).
     pub keep: f64,
     /// Texts shorter than this many tokens are returned unchanged.
     pub min_tokens: usize,

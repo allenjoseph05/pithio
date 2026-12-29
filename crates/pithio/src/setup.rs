@@ -84,9 +84,7 @@ fn usage() -> String {
     )
 }
 
-pub fn user_home() -> PathBuf {
-    PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()))
-}
+pub use pithio_core::store::user_home;
 
 pub fn find(name: &str) -> Option<&'static Spec> {
     let id = ALIASES.iter().find(|(a, _)| *a == name).map_or(name, |(_, id)| *id);
@@ -199,6 +197,7 @@ fn codex_approval(home: &Path) {
 fn next_step(s: &Spec) -> Option<&'static str> {
     match s.id {
         "hermes" => Some("run `hermes plugins enable pithio` once"),
+        "aider" => Some(plugins::AIDER_STEP),
         _ => None,
     }
 }

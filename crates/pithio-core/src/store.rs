@@ -36,8 +36,7 @@ impl Store {
         if let Ok(h) = std::env::var("PITHIO_HOME") {
             return PathBuf::from(h);
         }
-        let base = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-        PathBuf::from(base).join(".pithio")
+        user_home().join(".pithio")
     }
 
     pub fn new(root: &Path) -> std::io::Result<Store> {
@@ -460,7 +459,7 @@ text, not of the stored HTML)]",
                 "[no line of {} matches \"{query}\" (case ignored; also tried with runs of spaces as one and as \
 separate words). Try a shorter or different text, alternatives as \"a|b\", or --about \"what you need\" to match by \
 meaning]",
-                lines.len()
+                crate::formats::text::line_count(&text)
             ));
         }
         if hits.iter().any(|&i| lines[i].chars().count() > SEARCH_CHARS) {
@@ -478,7 +477,11 @@ meaning]",
         let (rows, shown) = render_hits(&lines, &hits, &needles, &q, around);
         out.extend(rows);
         let context = if around { "; 'N-' lines are the lines around each match" } else { "" };
-        let mut tail = format!("[{} of {} lines match \"{query}\"{how}{context}", hits.len(), lines.len());
+        let mut tail = format!(
+            "[{} of {} lines match \"{query}\"{how}{context}",
+            hits.len(),
+            crate::formats::text::line_count(&text)
+        );
         tail += &if shown == hits.len() {
             "]".to_string()
         } else {
@@ -576,8 +579,14 @@ meaning]",
     pub fn get(&self, handle: &str, start_line: usize, max_lines: usize) -> Option<String> {
         let text = self.original(handle)?;
         let text = if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text };
-        let lines: Vec<&str> = text.split(['\r', '\n']).collect();
+        let mut lines: Vec<&str> = text.split(['\r', '\n']).collect();
+        if lines.len() > 1 && text.ends_with('\n') {
+            lines.pop();
+        }
         let start = start_line.max(1);
+        if start > lines.len() {
+            return Some(format!("[line {start} does not exist: the original has {} lines]", lines.len()));
+        }
         let lo = (start - 1).min(lines.len());
         let limit = lo.saturating_add(max_lines).min(lines.len());
         let (mut hi, mut size) = (lo, 0usize);
@@ -611,6 +620,13 @@ search it, fetch one item or record, or query it{next}]",
 
 /// Days an original is kept when `config.json` sets no valid `retention_days`.
 pub const DEFAULT_RETENTION_DAYS: u64 = 7;
+
+/// The user's home folder. Without USERPROFILE and HOME the system is asked, so a program started with an empty
+/// environment does not write into the current folder.
+pub fn user_home() -> PathBuf {
+    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    set("USERPROFILE").or_else(|| set("HOME")).or_else(std::env::home_dir).unwrap_or_else(|| ".".into())
+}
 
 const SEARCH_LIMIT: usize = 50;
 const SEARCH_AROUND_HITS: usize = 10;
@@ -1004,6 +1020,16 @@ mod tests {
         std::fs::write(dir.path().join("originals").join(format!("{old}.exp")), "1").unwrap();
         let _ = Store::new(dir.path()).unwrap();
         assert!(store.get(&old, 1, 10).is_some(), "cleaned again within the hour");
+    }
+
+    #[test]
+    fn a_page_counts_the_lines_as_they_are_and_says_when_a_line_does_not_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let handle = store.put("one\ntwo\nthree\n").unwrap();
+        assert_eq!(store.get(&handle, 1, 200).unwrap(), "one\ntwo\nthree\n[lines 1-3 of 3]");
+        assert_eq!(store.get(&handle, 3, 1).unwrap(), "three\n[lines 3-3 of 3]");
+        assert_eq!(store.get(&handle, 9, 5).unwrap(), "[line 9 does not exist: the original has 3 lines]");
     }
 
     #[test]

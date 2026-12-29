@@ -11,5 +11,6 @@ Status: accepted
   lists its candidates.
 - Shortcuts: `count <condition>`, `find <column> = <value>`, `grep <text>`, `search <words>` (documents: a ranking, a best
   guess); `<column> contains <text>` works in any condition. Text comparison is NUL-safe and ASCII case-insensitive.
+- A blank CSV cell is NULL, and comparing its column with `''` finds it too: a CSV does not say which one it means.
 - Results keep the original order and carry their addresses; the note shows the query as understood.
 - `pithio grep [HANDLE] TEXT` is a direct command; without a handle it searches the newest stored output and names it.

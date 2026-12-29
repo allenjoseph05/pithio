@@ -97,7 +97,7 @@ fn rewrite(agent: Agent, event: &Value) -> Option<Value> {
         _ => return None,
     };
     let command = input.get("command")?.as_str()?;
-    if agent == Agent::Codex && !crate::codex_script::output_is_only_shown(event) {
+    if agent == Agent::Codex && (!crate::codex_script::output_is_only_shown(event) || codex_rule(event, command)) {
         return None;
     }
     let focus = focus_from(event, command);
@@ -128,13 +128,20 @@ fn rewrite(agent: Agent, event: &Value) -> Option<Value> {
     })
 }
 
+fn codex_rule(event: &Value, command: &str) -> bool {
+    let shell = agent_shell(Agent::Codex).unwrap_or(crate::shell_wrap::Shell::Bash);
+    let programs = crate::shell_wrap::programs(command, shell);
+    let hooks = user_config_path(Agent::Codex, &crate::setup::user_home());
+    let home = hooks.parent().unwrap_or(Path::new(""));
+    crate::codex_rules::restricted(&programs, home, event["cwd"].as_str().map(Path::new))
+}
+
 fn agent_shell(agent: Agent) -> Option<crate::shell_wrap::Shell> {
     use crate::shell_wrap::Shell;
     match (agent, cfg!(windows)) {
         (Agent::Codex, true) => Some(Shell::PowerShell),
-        (Agent::Codex, false) => Some(Shell::BashLogin),
+        (Agent::Codex | Agent::Gemini, false) => Some(Shell::Bash),
         (Agent::Gemini, true) => Some(Shell::PowerShellNoProfile),
-        (Agent::Gemini, false) => Some(Shell::Bash),
         (Agent::Cursor, true) => Some(Shell::PowerShell),
         (Agent::Copilot | Agent::Cursor, _) => None,
     }
@@ -829,7 +836,7 @@ mod tests {
         e["tool_input"]["command"] = json!(command);
         let out = rewrite(Agent::Codex, &e).unwrap();
         let wrapped = out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().to_string();
-        let kind = if cfg!(windows) { "powershell" } else { "bash-login" };
+        let kind = if cfg!(windows) { "powershell" } else { "bash" };
         assert_eq!(
             wrapped,
             format!("{} run --agent codex --shell {kind} --hex {}", launcher(), crate::shell_wrap::hex(command))
@@ -841,6 +848,22 @@ mod tests {
         e["tool_name"] = json!("Bash");
         e["hook_event_name"] = json!("PostToolUse");
         assert!(rewrite(Agent::Codex, &e).is_none());
+    }
+
+    #[test]
+    fn a_command_with_a_codex_rule_is_left_to_codex() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".codex/rules")).unwrap();
+        let mut e = json!({"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":repo.path(),
+                           "tool_input":{"command":"gh pr view 12 --json title"}});
+        assert!(rewrite(Agent::Codex, &e).is_some());
+        let rule = r#"prefix_rule(pattern = ["gh", "pr", "view"], decision = "prompt")"#;
+        std::fs::write(repo.path().join(".codex/rules/team.rules"), rule).unwrap();
+        assert!(rewrite(Agent::Codex, &e).is_none());
+        e["tool_input"]["command"] = json!("git log -n 5 && gh pr view 12");
+        assert!(rewrite(Agent::Codex, &e).is_none());
+        e["tool_input"]["command"] = json!("git log -n 5");
+        assert!(rewrite(Agent::Codex, &e).is_some());
     }
 
     #[test]

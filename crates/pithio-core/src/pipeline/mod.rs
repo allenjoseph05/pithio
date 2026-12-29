@@ -248,7 +248,7 @@ fn by_kind(inp: &Input) -> Res<Outcome> {
             let handle = put(store, text)?;
             let out = format!("[pithio: NOTE level 3, outline of source code: {how} ({n} listed); the code itself is NOT shown here, \
                                do not guess it: fetch a definition's lines with --start LINE --lines COUNT]\n{body}\n\
-                               [pithio: original {t_in} tokens, {} lines: {}]", text.split('\n').count(), more(&handle));
+                               [pithio: original {t_in} tokens, {} lines: {}]", crate::formats::text::line_count(text), more(&handle));
             let t_out = ntok(&out);
             if t_out < t_in {
                 return Ok(Outcome { text: out, tokens_in: t_in, tokens_out: t_out, method: "code-outline".into() });

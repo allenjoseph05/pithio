@@ -213,7 +213,7 @@ test('openai: chat completions and responses answer pithio_more', async () => {
   const dir = tmp(); let seen = [];
   const chatDone = { id: 'chatcmpl-1', object: 'chat.completion', created: 1, model: 'gpt-test',
     choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
-    usage: { prompt_tokens: 1000, completion_tokens: 7, total_tokens: 1007 } };
+    usage: { prompt_tokens: 1000, completion_tokens: 7, total_tokens: 1007, prompt_tokens_details: { cached_tokens: 600 } } };
   const chatCall = (s) => ({ ...chatDone, id: 'chatcmpl-0', choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null,
     tool_calls: [{ id: 'c9', type: 'function', function: { name: 'pithio_more', arguments: JSON.stringify({ handle: handleIn(s[0].messages[2].content), item: 251 }) } }] } }] });
   let client = pithio.wrap(new OpenAI({ apiKey: 'k', fetch: scripted(seen, [chatCall, chatDone]) }), { storeDir: dir, logPath: path.join(dir, 'a.jsonl') });
@@ -222,6 +222,7 @@ test('openai: chat completions and responses answer pithio_more', async () => {
     { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_issues', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: records }] });
   assert.equal(out.choices[0].message.content, 'done'); assert.equal(out.usage.prompt_tokens, 2000);
+  assert.equal(out.usage.prompt_tokens_details.cached_tokens, 1200);
   assert.equal(seen[1].messages[3].tool_calls[0].id, 'c9');
   assert.ok(seen[1].messages[4].content.includes('"issue 250"'));
 

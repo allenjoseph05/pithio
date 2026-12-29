@@ -14,7 +14,7 @@ pub struct CompressOptions {
     pub query: Option<String>,
     /// "auto" (detect the kind of text) or "text" (documents, retrieved passages).
     pub mode: Option<String>,
-    /// Share of the text to keep where the method is question-aware (0.5 is about 2x, 0.25 about 4x).
+    /// Share of the text to keep where the method is question-aware (0.5 is about 2x, 0.25 about 4x); a long text is also held to about 6,000 tokens.
     pub keep: Option<f64>,
     pub min_tokens: Option<u32>,
     pub store: Option<bool>,

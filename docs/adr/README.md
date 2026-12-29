@@ -25,3 +25,5 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0021-what-a-view-says-about-itself](0021-what-a-view-says-about-itself.md)
 - [0022-looking-up-the-saved-conversation](0022-looking-up-the-saved-conversation.md)
 - [0023-the-proxy-sends-the-same-text-again](0023-the-proxy-sends-the-same-text-again.md)
+- [0024-commands-the-hook-may-rewrite](0024-commands-the-hook-may-rewrite.md)
+- [0025-tool-names-in-the-gateway](0025-tool-names-in-the-gateway.md)
