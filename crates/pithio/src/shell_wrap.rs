@@ -510,7 +510,8 @@ fn subcommand_ok(prog: &str, w: &[String]) -> bool {
 
 /// The programs a command starts, by name.
 pub fn programs(command: &str, shell: Shell) -> Vec<String> {
-    let segments = segments(command, shell).unwrap_or_default();
+    let merged = without_merges(command).unwrap_or_else(|| command.to_string());
+    let segments = segments(&merged, shell).unwrap_or_default();
     segments.iter().filter_map(|(s, _)| words(s, shell)?.first().map(|w| program(w))).collect()
 }
 
@@ -747,6 +748,14 @@ mod tests {
         ] {
             assert!(!eligible(c, Shell::PowerShell), "{c}");
         }
+    }
+
+    #[test]
+    fn a_program_is_seen_next_to_a_dropped_error_stream() {
+        for c in ["gh pr view 12 2>$null", "gh pr view 12 2> $null", "gh pr view 12 2>&1"] {
+            assert_eq!(programs(c, Shell::PowerShell), ["gh"], "{c}");
+        }
+        assert_eq!(programs("git status 2>/dev/null; gh pr view 12", Shell::Bash), ["git", "gh"]);
     }
 
     #[test]
