@@ -36,8 +36,7 @@ impl Store {
         if let Ok(h) = std::env::var("PITHIO_HOME") {
             return PathBuf::from(h);
         }
-        let base = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-        PathBuf::from(base).join(".pithio")
+        user_home().join(".pithio")
     }
 
     pub fn new(root: &Path) -> std::io::Result<Store> {
@@ -611,6 +610,13 @@ search it, fetch one item or record, or query it{next}]",
 
 /// Days an original is kept when `config.json` sets no valid `retention_days`.
 pub const DEFAULT_RETENTION_DAYS: u64 = 7;
+
+/// The user's home folder. Without USERPROFILE and HOME the system is asked, so a program started with an empty
+/// environment does not write into the current folder.
+pub fn user_home() -> PathBuf {
+    let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    set("USERPROFILE").or_else(|| set("HOME")).or_else(std::env::home_dir).unwrap_or_else(|| ".".into())
+}
 
 const SEARCH_LIMIT: usize = 50;
 const SEARCH_AROUND_HITS: usize = 10;
