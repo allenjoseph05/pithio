@@ -240,13 +240,32 @@ fn a_secret_line_that_the_digest_leaves_out_does_not_stop_the_rest() {
     assert!(r.method.contains("digest+kept-secret-lines"), "{}", r.method);
     assert!(r.tokens_out < r.tokens_in / 4, "{} -> {}", r.tokens_in, r.tokens_out);
     assert!(r.text.contains(&format!("1401: {secret}")) && !r.text.contains("pithio-kept-line"), "{}", r.text);
-    for file in std::fs::read_dir(dir.path()).unwrap().flatten().filter(|f| f.path().is_file()) {
+    for file in std::fs::read_dir(dir.path().join("originals")).unwrap().flatten() {
         assert!(!std::fs::read_to_string(file.path()).unwrap_or_default().contains("Zx81qPw7mN4"), "{file:?}");
     }
 }
 
 #[test]
-fn many_failed_items_with_their_own_names_are_counted_by_status() {
+fn a_changed_line_with_a_secret_keeps_its_sign() {
+    use super::{Settings, Store};
+    let context = |from: usize| {
+        (from..from + 40).map(|i| format!("     value_{i} = request.get('field_{i}')\n")).collect::<String>()
+    };
+    let changed = "+    api_key = 'Zx81qPw7kkQ2mmT5vvB9ssL1'";
+    let text = format!(
+        "diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n@@ -1,81 +1,82 @@\n{}-    return old(value_1)\n+    return new(value_1)\n{changed}\n{}",
+        context(0),
+        context(40)
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let r = super::process(&text, &store, &Settings::default(), None).unwrap();
+    assert!(r.method.contains("kept-secret-lines"), "{}", r.method);
+    assert!(r.text.lines().any(|l| l == changed), "{}", r.text);
+}
+
+#[test]
+fn many_failed_items_keep_their_first_names_and_say_how_many_more() {
     use super::{Settings, Store};
     let rows: Vec<String> = (0..400)
         .map(|i| {
@@ -258,7 +277,8 @@ fn many_failed_items_with_their_own_names_are_counted_by_status() {
     let store = Store::new(dir.path()).unwrap();
     let room = Settings { full_view_tokens: 1500, ..Settings::default() };
     let out = super::process(&rows.join("\n"), &store, &room, None).unwrap();
-    assert!(out.text.contains("by kind: failed x100 (first: item 1)"), "{}", &out.text[..800]);
+    assert!(out.text.contains("by kind: job-0 failed x1 (first: item 1), job-4 failed x1"), "{}", &out.text[..800]);
+    assert!(out.text.contains("job-116 failed x1") && out.text.contains("and 70 more kinds"), "{}", &out.text[..2000]);
 }
 
 #[test]

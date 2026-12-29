@@ -51,7 +51,7 @@ pub(super) fn keep_secret_lines(inp: &Input, strong: bool, why: &str) -> Res<Opt
         secret.iter().filter(|&&i| shown(i) == 0).map(|&i| format!("{}: {}", i + 1, lines[i])).collect();
     let mut out = r.text.replace("<<pithio-kept-line-#>>", "(a line that looks like it holds a secret)");
     for &i in &secret {
-        out = out.replace(marker(i).trim_start(), lines[i].trim_start_matches([' ', '\t', '+', '-']));
+        out = out.replace(marker(i).trim_start(), lines[i].trim_start());
     }
     if !left_out.is_empty() {
         out = format!(
