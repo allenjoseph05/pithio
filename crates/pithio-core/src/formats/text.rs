@@ -63,6 +63,11 @@ pub fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
+/// How many lines a text has; a line ending at the end of the text does not start another line.
+pub fn line_count(text: &str) -> usize {
+    text.matches('\n').count() + usize::from(!text.is_empty() && !text.ends_with('\n'))
+}
+
 /// Python `s.isdigit()` (False for "").
 pub fn isdigit(s: &str) -> bool {
     !s.is_empty() && s.chars().all(is_digit_char)

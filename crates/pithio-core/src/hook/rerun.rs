@@ -87,7 +87,7 @@ pub fn identical(
         return None;
     }
     let handle = store.put(text).ok()?;
-    let lines = text.matches('\n').count() + 1;
+    let lines = crate::formats::text::line_count(text);
     let note = format!(
         "[pithio: the same output as this command's run at {} UTC, byte for byte ({lines} lines, {} tokens): that output is in your context from that run; nothing changed. Full text: pithio_more(handle='{handle}')]",
         utc_time(when), crate::formats::tokens::ntok(text));

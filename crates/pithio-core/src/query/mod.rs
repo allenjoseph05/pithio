@@ -377,6 +377,28 @@ fn contains_ops(toks: &mut Vec<Tok>) {
     }
 }
 
+fn blank_cells(toks: &mut Vec<Tok>) {
+    let mut i = 0;
+    while i + 2 < toks.len() {
+        let column = matches!(toks[i], Tok::QId(_) | Tok::Id(_));
+        let compared = ["=", "==", "!=", "<>"].iter().any(|o| toks[i + 1].is_op(o));
+        if column && compared && toks[i + 2] == Tok::Str(String::new()) {
+            let name = toks[i].clone();
+            let either = [
+                Tok::Id("COALESCE".into()),
+                Tok::Op("(".into()),
+                name,
+                Tok::Op(",".into()),
+                Tok::Str(String::new()),
+                Tok::Op(")".into()),
+            ];
+            toks.splice(i..=i, either);
+            i += 5;
+        }
+        i += 1;
+    }
+}
+
 fn shortcut(toks: &[Tok], frames: &[Frame]) -> Result<Option<Vec<Tok>>, String> {
     let Some(Tok::Id(first)) = toks.first() else { return Ok(None) };
     let first = first.to_ascii_lowercase();
@@ -792,6 +814,9 @@ pub fn run(frames: &[Frame], query: &str) -> Result<Answer, String> {
         return Err("a query starts with SELECT, or is count / find / grep (e.g. count status = 500)".into());
     }
     let used = resolve_names(&mut toks, frames, is_short)?;
+    if used.iter().any(|&k| frames[k].source == "delimited") {
+        blank_cells(&mut toks);
+    }
     let understood = join(&toks);
     let p = plan(toks, frames, &used);
     let sql = join(&p.sql);
@@ -941,6 +966,18 @@ mod tests {
     fn rows(q: &str) -> Vec<Vec<String>> {
         let f = frames();
         run(&f, q).unwrap().rows.iter().map(|r| r.iter().map(frame::cell_text).collect()).collect()
+    }
+
+    #[test]
+    fn an_empty_text_finds_the_blank_cells_of_a_csv() {
+        let f = frame::frames_for("id,name,note\n1,ann,\n2,bob,late\n3,,\n4,dee,ok\n").unwrap();
+        let count = |q: &str| frame::cell_text(&run(&f, q).unwrap().rows[0][0]);
+        assert_eq!(count("count note = ''"), "2");
+        assert_eq!(count("count note != ''"), "2");
+        assert_eq!(count("count note is null"), "2");
+        assert_eq!(count("count note = '' and name = ''"), "1");
+        assert_eq!(count("SELECT COUNT(*) WHERE note <> ''"), "2");
+        assert_eq!(rows("count state = ''"), [["0"]]);
     }
 
     #[test]
