@@ -279,6 +279,7 @@ def test_openai_chat_completions_answers_pithio_more(tmp_path):
                 {"role": "tool", "tool_call_id": "c1", "content": records()}]
     out = client.chat.completions.create(model="gpt-test", messages=messages)
     assert out.choices[0].message.content == "done" and out.usage.prompt_tokens == 2000
+    assert out.usage.prompt_tokens_details.cached_tokens == 1200
     assert seen[1]["messages"][3]["tool_calls"][0]["id"] == "c9"
     assert seen[1]["messages"][4]["role"] == "tool" and '"issue 250"' in seen[1]["messages"][4]["content"]
 
@@ -304,6 +305,7 @@ def test_openai_responses_answers_pithio_more_on_the_stored_response(tmp_path):
              {"type": "function_call_output", "call_id": "c1", "output": records()}]
     out = client.responses.create(model="gpt-test", input=items)
     assert out.id == "resp_2" and out.usage.input_tokens == 2000
+    assert out.usage.input_tokens_details.cached_tokens == 1400
     assert seen[1]["previous_response_id"] == "resp_1"
     assert seen[1]["input"][0]["call_id"] == "k1" and '"issue 250"' in seen[1]["input"][0]["output"]
 

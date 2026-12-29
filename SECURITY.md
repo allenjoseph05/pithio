@@ -11,7 +11,8 @@ steps to reproduce. You will get an answer within a few days.
 pithio runs entirely on your machine and sends nothing anywhere.
 
 - **Originals.** When pithio shortens an output, the full output is saved in `~/.pithio/originals/<handle>.txt`
-  (or under `PITHIO_HOME`), so the agent can fetch what was removed. Originals are deleted after one day;
+  (or under `PITHIO_HOME`), so the agent can fetch what was removed. Originals are deleted after
+  7 days by default (1, 7 or 30 in the settings);
   `pithio forget` deletes them all at once. On Linux and macOS the folder is readable by your user only (0700, files
   0600); on Windows it inherits your user profile's permissions.
 - **Shortened results of the proxy.** `pithio proxy --shrink` saves the shortened text it sent in

@@ -376,10 +376,21 @@ fn q_main(args: &[&str]) -> i32 {
     }
 }
 
+fn without_grep_flags<'a, 'b>(text: &'a [&'b str]) -> &'a [&'b str] {
+    const DONE_ANYWAY: &[&str] = &["-i", "-n", "-in", "-ni", "--ignore-case", "--line-number"];
+    let flags = text.iter().take_while(|a| DONE_ANYWAY.contains(a)).count();
+    match &text[flags..] {
+        [] => text,
+        ["--", rest @ ..] if !rest.is_empty() => rest,
+        rest => rest,
+    }
+}
+
 fn grep_main(args: &[&str]) -> i32 {
     let is_handle = |a: &str| a.len() == 16 && a.chars().all(|c| c.is_ascii_hexdigit());
     let handle = args.iter().find(|a| is_handle(a)).map(|a| a.to_string());
     let text: Vec<&str> = args.iter().copied().filter(|a| !is_handle(a) && *a != "--grep").collect();
+    let text = without_grep_flags(&text);
     if text.is_empty() {
         eprintln!("usage: pithio grep [HANDLE] TEXT   (the lines of a stored output that contain TEXT)");
         return 2;
@@ -523,13 +534,19 @@ fn more_main(args: &[&str]) -> i32 {
     let mut path = None;
     while !rest.is_empty() {
         rest = match rest {
-            ["--start", n, tail @ ..] => {
-                start = n.parse().unwrap_or(1);
-                paged = true;
-                tail
-            }
-            ["--lines", n, tail @ ..] => {
-                lines = n.parse().unwrap_or(200);
+            [flag @ ("--start" | "--lines"), n, tail @ ..] => {
+                let Some(value) = n.parse::<usize>().ok().filter(|&n| n > 0 || *flag == "--start") else {
+                    eprintln!(
+                        "pithio: {flag} needs a line {}, not `{n}`",
+                        if *flag == "--start" { "number" } else { "count" }
+                    );
+                    return 2;
+                };
+                if *flag == "--start" {
+                    start = value;
+                } else {
+                    lines = value;
+                }
                 paged = true;
                 tail
             }
@@ -1236,6 +1253,14 @@ pub fn dispatch(a: &[&str]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grep_flags_that_are_always_on_are_not_searched_for() {
+        assert_eq!(without_grep_flags(&["-i", "-n", "timeout"]), ["timeout"]);
+        assert_eq!(without_grep_flags(&["-in", "--", "-i"]), ["-i"]);
+        assert_eq!(without_grep_flags(&["-i"]), ["-i"]);
+        assert_eq!(without_grep_flags(&["error", "-i"]), ["error", "-i"]);
+    }
 
     #[test]
     fn an_event_counts_as_a_session_s_when_any_of_its_ids_is_there() {
