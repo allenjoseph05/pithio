@@ -34,6 +34,38 @@ pub(crate) fn one_server_test_at_a_time() -> std::sync::MutexGuard<'static, ()> 
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+const HELP: &str = "pithio: shorter tool output for AI agents; removed text stays on your machine
+
+Usage: pithio <command> [options]
+
+Set up
+  init --agent NAME [--write]     Connect an agent (claude-code, codex, ...)
+  setup [AGENT ...]               Install the hooks for one or more agents
+  remove [AGENT ...]              Remove them again
+  uninstall --agent NAME [--write]
+  doctor                          Check that the setup works
+  on | off | status               Turn shortening on or off
+
+Use
+  run -- COMMAND                  Run a command and shorten its output
+  more HANDLE                     Read a stored original, page by page
+  q HANDLE [QUERY]                Exact answers over a stored original
+  grep [HANDLE] TEXT              Matching lines from a stored original
+  recall QUESTION                 Answer a question from the session's history
+  proxy [--port N]                Shorten tool output for an API client
+  serve                           Run the MCP gateway
+
+See what it did
+  gain | stats                    Tokens saved
+  dashboard                       Local dashboard in the browser
+  show [HANDLE]                   An output before and after
+  audit [--last N]                What was removed, most recent first
+  diagnose [--days N]             Report on how well shortening worked
+  forget                          Delete the stored originals
+  rules                           Print instructions for agents without hooks
+
+Run `pithio <command> --help` for a command's options.";
+
 const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | recall QUESTION | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] [--html FILE [--hide-projects]] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
 
 fn main() {
@@ -51,7 +83,7 @@ fn main() {
         return;
     }
     match a.as_slice() {
-        ["--help"] | ["-h"] | ["help"] => println!("{USAGE}"),
+        ["--help"] | ["-h"] | ["help"] => println!("{HELP}"),
         ["--version"] | ["-V"] => println!("pithio {}", env!("CARGO_PKG_VERSION")),
         _ => {
             eprintln!("{}", commands::unknown(&a).unwrap_or_else(|| USAGE.into()));
