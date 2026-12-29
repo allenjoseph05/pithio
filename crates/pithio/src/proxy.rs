@@ -5,10 +5,11 @@
 //! records each model call's usage as the provider reported it and what the request was made of (token counts by
 //! part, never any text) in `~/.pithio/calls.jsonl` (`pithio_core::usage::bill`), read by `pithio diagnose --source api`.
 //! Listens on 127.0.0.1 only. If the provider cannot be reached the agent gets a 502 with the reason.
-//! With --shrink, only the newest turn's tool outputs change (Anthropic Messages, OpenAI Chat Completions, OpenAI
-//! Responses). When the request offers the model a shell tool, the model can run `pithio more` for whatever a view
-//! leaves out, so every view is allowed (focused on the user's last request, the original stored); otherwise only
-//! complete and repeats-only views, nothing stored.
+//! With --shrink, only tool outputs change (Anthropic Messages, OpenAI Chat Completions, OpenAI Responses): the newest
+//! turn's are shortened, and every later request carries the same shortened text in their place. When the request
+//! offers the model a shell tool, the model can run `pithio more` for whatever a view leaves out, so every view is
+//! allowed (focused on the user's last request, the original stored); otherwise only complete and repeats-only views,
+//! the original not stored. The shortened text is kept in the store; when it cannot be, the output passes unchanged.
 
 mod shrink;
 
@@ -247,13 +248,15 @@ fn answer(stream: TcpStream, sh: &Shared) {
         && header(&req.headers, "content-type")
             .is_none_or(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
     {
-        let store = pithio_core::store::Store::new(&crate::cli::home()).ok();
+        let home = sh.log.parent().unwrap_or(Path::new("."));
         let more = crate::cli::more_command();
-        let recover = store.as_ref().map(|s| (s, more.as_str()));
-        if let Some((body, saved)) = shrink::request_as(&req.body, format.unwrap_or(shrink::Format::Anthropic), recover)
-        {
+        let format = format.unwrap_or(shrink::Format::Anthropic);
+        let shortened = pithio_core::store::Store::new(home)
+            .ok()
+            .and_then(|store| shrink::request_as(&req.body, format, &store, Some(&more)));
+        if let Some((body, saved)) = shortened {
             req.body = body;
-            let meter = pithio_core::usage::meter::Meter::new(sh.log.parent().unwrap_or(Path::new(".")));
+            let meter = pithio_core::usage::meter::Meter::new(home);
             for (tokens_in, tokens_out, method) in &saved.items {
                 meter.record("proxy", "tool result", *tokens_in, *tokens_out, method, None);
             }
@@ -346,7 +349,9 @@ fn answer(stream: TcpStream, sh: &Shared) {
     let mut record = bill::record(&body, &reply.json(), &info);
     if sh.shrink {
         record["shrink"] = json!({"level1_tokens_saved": savings.level1, "level2_tokens_saved": savings.level2,
-                                  "level3_tokens_saved": savings.level3});
+                                  "level3_tokens_saved": savings.level3,
+                                  "replayed_results": savings.replayed.len(),
+                                  "replayed_tokens_saved": savings.replayed_tokens()});
     }
     let _ = bill::append(&sh.log, &record);
 }
@@ -415,7 +420,7 @@ pub fn main(args: &[&str]) -> i32 {
             return 1;
         }
     };
-    let mode = if shrink { "shrinking newest tool results" } else { "measure only" };
+    let mode = if shrink { "shrinking tool results" } else { "measure only" };
     println!(
         "pithio proxy on http://127.0.0.1:{port}, forwarding to {upstream} ({mode}) and recording each call's bill."
     );
@@ -594,14 +599,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         let records = std::fs::read_to_string(log).unwrap();
-        assert_eq!(records.lines().count(), 2);
-        for record in records.lines() {
-            let row: Value = serde_json::from_str(record).unwrap();
-            assert_eq!(
-                row["shrink"],
-                json!({"level1_tokens_saved":2*saved,"level2_tokens_saved":0,"level3_tokens_saved":0})
-            );
-        }
+        let shrink: Vec<Value> =
+            records.lines().map(|r| serde_json::from_str::<Value>(r).unwrap()["shrink"].clone()).collect();
+        let row = |new: usize, results: usize, replayed: usize| {
+            json!({"level1_tokens_saved": new, "level2_tokens_saved": 0, "level3_tokens_saved": 0,
+                   "replayed_results": results, "replayed_tokens_saved": replayed})
+        };
+        assert_eq!(shrink, [row(2 * saved, 0, 0), row(0, 2, 2 * saved)]);
+        let meter = pithio_core::usage::meter::Meter::new(dir.path());
+        assert_eq!(meter.records().len(), 2, "a result sent again is not a new saving");
         assert_eq!(send("/prefix/v1/messages", &body), body.as_bytes());
         for raw in ["not JSON", r#"{"messages":{}}"#, r#"{"messages":[{"role":"assistant","content":[]}]}"#] {
             assert_eq!(send("/v1/messages", raw), raw.as_bytes());

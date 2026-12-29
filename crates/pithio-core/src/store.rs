@@ -8,6 +8,8 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+mod views;
+
 /// The folder under the pithio home where a process that cannot write the home (an agent's sandbox) keeps its
 /// originals and log. Nothing in it is read as settings, so an agent may be allowed to write it alone.
 pub const SANDBOX: &str = "sandbox";
@@ -21,6 +23,12 @@ pub struct Store {
     /// Above this many bytes the hourly cleanup deletes the originals closest to expiry first.
     pub max_bytes: u64,
     keep: bool,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Stored {
+    Original(String),
+    View(PathBuf, u64),
 }
 
 impl Store {
@@ -147,9 +155,10 @@ impl Store {
         self.keep
     }
 
-    /// Delete every stored original now (`pithio forget`), with the shortened text kept next to it and the record of
-    /// commands run; returns how many originals were removed.
+    /// Delete every stored original now (`pithio forget`), with the shortened texts kept and the record of commands
+    /// run; returns how many originals were removed.
     pub fn forget(&self) -> usize {
+        self.forget_views(None);
         self.cleaned_dirs().for_each(|dir| crate::hook::rerun::clean(dir, 0));
         self.cleaned_dirs()
             .filter_map(|dir| std::fs::read_dir(dir).ok())
@@ -159,11 +168,16 @@ impl Store {
             .count()
     }
 
-    /// Delete one stored original and its shortened text; false if there was none.
+    /// Delete one stored original and its shortened texts; false if there was none.
     pub fn forget_one(&self, handle: &str) -> bool {
         if !valid_handle(handle) {
             return false;
         }
+        self.forget_views(Some(handle));
+        self.remove_original(handle)
+    }
+
+    fn remove_original(&self, handle: &str) -> bool {
         let mut removed = false;
         for dir in self.cleaned_dirs() {
             let _ = std::fs::remove_file(dir.join(format!("{handle}.shown.txt")));
@@ -484,23 +498,27 @@ meaning]",
             let Ok(entries) = std::fs::read_dir(dir) else { continue };
             for p in entries.flatten().map(|e| e.path()).filter(|p| is_original(p)) {
                 let Some(h) = p.file_stem().and_then(|s| s.to_str()) else { continue };
-                if self.expires(h).is_some_and(|t| t <= now) && self.forget_one(h) {
+                if self.expires(h).is_some_and(|t| t <= now) && self.remove_original(h) {
                     n += 1;
                 }
             }
         }
+        self.expire_views(now);
         n + self.trim_to_size(now)
     }
 
-    /// Bytes the store holds now: every original with its shortened view, the sandbox folder's included.
+    /// Bytes the store holds now: every original and shortened view, the sandbox folder's included.
     pub fn size(&self) -> u64 {
-        self.cleaned_dirs()
+        let views: u64 = self.view_files().iter().map(|v| v.bytes).sum();
+        let originals: u64 = self
+            .cleaned_dirs()
             .filter_map(|dir| std::fs::read_dir(dir).ok())
             .flat_map(|entries| entries.flatten())
             .filter(|e| is_stored(&e.path()))
             .filter_map(|e| e.metadata().ok())
             .map(|m| m.len())
-            .sum()
+            .sum();
+        originals + views
     }
 
     fn trim_to_size(&self, now: u64) -> usize {
@@ -509,25 +527,33 @@ meaning]",
             return 0;
         }
         let recent = now + (self.retention_secs as u64).saturating_sub(3600);
-        let mut by_expiry: Vec<(u64, String)> = self
-            .originals()
-            .into_iter()
-            .filter_map(|(h, _, _)| self.expires(&h).map(|t| (t, h)))
-            .filter(|(t, _)| *t < recent)
-            .collect();
+        let originals =
+            self.originals().into_iter().filter_map(|(h, _, _)| self.expires(&h).map(|t| (t, Stored::Original(h))));
+        let views =
+            self.view_files().into_iter().map(|v| (v.used + self.retention_secs as u64, Stored::View(v.path, v.bytes)));
+        let mut by_expiry: Vec<(u64, Stored)> = originals.chain(views).filter(|(t, _)| *t < recent).collect();
         by_expiry.sort();
         let mut n = 0;
-        for (_, h) in by_expiry {
+        for (_, item) in by_expiry {
             if total <= self.max_bytes {
                 break;
             }
+            let h = match item {
+                Stored::Original(h) => h,
+                Stored::View(path, bytes) => {
+                    if std::fs::remove_file(path).is_ok() {
+                        total = total.saturating_sub(bytes);
+                    }
+                    continue;
+                }
+            };
             let bytes: u64 = self
                 .cleaned_dirs()
                 .flat_map(|dir| ["txt", "shown.txt", "exp"].map(|x| dir.join(format!("{h}.{x}"))))
                 .filter_map(|p| std::fs::metadata(p).ok())
                 .map(|m| m.len())
                 .sum();
-            if self.forget_one(&h) {
+            if self.remove_original(&h) {
                 total = total.saturating_sub(bytes);
                 n += 1;
             }
