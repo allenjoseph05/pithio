@@ -24,3 +24,4 @@ Why pithio behaves as it does. The code has no comments explaining decisions; th
 - [0020-path-lists-and-pytest-start-up](0020-path-lists-and-pytest-start-up.md)
 - [0021-what-a-view-says-about-itself](0021-what-a-view-says-about-itself.md)
 - [0022-looking-up-the-saved-conversation](0022-looking-up-the-saved-conversation.md)
+- [0023-the-proxy-sends-the-same-text-again](0023-the-proxy-sends-the-same-text-again.md)

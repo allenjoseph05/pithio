@@ -133,8 +133,8 @@ const client = pithio.wrap(new Anthropic());
 MCP: list your servers in the config and connect your client to `pithio serve --config PATH`. Any shell command:
 `pithio run -- COMMAND`. Local proxy, for agents whose hooks cannot replace a result: point the agent's API address
 at `http://127.0.0.1:8788` (`pithio proxy --shrink`; Anthropic Messages, OpenAI Chat Completions and Responses).
-Only the newest tool results change; when the model has a shell tool they are shortened with recovery, otherwise only
-written more compactly.
+The newest tool results are shortened, and later requests carry the same shortened text, so the provider's prompt cache
+keeps matching. When the model has a shell tool they are shortened with recovery, otherwise only written more compactly.
 
 The MCP gateway is also listed on Glama, where you can browse its tools, check its quality score and try it in the MCP Inspector:
 
@@ -205,7 +205,7 @@ pithio dashboard   # the same in a local web page
 
 ## Privacy
 
-Everything runs on your machine; pithio sends nothing anywhere. Originals are kept locally for 7 days by default (`~/.pithio`; 1, 7 or 30 in the dashboard's settings), within a 500 MB limit (oldest out first);
+Everything runs on your machine; pithio sends nothing anywhere. Originals, and the shortened results the proxy sent, are kept locally for 7 days by default (`~/.pithio`; 1, 7 or 30 in the dashboard's settings), within a 500 MB limit (oldest out first);
 `pithio forget` deletes them. Outputs that look like they hold a secret are never stored.
 
 ## Building from source

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`pithio proxy --shrink` keeps results short for the whole conversation.** A shortened result went back to its full
+  size on the next call, which lost the saving and made the provider's prompt cache miss from there on. The proxy now
+  sends the same shortened text every time, also after a restart. It keeps that text in `~/.pithio/originals/views`; an
+  output that looks like it holds a secret is not kept and so passes whole. The call log counts results sent again
+  (`replayed_results`, `replayed_tokens_saved`) apart from new savings.
+
 ## 0.1.10 (2026-12-24)
 
 - **`pithio recall "question"`: exact details survive a summary.** When a long conversation is summarised, the agent loses error
