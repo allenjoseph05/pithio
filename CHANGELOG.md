@@ -7,6 +7,27 @@
   sends the same shortened text every time, also after a restart. It keeps that text in `~/.pithio/originals/views`; an
   output that looks like it holds a secret is not kept and so passes whole. The call log counts results sent again
   (`replayed_results`, `replayed_tokens_saved`) apart from new savings.
+- **The Codex and Gemini hook leaves commands that change something alone.** `git branch -D`, `gh api -X DELETE`, `sed -i` or
+  `make deploy` were rewritten and, in Codex, answered with "allow"; your own Codex rules for them no longer matched. The
+  arguments are now checked too, and a program with a "prompt" or "forbidden" Codex rule is left to Codex. On macOS the
+  command also keeps the PATH that Codex set up, so an active virtual environment stays active.
+- **The gateway no longer mixes up tools with long names.** Two names that were the same up to 64 characters became one tool,
+  and a call for the second ran the first. A long name now ends in a short mark, so an agent permission for the old name
+  needs an update.
+- **`pithio proxy` survives a request with an impossible size** and accepts plain http only for this computer, not for hosts
+  whose name merely starts with `localhost` or `127.0.0.1`.
+- **Long text without spaces no longer takes many seconds.** 300,000 letters took 16 seconds and now take 0.1.
+- **One line that looks like a secret no longer stops a whole log from being shortened.** The line is shown as it is, with its
+  number, and is still never stored.
+- **`pithio q`: `count note = ''` finds the blank cells of a CSV.**
+- **A list with many failed items counts them by status** instead of listing every item as a kind of its own.
+- **Setup and removal leave your files as they were.** Removing Kimi keeps the AGENTS.md block of other agents, no blank line
+  or empty setting stays behind, and a second setup no longer makes a backup that already holds pithio. Aider's setup says
+  how to load the file it writes. Oh My Pi has its own name in the savings log and can be paused on its own.
+- **The Python and Node clients add up cached and reasoning tokens** when they answer a `pithio_more` call, not only the totals.
+- **Commands say what is wrong.** `pithio more` refuses a line number it cannot read and says when a line does not exist,
+  `pithio grep -i TEXT` no longer searches for "-i", `pithio doctor` names a damaged `config.json`, and line counts no longer
+  include an empty last line. Without HOME, pithio asks the system for your home folder instead of using the current one.
 
 ## 0.1.10 (2026-12-24)
 

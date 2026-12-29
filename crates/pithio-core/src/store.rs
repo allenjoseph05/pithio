@@ -576,8 +576,14 @@ meaning]",
     pub fn get(&self, handle: &str, start_line: usize, max_lines: usize) -> Option<String> {
         let text = self.original(handle)?;
         let text = if text.contains("\r\n") { text.replace("\r\n", "\n") } else { text };
-        let lines: Vec<&str> = text.split(['\r', '\n']).collect();
+        let mut lines: Vec<&str> = text.split(['\r', '\n']).collect();
+        if lines.len() > 1 && text.ends_with('\n') {
+            lines.pop();
+        }
         let start = start_line.max(1);
+        if start > lines.len() {
+            return Some(format!("[line {start} does not exist: the original has {} lines]", lines.len()));
+        }
         let lo = (start - 1).min(lines.len());
         let limit = lo.saturating_add(max_lines).min(lines.len());
         let (mut hi, mut size) = (lo, 0usize);
@@ -1004,6 +1010,16 @@ mod tests {
         std::fs::write(dir.path().join("originals").join(format!("{old}.exp")), "1").unwrap();
         let _ = Store::new(dir.path()).unwrap();
         assert!(store.get(&old, 1, 10).is_some(), "cleaned again within the hour");
+    }
+
+    #[test]
+    fn a_page_counts_the_lines_as_they_are_and_says_when_a_line_does_not_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let handle = store.put("one\ntwo\nthree\n").unwrap();
+        assert_eq!(store.get(&handle, 1, 200).unwrap(), "one\ntwo\nthree\n[lines 1-3 of 3]");
+        assert_eq!(store.get(&handle, 3, 1).unwrap(), "three\n[lines 3-3 of 3]");
+        assert_eq!(store.get(&handle, 9, 5).unwrap(), "[line 9 does not exist: the original has 3 lines]");
     }
 
     #[test]
