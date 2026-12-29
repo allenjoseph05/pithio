@@ -20,7 +20,6 @@
 - **One line that looks like a secret no longer stops a whole log from being shortened.** The line is shown as it is, with its
   number, and is still never stored.
 - **`pithio q`: `count note = ''` finds the blank cells of a CSV.**
-- **A list with many failed items counts them by status** instead of listing every item as a kind of its own.
 - **Setup and removal leave your files as they were.** Removing Kimi keeps the AGENTS.md block of other agents, no blank line
   or empty setting stays behind, and a second setup no longer makes a backup that already holds pithio. Aider's setup says
   how to load the file it writes. Oh My Pi has its own name in the savings log and can be paused on its own.
