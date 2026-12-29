@@ -3,8 +3,11 @@
 //! A pre-command hook can only rewrite the command line. pithio then re-runs the original command, unchanged, in the
 //! same shell the agent would have used, and shortens what it prints. That is only safe for commands that end on
 //! their own, print something meant to be read, and do not change the agent's shell (working directory, variables).
+//! Arguments that make a known program write, delete or run something else are refused in `shell_reads`.
 //! The rules below accept a command only when every part of it is known to be such a command; anything else keeps
 //! the agent's own execution.
+
+use crate::shell_reads::only_reads;
 
 /// How the agent runs a command, so the wrapped run behaves the same way.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -123,11 +126,132 @@ fn segments(command: &str, shell: Shell) -> Option<Vec<(String, bool)>> {
     Some(out.into_iter().map(|(s, p)| (s.trim().to_string(), p)).filter(|(s, _)| !s.is_empty()).collect())
 }
 
-fn words(segment: &str) -> Vec<String> {
-    segment.split_whitespace().map(|w| w.trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase()).collect()
+fn block_only_reads(block: &str) -> bool {
+    let inner = block[1..block.len() - 1].trim();
+    inner.starts_with("$_") && !inner.contains(|c| "(){}[]=;|&`@\n".contains(c))
+}
+
+fn word_break(c: Option<&char>) -> bool {
+    c.is_none_or(|c| c.is_whitespace() || ";|&".contains(*c))
+}
+
+fn words(segment: &str, shell: Shell) -> Option<Vec<String>> {
+    let ps = shell.powershell();
+    let escape = if ps { '`' } else { '\\' };
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    let mut quote = None::<char>;
+    let mut chars = segment.chars().peekable();
+    while let Some(c) = chars.next() {
+        if ps && "\u{2018}\u{2019}\u{201a}\u{201b}\u{201c}\u{201d}\u{201e}\u{2013}\u{2014}\u{2015}".contains(c) {
+            return None;
+        }
+        if quote == Some('\'') {
+            if c == '\'' {
+                quote = None;
+            } else {
+                cur.get_or_insert_default().push(c);
+            }
+            continue;
+        }
+        if c == escape {
+            let next = chars.next()?;
+            let kept = !ps && quote.is_some() && !"$`\"\\\n".contains(next);
+            let word = cur.get_or_insert_default();
+            if kept {
+                word.push(c);
+            }
+            if next != '\n' {
+                word.push(next);
+            }
+            continue;
+        }
+        if c == '$' {
+            let literal = chars.peek().is_none_or(|n| n.is_whitespace() || "\"|/)".contains(*n));
+            if !literal {
+                return None;
+            }
+        }
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                cur.get_or_insert_default().push(c);
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                cur.get_or_insert_default();
+            }
+            '{' if ps && cur.is_none() => {
+                let mut block = String::from(c);
+                let mut depth = 1;
+                while depth > 0 {
+                    let next = chars.next()?;
+                    depth += i32::from(next == '{') - i32::from(next == '}');
+                    block.push(next);
+                }
+                if !block_only_reads(&block) || !word_break(chars.peek()) {
+                    return None;
+                }
+                out.push(block);
+            }
+            '{' | '}' if !ps && cur.as_ref().is_some_and(|w| !w.is_empty() && !w.starts_with('-')) => {
+                cur.get_or_insert_default().push(c)
+            }
+            '{' | '}' | '(' | ')' => return None,
+            '#' | '@' if cur.is_none() => return None,
+            c if c.is_ascii_whitespace() => out.extend(cur.take()),
+            _ => cur.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    out.extend(cur);
+    Some(out)
+}
+
+fn trusted_location(word: &str, prog: &str) -> bool {
+    const INSTALLED: &[&str] = &["/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"];
+    const PROJECT: &[&str] = &[
+        "gradlew", "mvnw", "eslint", "jest", "tsc", "prettier", "vitest", "phpunit", "rspec", "pytest", "mypy", "ruff",
+        "python", "python3",
+    ];
+    !word.contains(['/', '\\'])
+        || PROJECT.contains(&prog)
+        || INSTALLED.iter().any(|dir| word.strip_prefix(dir).is_some_and(|rest| !rest.contains('/')))
+}
+
+fn without_merges(command: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = command;
+    while let Some(at) = rest.find('>') {
+        let head = &rest[..at];
+        let fd = head.len() - usize::from(head.ends_with(['1', '2']));
+        let (tail, null) = (&rest[at + 1..], ["/dev/null", "$null", " $null"]);
+        let len = if tail.starts_with("&1") || tail.starts_with("&2") {
+            2
+        } else if head.ends_with('2') {
+            null.iter().find(|n| tail.starts_with(**n))?.len()
+        } else {
+            return None;
+        };
+        if !word_break(tail[len..].chars().next().as_ref()) {
+            return None;
+        }
+        out.push_str(&head[..fd]);
+        rest = &tail[len..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 fn program(word: &str) -> String {
+    let word = word.to_ascii_lowercase();
+    let word = word.as_str();
     let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
     base.strip_suffix(".exe")
         .or_else(|| base.strip_suffix(".cmd"))
@@ -260,11 +384,20 @@ const FILTERS: &[&str] = &[
     "nl",
 ];
 fn endless(prog: &str, arg: &str) -> bool {
-    match arg {
-        "--watch" | "--watchall" | "-wait" | "--continuous" => true,
+    let cluster = arg.starts_with('-') && !arg.starts_with("--");
+    if cluster && prog == "tail" && arg.contains(['f', 'F']) {
+        return true;
+    }
+    let letters = cluster && arg[1..].bytes().all(|b| b.is_ascii_alphabetic());
+    let follows = matches!(prog, "docker" | "kubectl") && arg.contains('f') || prog == "kubectl" && arg.contains('w');
+    if letters && follows {
+        return true;
+    }
+    let arg = arg.to_ascii_lowercase();
+    match arg.split('=').next().unwrap_or("") {
+        "--watch" | "--watchall" | "--watch-only" | "-wait" | "--continuous" => true,
         "--follow" => prog != "git",
-        "-f" => matches!(prog, "tail" | "docker" | "kubectl"),
-        "-w" => matches!(prog, "tsc" | "kubectl"),
+        "-w" => prog == "tsc",
         "-t" | "run" | "bootrun" => matches!(prog, "gradle" | "gradlew"),
         "spring-boot:run" | "exec:java" | "jetty:run" | "quarkus:dev" => matches!(prog, "mvn" | "mvnw"),
         _ => false,
@@ -367,14 +500,19 @@ fn subcommand_ok(prog: &str, w: &[String]) -> bool {
             ) || (sub == "stash" && sub2 == "list")
         }
         "make" => !matches!(sub, "dev" | "serve" | "watch" | "run" | "start" | "up"),
-        "composer" => matches!(sub, "install" | "update" | "show" | "outdated" | "validate" | "test"),
-        "bundle" => {
-            matches!(sub, "install" | "list" | "outdated") || (sub == "exec" && matches!(sub2, "rspec" | "rake"))
-        }
+        "composer" => matches!(sub, "show" | "outdated" | "validate" | "test"),
+        "bundle" => matches!(sub, "list" | "outdated") || (sub == "exec" && sub2 == "rspec"),
         "swift" => matches!(sub, "build" | "test"),
         "cmake" => sub == "--build",
         _ => true,
     }
+}
+
+/// The programs a command starts, by name.
+pub fn programs(command: &str, shell: Shell) -> Vec<String> {
+    let merged = without_merges(command).unwrap_or_else(|| command.to_string());
+    let segments = segments(&merged, shell).unwrap_or_default();
+    segments.iter().filter_map(|(s, _)| words(s, shell)?.first().map(|w| program(w))).collect()
 }
 
 /// True when pithio may run this command for the agent, in `shell`, and shorten its output.
@@ -382,21 +520,16 @@ pub fn eligible(command: &str, shell: Shell) -> bool {
     if command.is_empty() || command.len() > MAX_COMMAND || command.contains("pithio") {
         return false;
     }
-    if !shell.powershell() && (command.contains('`') || command.contains("<(") || command.contains(">(")) {
+    if !shell.powershell() && command.contains('`') {
         return false;
     }
-    let merged = ["2>&1", "1>&2", ">&2", "2>/dev/null", "2>$null", "2> $null"]
-        .iter()
-        .fold(command.to_string(), |c, m| c.replace(m, ""));
-    if merged.contains('>') {
-        return false;
-    }
-    let Some(segs) = segments(command, shell) else { return false };
+    let Some(merged) = without_merges(command) else { return false };
+    let Some(segs) = segments(&merged, shell) else { return false };
     if segs.is_empty() {
         return false;
     }
     for (seg, piped) in &segs {
-        let w = words(seg);
+        let Some(w) = words(seg, shell) else { return false };
         let Some(first) = w.first() else { return false };
         if first.starts_with('$') || (first.contains('=') && !first.starts_with('-')) {
             return false;
@@ -406,7 +539,15 @@ pub fn eligible(command: &str, shell: Shell) -> bool {
             return false;
         }
         let allowed = READERS.contains(&prog.as_str()) || (*piped && FILTERS.contains(&prog.as_str()));
-        if !allowed || !subcommand_ok(&prog, &w) || w.iter().skip(1).any(|x| endless(&prog, x)) {
+        if matches!(prog.as_str(), "foreach-object" | "%") && !(w.len() == 2 && w[1].starts_with('{')) {
+            return false;
+        }
+        if !allowed
+            || !trusted_location(first, &prog)
+            || !subcommand_ok(&prog, &w)
+            || !only_reads(&prog, &w[1..])
+            || w.iter().skip(1).any(|x| endless(&prog, x))
+        {
             return false;
         }
     }
@@ -444,8 +585,39 @@ mod tests {
             "git diff; git status --short",
             "grep -f patterns.txt notes.md",
             "sed -n '1,80p' src/main.rs",
+            "Get-ChildItem | Where-Object { $_.Length -gt 100 }",
+            "Get-ChildItem | ForEach-Object { $_.Name }",
         ] {
             assert!(eligible(c, ps), "{c}");
+        }
+        for c in [
+            "git branch -a",
+            "git branch --merged main",
+            "git tag -l 'v1*'",
+            "git remote -v",
+            "git log --oneline --format='%h %s'",
+            "git diff main...HEAD -- src",
+            "gh api repos/a/b/issues --paginate",
+            "gh api -X GET repos/a/b",
+            "gh pr view 12 --json title",
+            "make -j4 test",
+            "make",
+            "mvn -q test",
+            "./gradlew :app:testDebugUnitTest --tests Foo",
+            "cargo fmt --check",
+            "ruff check src",
+            "prettier --check .",
+            "npx eslint src",
+            "awk -F, '{print $1}' a.csv",
+            "sort -k2 -n a.txt | uniq -c",
+            "grep -rn \"foo$\" src/*.{ts,tsx}",
+            "cmake --build build --target test -j 8",
+            "go test ./... 2>/dev/null",
+            "node_modules/.bin/eslint src",
+            "/usr/bin/grep x a.txt",
+            "rg -n 'a|b' src 2>&1 | head -5",
+        ] {
+            assert!(eligible(c, Shell::Bash), "{c}");
         }
         assert!(eligible("cargo test 2>&1 | tail -n 50 && git status", Shell::Bash));
         assert!(eligible("sed -n '1,80p' 'src/main.rs' | nl", Shell::BashLogin));
@@ -490,6 +662,100 @@ mod tests {
         for c in ["export X=1 && cargo test", "X=1 cargo test", "cargo test &", "cat $(ls) `id`", "cd /tmp && ls"] {
             assert!(!eligible(c, Shell::Bash), "{c}");
         }
+    }
+
+    #[test]
+    fn commands_that_write_delete_publish_or_run_others_are_not() {
+        for c in [
+            "echo \"$(rm -rf x)\"",
+            "echo $(rm x)",
+            "awk 'BEGIN{system(\"rm x\")}'",
+            "awk '{print | \"sh\"}' a",
+            "cat f | awk '{system($0)}'",
+            "fd -x rm",
+            "fd . --exec rm",
+            "gh api -X DELETE repos/a/b",
+            "gh api -XDELETE repos/a/b",
+            "gh api --method=PATCH repos/a/b",
+            "gh api repos/a/b/issues -f title=x",
+            "git branch -D main",
+            "git branch new-name",
+            "git tag -d v1",
+            "git tag v2",
+            "git remote remove origin",
+            "git remote set-url origin x",
+            "git reflog expire --expire=now --all",
+            "git log --output=x",
+            "git log --outp=x",
+            "git diff --ext-diff",
+            "git grep -O x",
+            "git branch \"-\"D main",
+            "git branch -{D,f} main",
+            "sed -i s/a/b/ f",
+            "sed -n p -i f",
+            "sed '-'i s/a/b/ f",
+            "sed '1e touch x' f",
+            "ls | sed 's/x/y/e'",
+            "sort -o x x",
+            "sort -uo x x",
+            "sort --out=x x",
+            "tree -o x",
+            "uniq a b",
+            "uniq a 5",
+            "xxd a b",
+            "yq -i '.a=1' f",
+            "rg --pre ./x a",
+            "prettier --write .",
+            "eslint --fix .",
+            "ruff format .",
+            "cargo fmt",
+            "cargo clippy --fix",
+            "npm audit fix --force",
+            "npm test -- -u",
+            "make deploy",
+            "make install",
+            "make test SHELL=./x",
+            "mvn deploy",
+            "mvn clean",
+            "gradle publish",
+            "./gradlew uploadArchives",
+            "composer update",
+            "go env -w A=b",
+            "go test -exec ./x",
+            "cmake --build . --target install",
+            "bundle exec rake db:drop",
+            "terraform plan -out=x",
+            "helm template a --output-dir x",
+            "./cat x",
+            "/tmp/grep x",
+            "grep x $FILES",
+            "ls # '\nrm x #'",
+            "ls 2>/dev/nullx",
+            "ls >&2x",
+            "tail -Fn 5 a",
+        ] {
+            assert!(!eligible(c, Shell::Bash), "{c}");
+        }
+        for c in [
+            "Get-Content (Remove-Item x)",
+            "Get-ChildItem | ForEach-Object { Remove-Item $_ }",
+            "Get-ChildItem | ForEach-Object { $_.Delete() }",
+            "Get-ChildItem | % Delete",
+            "Get-ChildItem | Where-Object { $_.Name = 'x' }",
+            "Write-Output \"$(Remove-Item x)\"",
+            "Get-ChildItem | Select-Object @{n='x';e={Remove-Item $_}}",
+            "git branch \u{201c}-D\u{201d} main",
+        ] {
+            assert!(!eligible(c, Shell::PowerShell), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_seen_next_to_a_dropped_error_stream() {
+        for c in ["gh pr view 12 2>$null", "gh pr view 12 2> $null", "gh pr view 12 2>&1"] {
+            assert_eq!(programs(c, Shell::PowerShell), ["gh"], "{c}");
+        }
+        assert_eq!(programs("git status 2>/dev/null; gh pr view 12", Shell::Bash), ["git", "gh"]);
     }
 
     #[test]
