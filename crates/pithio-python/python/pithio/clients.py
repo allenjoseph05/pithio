@@ -252,14 +252,33 @@ def _follow_up(kind: str, kw: dict, out: Any, answers: list, last: bool) -> dict
     return kw
 
 
+def _add_counts(total: Any, more: Any) -> None:
+    def get(x: Any, k: str) -> Any:
+        return x.get(k) if isinstance(x, dict) else getattr(x, k, None)
+
+    for k, v in (_dump(more) or {}).items():
+        have = get(total, k)
+        if isinstance(v, dict) and have is not None:
+            _add_counts(have, get(more, k))
+            continue
+        if isinstance(v, dict):
+            v = get(more, k)
+        elif isinstance(v, int) and not isinstance(v, bool):
+            v = (have or 0) + v
+        else:
+            continue
+        if isinstance(total, dict):
+            total[k] = v
+        else:
+            setattr(total, k, v)
+
+
 def _add_usage(out: Any, earlier: list) -> None:
     usage = getattr(out, "usage", None)
     if usage is None:
         return
     for e in earlier:
-        for k, v in (_dump(getattr(e, "usage", None)) or {}).items():
-            if isinstance(v, int) and not isinstance(v, bool):
-                setattr(usage, k, (getattr(usage, k, None) or 0) + v)
+        _add_counts(usage, getattr(e, "usage", None))
 
 
 def _resources(client: Any) -> list:

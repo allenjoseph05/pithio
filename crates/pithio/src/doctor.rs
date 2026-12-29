@@ -60,8 +60,24 @@ fn run(project: &Path) -> Report {
     claude_code(&mut r, project);
     other_agents(&mut r, project);
     codex_sandbox(&mut r);
+    settings_file(&mut r, &crate::cli::home().join("config.json"));
     self_test(&mut r);
     r
+}
+
+fn settings_file(r: &mut Report, path: &Path) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let text = String::from_utf8(bytes).unwrap_or_default();
+    match pithio_core::formats::json::loads(&text) {
+        Ok(v) if v.as_dict().is_some() => {}
+        _ => r.add(
+            Level::Fail,
+            format!(
+                "settings: {} is not valid JSON, so pithio ignores it and uses the default settings; correct or delete it",
+                path.display()
+            ),
+        ),
+    }
 }
 
 fn codex_sandbox(r: &mut Report) {
@@ -553,6 +569,24 @@ fn self_test(r: &mut Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_settings_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.json");
+        let failures = |text: Option<&str>| {
+            if let Some(text) = text {
+                std::fs::write(&file, text).unwrap();
+            }
+            let mut r = Report(Vec::new());
+            settings_file(&mut r, &file);
+            r.0.len()
+        };
+        assert_eq!(failures(None), 0);
+        assert_eq!(failures(Some(r#"{"settings": {"min_tokens": 300}}"#)), 0);
+        assert_eq!(failures(Some(r#"{"settings": {"min_tokens": 300}"#)), 1);
+        assert_eq!(failures(Some("[]")), 1);
+    }
 
     #[test]
     fn files_an_agent_left_in_the_sandbox_folder_are_named() {

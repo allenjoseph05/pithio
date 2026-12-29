@@ -285,11 +285,16 @@ function followUp(kind, body, out, answers, last) {
   return b;
 }
 
+function addCounts(total, more) {
+  for (const [k, v] of Object.entries(more ?? {})) {
+    if (Number.isInteger(v)) total[k] = (total[k] ?? 0) + v;
+    else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(total[k] ??= {}, v);
+  }
+}
+
 function addUsage(out, earlier) {
   if (!out?.usage) return;
-  for (const e of earlier) {
-    for (const [k, v] of Object.entries(e?.usage ?? {})) if (Number.isInteger(v)) out.usage[k] = (out.usage[k] ?? 0) + v;
-  }
+  for (const e of earlier) addCounts(out.usage, e?.usage);
 }
 
 function wrapOne(kind, res, o) {

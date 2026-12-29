@@ -143,7 +143,9 @@ fn list(store: &Store, records: &[Record]) -> i32 {
 fn one(store: &Store, records: &[Record], handle: &str, original: bool) -> i32 {
     let rec = records.iter().rev().find(|r| r.handle.as_deref() == Some(handle));
     let Some(text) = store.original_text(handle) else {
-        outln!("{handle}: not stored (expired after a day, forgotten, or not a pithio handle)");
+        let days = (store.retention_secs / 86400.0).round() as u64;
+        let kept = if days == 1 { "a day".to_string() } else { format!("{days} days") };
+        outln!("{handle}: not stored (expired after {kept}, forgotten, or not a pithio handle)");
         if let Some(r) = rec {
             outln!(
                 "it was {} from {} at {}: {} -> {} tokens",
