@@ -23,6 +23,8 @@ saving lasted one call, and the provider's prompt cache missed from that result 
 - Kept texts follow the retention time, the size limit and `pithio forget`. Use renews them. If the original a view
   refers to is gone, it is stored again from the request.
 - The savings log records a result once, when it is shortened. The call log counts the results sent again separately.
+  The dashboard shows them beside the tokens saved and never adds them to it: most of those tokens would have been
+  cache reads, which cost a fraction of new input.
 
 ## Consequences
 Outputs that look like they hold a secret now pass whole through the proxy; some were shortened for one call before. A

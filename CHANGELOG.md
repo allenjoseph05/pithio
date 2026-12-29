@@ -27,6 +27,10 @@
 - **Commands say what is wrong.** `pithio more` refuses a line number it cannot read and says when a line does not exist,
   `pithio grep -i TEXT` no longer searches for "-i", `pithio doctor` names a damaged `config.json`, and line counts no longer
   include an empty last line. Without HOME, pithio asks the system for your home folder instead of using the current one.
+- **The dashboard shows what the proxy saves on later calls.** `pithio proxy --shrink` keeps a result short in every call, but
+  only the first one was visible. The tokens saved when it is sent again now appear under "Tokens saved", counted apart.
+- **Savings of the MCP gateway no longer go missing with `PITHIO_HOME`.** Without a `store_dir` in its config the gateway
+  always used `~/.pithio`, which the dashboard then did not read.
 
 ## 0.1.10 (2026-12-24)
 
