@@ -365,10 +365,7 @@ fn claude_probe(line: &str) -> Result<(), String> {
 }
 
 fn claude_code(r: &mut Report, project: &Path) {
-    let user =
-        PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()))
-            .join(".claude")
-            .join("settings.json");
+    let user = pithio_core::store::user_home().join(".claude").join("settings.json");
     let mut found = false;
     for (scope, path) in [("user", user), ("project", project.join(".claude").join("settings.json"))] {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
@@ -440,7 +437,7 @@ fn other_agents(r: &mut Report, project: &Path) {
         for (scope, path) in agent_scopes(s, &home, project) {
             let marked = |t: &str| {
                 if s.via == Via::Rules {
-                    t.contains("pithio:begin") || path.ends_with("pithio.md")
+                    crate::plugins::block_names(t, s.id) || path.ends_with("pithio.md")
                 } else {
                     t.contains("pithio")
                 }

@@ -94,7 +94,7 @@ impl Places {
     /// The places on this computer, as the agents' own settings give them.
     pub fn of_this_computer() -> Places {
         let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let home = var("USERPROFILE").or_else(|| var("HOME")).unwrap_or_else(|| ".".into());
+        let home = crate::store::user_home();
         let codex = var("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
         let data = var("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share"));
         let claude = match var("CLAUDE_CONFIG_DIR") {

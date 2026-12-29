@@ -108,11 +108,29 @@ pub(crate) fn remove_root(text: &str, path: &str) -> Option<String> {
         let hit = (a + 1..b).find(|&i| strings(strip_comment(&lines[i])).iter().any(|s| same_path(s, path)))?;
         lines.remove(hit);
     }
+    drop_empty_roots(&mut lines);
     let mut out = lines.join(nl);
-    if text.ends_with('\n') {
+    if text.ends_with('\n') && !out.is_empty() {
         out.push_str(nl);
     }
     Some(out)
+}
+
+fn drop_empty_roots(lines: &mut Vec<String>) {
+    let view: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let Some((start, end)) = section(&view) else { return };
+    let Some((a, b)) = array(&view, start, end) else { return };
+    let inside: String = view[a..=b].concat().split_whitespace().collect();
+    if inside != format!("{KEY}=[]") {
+        return;
+    }
+    let alone = (start + 1..end).filter(|i| !(a..=b).contains(i)).all(|i| view[i].trim().is_empty());
+    if !alone {
+        lines.drain(a..=b);
+        return;
+    }
+    let from = if start > 0 && view[start - 1].trim().is_empty() { start - 1 } else { start };
+    lines.drain(from..=b);
 }
 
 pub(crate) fn grant(home: &Path) -> Option<String> {
@@ -144,7 +162,8 @@ pub(crate) fn revoke(home: &Path) -> Option<String> {
     let text = std::fs::read_to_string(&config).ok()?;
     let path = folder().display().to_string();
     let new = remove_root(&text, &path)?;
-    Some(match write(&config, &new) {
+    let done = if new.is_empty() { std::fs::remove_file(&config) } else { write(&config, &new) };
+    Some(match done {
         Ok(()) => format!("  removed  Codex: its sandbox may no longer write {path} ({})", config.display()),
         Err(e) => format!("  warn  Codex: could not update {}: {e}", config.display()),
     })
@@ -303,7 +322,8 @@ mod tests {
         assert!(out.ends_with(&format!("[sandbox_workspace_write]\r\nwritable_roots = ['{p}']\r\n")));
         assert!(has_root(&out, &p));
         assert_eq!(add_root(&out, &p).unwrap(), None);
-        assert_eq!(remove_root(&out, &p).map(|t| has_root(&t, &p)), Some(false));
+        assert_eq!(remove_root(&out, &p).as_deref(), Some(text));
+        assert_eq!(remove_root(&add_root("", &p).unwrap().unwrap(), &p).as_deref(), Some(""));
     }
 
     #[test]
@@ -332,6 +352,7 @@ mod tests {
             add_root(no_key, p).unwrap().unwrap(),
             "[sandbox_workspace_write]\nwritable_roots = ['/home/a/.pithio/sandbox']\nnetwork_access = false\n"
         );
+        assert_eq!(remove_root(&add_root(no_key, p).unwrap().unwrap(), p).as_deref(), Some(no_key));
     }
 
     #[test]
