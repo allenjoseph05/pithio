@@ -67,7 +67,16 @@ echo "Installed $("$dest/pithio" --version) to $dest/pithio"
 
 case ":$PATH:" in
   *":$dest:"*) ;;
-  *) echo "Add $dest to your PATH, for example: echo 'export PATH=\"$dest:\$PATH\"' >> ~/.profile" ;;
+  *)
+    case "${SHELL##*/}" in
+      zsh) path_hint="echo 'export PATH=\"$dest:\$PATH\"' >> ~/.zshrc"; path_next="open a new terminal, or run: source ~/.zshrc" ;;
+      bash) path_hint="echo 'export PATH=\"$dest:\$PATH\"' >> ~/.bashrc"; path_next="open a new terminal, or run: source ~/.bashrc" ;;
+      fish) path_hint="fish_add_path $dest"; path_next="open a new terminal" ;;
+      *) path_hint="echo 'export PATH=\"$dest:\$PATH\"' >> ~/.profile"; path_next="open a new terminal, or run: . ~/.profile" ;;
+    esac
+    echo "Add $dest to your PATH: $path_hint"
+    echo "Then $path_next."
+    ;;
 esac
 
 first="$(command -v pithio 2>/dev/null || true)"
