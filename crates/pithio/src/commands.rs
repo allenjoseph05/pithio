@@ -66,7 +66,7 @@ fn closest(word: &str) -> Option<&'static str> {
         .map(|command| (distance(&word, command), *command))
         .filter(|(edits, _)| *edits <= allowed && *edits < length)
         .min_by_key(|(edits, _)| *edits)
-        .map(|(_, command)| command)
+        .map(|(_, command)| if command == "uninstall" { "remove" } else { command })
 }
 
 fn distance(a: &str, b: &str) -> usize {
@@ -108,7 +108,7 @@ mod tests {
             ("satus", "status"),
             ("dashbaord", "dashboard"),
             ("dahsbord", "dashboard"),
-            ("unistall", "uninstall"),
+            ("unistall", "remove"),
             ("porxy", "proxy"),
             ("mroe", "more"),
             ("gan", "gain"),
