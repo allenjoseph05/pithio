@@ -3,6 +3,7 @@
 //! shorten file reads, searches and web pages as well as shell output.
 
 use crate::cli;
+use pithio_core::store::user_home;
 use std::path::{Path, PathBuf};
 
 const PI_EXTENSION: &str = r#"// pithio: shortens long tool results before the model reads them; the full output stays on this machine and the
@@ -130,22 +131,44 @@ pub const RULES_FILES: &[(&str, &str)] = &[
     ("agents-md", "AGENTS.md"),
 ];
 
+/// Aider reads no rules file by itself, so its setup ends with a step for the user.
+pub const AIDER_STEP: &str =
+    "Aider does not load this file by itself: start it with `aider --read CONVENTIONS.md`, or add the line `read: CONVENTIONS.md` to .aider.conf.yml";
+
 const BEGIN: &str = "<!-- pithio:begin -->";
 const END: &str = "<!-- pithio:end -->";
+const FOR: &str = "<!-- pithio:for ";
 
-fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()))
+fn shares_its_file(agent: &str) -> bool {
+    let file = RULES_FILES.iter().find(|(name, _)| *name == agent).map(|(_, file)| file);
+    RULES_FILES.iter().filter(|(_, other)| Some(other) == file).count() > 1
+}
+
+fn block_agents(text: &str) -> Vec<String> {
+    let block = text.find(BEGIN).map_or("", |at| &text[at..]);
+    let block = block.split(END).next().unwrap_or("");
+    let names = block.split_once(FOR).and_then(|(_, rest)| rest.split_once(" -->")).map_or("", |(names, _)| names);
+    names.split(' ').filter(|name| !name.is_empty()).map(str::to_string).collect()
+}
+
+pub(crate) fn block_names(text: &str, agent: &str) -> bool {
+    let named = block_agents(text);
+    text.contains(BEGIN) && (named.is_empty() || named.iter().any(|name| name == agent))
+}
+
+fn named_block(agents: &[String], body: &str) -> String {
+    body.replacen(BEGIN, &format!("{BEGIN}\n{FOR}{} -->", agents.join(" ")), 1)
 }
 
 fn target(agent: &str, project: Option<&Path>) -> Option<(PathBuf, bool)> {
     match (agent, project) {
-        ("pi", None) => Some((home_dir().join(".pi").join("agent").join("extensions").join("pithio.ts"), true)),
+        ("pi", None) => Some((user_home().join(".pi").join("agent").join("extensions").join("pithio.ts"), true)),
         ("pi", Some(p)) => Some((p.join(".pi").join("extensions").join("pithio.ts"), true)),
-        ("omp", None) => Some((home_dir().join(".omp").join("agent").join("extensions").join("pithio.ts"), true)),
+        ("omp", None) => Some((user_home().join(".omp").join("agent").join("extensions").join("pithio.ts"), true)),
         ("omp", Some(p)) => Some((p.join(".omp").join("extensions").join("pithio.ts"), true)),
-        ("hermes", _) => Some((home_dir().join(".hermes").join("plugins").join("pithio").join("__init__.py"), true)),
+        ("hermes", _) => Some((user_home().join(".hermes").join("plugins").join("pithio").join("__init__.py"), true)),
         ("opencode", None) => {
-            Some((home_dir().join(".config").join("opencode").join("plugins").join("pithio.js"), true))
+            Some((user_home().join(".config").join("opencode").join("plugins").join("pithio.js"), true))
         }
         ("opencode", Some(p)) => Some((p.join(".opencode").join("plugins").join("pithio.js"), true)),
         (a, p) => RULES_FILES.iter().find(|(n, _)| *n == a).map(|(_, rel)| {
@@ -179,7 +202,7 @@ fn content(agent: &str) -> String {
     if agent == "pi" || agent == "omp" {
         return PI_EXTENSION
             .replace("__PITHIO__", &serde_json::to_string(&exe).unwrap())
-            .replace("__AGENT__", &serde_json::to_string("pi").unwrap());
+            .replace("__AGENT__", &serde_json::to_string(agent).unwrap());
     }
     let terse = if cli::terse_on() { format!("- {}\n", cli::TERSE) } else { String::new() };
     format!("{BEGIN}\n{}{terse}{END}\n", cli::RULES)
@@ -218,7 +241,14 @@ pub fn path_for(agent: &str, project: Option<&Path>) -> Option<PathBuf> {
 pub fn install_at(agent: &str, project: Option<&Path>) -> Result<PathBuf, String> {
     let project = scope(agent, project);
     let (path, whole) = target(agent, project.as_deref()).ok_or_else(|| format!("unknown agent {agent}"))?;
-    let body = content(agent);
+    let mut body = content(agent);
+    if shares_its_file(agent) {
+        let mut agents = std::fs::read_to_string(&path).map(|old| block_agents(&old)).unwrap_or_default();
+        if !agents.iter().any(|name| name == agent) {
+            agents.push(agent.to_string());
+        }
+        body = named_block(&agents, &body);
+    }
     let new = match (std::fs::read_to_string(&path).ok(), whole) {
         (Some(old), false) => replace_block(&old, &body),
         _ => body,
@@ -237,7 +267,7 @@ fn ours(agent: &str, project: Option<&Path>) -> Option<(PathBuf, bool, String)> 
     let project = scope(agent, project);
     let (path, whole) = target(agent, project.as_deref())?;
     let old = std::fs::read_to_string(&path).ok()?;
-    let mine = if whole { old.contains("pithio") } else { old.contains(BEGIN) };
+    let mine = if whole { old.contains("pithio") } else { block_names(&old, agent) };
     mine.then_some((path, whole, old))
 }
 
@@ -249,7 +279,12 @@ pub fn remove_at(agent: &str, project: Option<&Path>) -> Result<Option<PathBuf>,
     } else if whole {
         std::fs::remove_file(&path)
     } else {
-        let kept = replace_block(&old, "");
+        let others: Vec<String> = block_agents(&old).into_iter().filter(|name| name != agent).collect();
+        let kept = if others.is_empty() {
+            without_block(&old)
+        } else {
+            replace_block(&old, &named_block(&others, &content(agent)))
+        };
         if kept.trim().is_empty() {
             std::fs::remove_file(&path)
         } else {
@@ -298,6 +333,8 @@ pub fn init(args: &[&str]) -> i32 {
     }
     let next = if is_plugin(&agent) {
         format!("Restart {agent} (or run /reload) to load it.")
+    } else if agent == "aider" {
+        format!("{AIDER_STEP}.")
     } else {
         format!("{agent} reads it in new sessions.")
     };
@@ -311,6 +348,15 @@ fn replace_block(old: &str, block: &str) -> String {
             format!("{}{block}{}", &old[..a], old[b + END.len()..].trim_start_matches(['\r', '\n']))
         }
         _ => format!("{}{}\n{block}", old, if old.ends_with('\n') || old.is_empty() { "" } else { "\n" }),
+    }
+}
+
+fn without_block(old: &str) -> String {
+    let kept = replace_block(old, "");
+    let at_the_end = old.find(END).is_some_and(|b| old[b + END.len()..].trim().is_empty());
+    match kept.strip_suffix('\n') {
+        Some(rest) if at_the_end && rest.ends_with('\n') => rest.to_string(),
+        _ => kept,
     }
 }
 
@@ -364,11 +410,33 @@ mod tests {
         let t = std::fs::read_to_string(&file).unwrap();
         assert!(t.starts_with("# Our conventions") && t.matches(BEGIN).count() == 1 && t.contains("pithio run"));
         assert_eq!(uninstall(&["--agent", "aider", "--project", &p, "--write"]), 0);
-        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "# Our conventions\n\nUse tabs.");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Our conventions\n\nUse tabs.\n");
         assert_eq!(init(&["--agent", "cline", "--project", &p, "--write"]), 0);
         assert!(dir.path().join(".clinerules").join("pithio.md").exists());
         assert_eq!(uninstall(&["--agent", "cline", "--project", &p, "--write"]), 0);
         assert!(!dir.path().join(".clinerules").join("pithio.md").exists());
+    }
+
+    #[test]
+    fn two_agents_that_share_a_rules_file_are_removed_one_by_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Some(dir.path());
+        let file = dir.path().join("AGENTS.md");
+        std::fs::write(&file, "# Ours\n").unwrap();
+        install_at("kimi", project).unwrap();
+        assert!(ours("agents-md", project).is_none());
+        install_at("agents-md", project).unwrap();
+        install_at("kimi", project).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap().matches(BEGIN).count(), 1);
+        assert!(remove_at("kimi", project).unwrap().is_some());
+        assert!(remove_at("kimi", project).unwrap().is_none());
+        let left = std::fs::read_to_string(&file).unwrap();
+        assert!(left.contains("pithio run") && block_names(&left, "agents-md") && !block_names(&left, "kimi"));
+        assert!(remove_at("agents-md", project).unwrap().is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Ours\n");
+        std::fs::write(&file, format!("# Ours\n\n{}", content("kimi"))).unwrap();
+        assert!(remove_at("kimi", project).unwrap().is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Ours\n");
     }
 
     #[test]

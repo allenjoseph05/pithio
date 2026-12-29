@@ -240,8 +240,7 @@ pub(crate) fn projects_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CLAUDE_CONFIG_DIR") {
         return PathBuf::from(d).join("projects");
     }
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".claude").join("projects")
+    pithio_core::store::user_home().join(".claude").join("projects")
 }
 
 pub(crate) fn jsonl_files(dir: &Path, out: &mut Vec<PathBuf>) {

@@ -40,6 +40,7 @@ fn every_agent_hook_and_plugin_works_the_way_its_agent_runs_it() {
         "devin",
         "vibe",
         "pi",
+        "omp",
         "opencode",
         "hermes",
         "antigravity",

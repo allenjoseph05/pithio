@@ -24,6 +24,7 @@ pub const APPS: &[&str] = &[
     "devin",
     "vibe",
     "pi",
+    "omp",
     "opencode",
     "hermes",
     "antigravity",
@@ -775,7 +776,7 @@ pub fn claude_install(target: &Path) -> Result<Option<PathBuf>, String> {
         }
     }
     let mut backup_written = None;
-    if let Some(text) = &existing {
+    if let Some(text) = existing.as_deref().filter(|text| matches!(claude_without(text, target), Ok(None))) {
         let backup = target.with_file_name("settings.json.pithio-backup");
         if !backup.exists() {
             std::fs::write(&backup, text).map_err(|_| "cannot write backup".to_string())?;
@@ -819,6 +820,14 @@ fn claude_without(text: &str, target: &Path) -> Result<Option<String>, String> {
             })
         });
         removed += had - list.len();
+        if had > 0 && list.is_empty() {
+            if let Some(permissions) = cfg.get_mut("permissions").and_then(|p| p.as_object_mut()) {
+                permissions.remove("allow");
+                if permissions.is_empty() {
+                    cfg.as_object_mut().map(|o| o.remove("permissions"));
+                }
+            }
+        }
     }
     Ok((removed > 0).then(|| format!("{bom}{}", serde_json::to_string_pretty(&cfg).unwrap())))
 }
@@ -887,11 +896,7 @@ pub fn is_pithio_hook(h: &serde_json::Value) -> bool {
 pub fn claude_settings(args: &[&str]) -> PathBuf {
     match args.iter().position(|a| *a == "--project").and_then(|i| args.get(i + 1)) {
         Some(p) => PathBuf::from(p).join(".claude").join("settings.json"),
-        None => PathBuf::from(
-            std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into()),
-        )
-        .join(".claude")
-        .join("settings.json"),
+        None => pithio_core::store::user_home().join(".claude").join("settings.json"),
     }
 }
 
@@ -1366,6 +1371,21 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(dir.path().join(".claude").join("settings.json")).unwrap())
                 .unwrap();
         assert_eq!(after, serde_json::from_str::<serde_json::Value>(original).unwrap());
+    }
+
+    #[test]
+    fn setup_twice_backs_up_nothing_of_pithios_and_removal_leaves_no_empty_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let backup = dir.path().join("settings.json.pithio-backup");
+        assert_eq!(claude_install(&file), Ok(None));
+        assert_eq!(claude_install(&file), Ok(None));
+        assert!(!backup.exists());
+        claude_remove(&file).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+        std::fs::write(&file, r#"{"model":"opus"}"#).unwrap();
+        assert_eq!(claude_install(&file), Ok(Some(backup.clone())));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), r#"{"model":"opus"}"#);
     }
 
     #[test]
