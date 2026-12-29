@@ -3,6 +3,7 @@
 
 mod antigravity;
 mod cli;
+mod codex_rules;
 mod codex_sandbox;
 mod codex_script;
 mod commands;
@@ -23,6 +24,7 @@ mod remote;
 mod run;
 mod setup;
 mod shell_hook;
+mod shell_reads;
 mod shell_wrap;
 mod trust;
 
