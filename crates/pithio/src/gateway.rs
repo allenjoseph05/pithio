@@ -358,8 +358,22 @@ pub struct Gateway {
     docs: ToolDocs,
 }
 
+const NAME_MAX: usize = 64;
+
+fn marked_name(server: &str, tool: &str) -> String {
+    let full = format!("{server}__{tool}");
+    let mark = &Store::handle(&format!("{server}\n{tool}"))[..8];
+    let start: String = full.chars().take(NAME_MAX - mark.len() - 1).collect();
+    format!("{start}_{mark}")
+}
+
 fn exposed_name(server: &str, tool: &str) -> String {
-    format!("{server}__{tool}").chars().take(64).collect()
+    let full = format!("{server}__{tool}");
+    if full.chars().count() <= NAME_MAX {
+        full
+    } else {
+        marked_name(server, tool)
+    }
 }
 
 fn with_focus(schema: Option<&Value>) -> Value {
@@ -467,7 +481,10 @@ impl Gateway {
                 Ok((up, tools)) => {
                     for t in tools {
                         let tname = t.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                        let ename = exposed_name(&name, &tname);
+                        let mut ename = exposed_name(&name, &tname);
+                        if self.routes.get(&ename).is_some_and(|r| r.server != name) {
+                            ename = marked_name(&name, &tname);
+                        }
                         let has_focus = t
                             .get("inputSchema")
                             .and_then(|s| s.get("properties"))
@@ -555,8 +572,11 @@ impl Gateway {
         let handle = args.get("handle").map(to_text).unwrap_or_default();
         let path = args.get("path").and_then(Value::as_str);
         if let Some(sql) = args.get("sql") {
-            if ["query", "record", "item", "path", "start_line", "max_lines"].iter().any(|k| args.contains_key(*k)) {
-                return text_result("sql cannot be combined with query, record, item or line paging", true);
+            if ["about", "query", "record", "item", "path", "start_line", "max_lines"]
+                .iter()
+                .any(|k| args.contains_key(*k))
+            {
+                return text_result("sql cannot be combined with about, query, record, item or line paging", true);
             }
             let Some(sql) = sql.as_str() else { return text_result("sql must be a string", true) };
             return match self.store.query(&handle, sql) {
@@ -568,9 +588,13 @@ impl Gateway {
             };
         }
         if let Some(about) = args.get("about") {
-            let found = match about.as_str() {
-                Some(q) => self.store.about(&handle, q),
-                None => Err("about must be a string".into()),
+            let found = if ["query", "record", "item", "path"].iter().any(|k| args.contains_key(*k)) {
+                Err("about cannot be combined with query, record or item".into())
+            } else {
+                match about.as_str() {
+                    Some(q) => self.store.about(&handle, q),
+                    None => Err("about must be a string".into()),
+                }
             };
             return match found {
                 Ok(text) => {
@@ -970,6 +994,33 @@ mod tests {
                            "u": {"anyOf": [{"type": "string"}, {"type": "null"}]}},
             "required": ["description"], "additionalProperties": false})
         );
+    }
+
+    #[test]
+    fn long_tool_names_stay_apart_and_short_ones_unchanged() {
+        assert_eq!(exposed_name("gh", "list_issues"), "gh__list_issues");
+        let exact = "x".repeat(NAME_MAX - 4);
+        assert_eq!(exposed_name("gh", &exact), format!("gh__{exact}"));
+        let long = "a_very_long_tool_name_".repeat(4);
+        let (create, delete) =
+            (exposed_name("gh", &format!("{long}create")), exposed_name("gh", &format!("{long}delete")));
+        assert_ne!(create, delete);
+        assert!(create.len() == NAME_MAX && delete.len() == NAME_MAX, "{create} {delete}");
+        assert_eq!(create, exposed_name("gh", &format!("{long}create")));
+        assert_eq!(exposed_name("a__b", "c"), exposed_name("a", "b__c"));
+        assert_ne!(marked_name("a__b", "c"), marked_name("a", "b__c"));
+    }
+
+    #[test]
+    fn a_recovery_call_with_two_questions_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = json!({"store_dir": dir.path()});
+        let gateway = Gateway::new(cfg.as_object().unwrap(), &cfg.to_string()).unwrap();
+        for extra in ["query", "record", "item", "path", "sql"] {
+            let args = json!({"handle": "0123456789abcdef", "about": "x", extra: "1"});
+            let reply = gateway.more(args.as_object().unwrap());
+            assert!(reply.to_string().contains("cannot be combined"), "{extra}: {reply}");
+        }
     }
 
     #[test]
