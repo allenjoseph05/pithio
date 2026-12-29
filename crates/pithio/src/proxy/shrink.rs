@@ -244,6 +244,27 @@ fn rewrite(
     rewrite_targets(body, &targets, store, compress, false)
 }
 
+fn shorten(
+    text: &str,
+    compress: impl Fn(&str) -> Option<pipeline::Outcome>,
+    any_level: bool,
+) -> Option<(String, pipeline::Outcome)> {
+    if sensitive(text).is_some() {
+        return None;
+    }
+    let out = compress(text)?;
+    if out.tokens_out >= out.tokens_in {
+        return None;
+    }
+    let view = if any_level {
+        out.text.clone()
+    } else {
+        approved_level(&out)?;
+        out.text.replace("pithio_more(handle='unstored')", "no copy kept")
+    };
+    (ntok(&view) < out.tokens_in).then_some((view, out))
+}
+
 fn rewrite_targets(
     body: &[u8],
     targets: &[Target],
@@ -260,39 +281,26 @@ fn rewrite_targets(
         }
         let start = raw.get().as_ptr() as usize - body.as_ptr() as usize;
         let end = start + raw.get().len();
-        if let Some(view) = store.kept_view(call, *part, &text) {
-            spans.push((start, end, serde_json::to_string(&view).ok()?));
+        let before = store.kept_view(call, *part, &text);
+        if !newest {
+            if let Some(view) = before {
+                spans.push((start, end, serde_json::to_string(&view).ok()?));
+                savings.replayed.push((text, view));
+            }
+            continue;
+        }
+        let shortened = shorten(&text, &compress, any_level)
+            .and_then(|(view, out)| Some((store.keep_view(call, *part, &text, &view).ok()?, out)));
+        let Some((view, out)) = shortened else {
+            store.drop_view(call, *part, &text);
+            continue;
+        };
+        spans.push((start, end, serde_json::to_string(&view).ok()?));
+        if before.as_ref() == Some(&view) {
             savings.replayed.push((text, view));
             continue;
         }
-        if !newest || sensitive(&text).is_some() {
-            continue;
-        }
-        let Some(out) = compress(&text) else { continue };
-        if out.tokens_out >= out.tokens_in {
-            continue;
-        }
-        let view = if any_level {
-            out.text.clone()
-        } else {
-            let Some(_) = approved_level(&out) else { continue };
-            let marker = "pithio_more(handle='unstored')";
-            let mut view = out.text.clone();
-            while let Some(pos) = view.rfind(marker) {
-                view.replace_range(pos..pos + marker.len(), "no copy kept");
-            }
-            view
-        };
         let saved = out.tokens_in.saturating_sub(ntok(&view));
-        if saved == 0 {
-            continue;
-        }
-        let Ok(kept) = store.keep_view(call, *part, &text, &view) else { continue };
-        spans.push((start, end, serde_json::to_string(&kept).ok()?));
-        if kept != view {
-            savings.replayed.push((text, kept));
-            continue;
-        }
         match approved_level(&out) {
             Some(1) => savings.level1 += saved,
             Some(2) => savings.level2 += saved,
@@ -542,6 +550,80 @@ mod tests {
             assert_eq!(last[..4], first, "{format:?}: after a restart");
             assert_ne!(last[5], first[0], "{format:?}: a new call is shortened for the new question");
             assert_eq!((saved.items.len(), saved.replayed.len()), (1, 3), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn the_newest_result_is_shortened_for_its_own_question_when_a_call_id_is_used_again() {
+        let doc = prose();
+        let paragraph = doc.split("\n\n").nth(57).unwrap();
+        let words: Vec<&str> = paragraph.split(' ').take(5).collect();
+        for format in FORMATS {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path()).unwrap();
+            let ask = |question: &str, id: &str| {
+                std::iter::once(says("user", question)).chain(turn(format, &[(id, &doc)])).collect::<Vec<_>>()
+            };
+            let old = ask("what did the reranked whole-chunk baseline show", "functions.bash:0");
+            let (first, _) = call(format, "bash", &old, &store);
+            assert!(!first[0].contains(paragraph), "{format:?}");
+            let mut new = ask(&words.join(" "), "functions.bash:0");
+            let (second, saved) = call(format, "bash", &new, &store);
+            assert!(second[0].contains(paragraph), "{format:?}: {}", second[0]);
+            assert_eq!((saved.items.len(), saved.replayed.len()), (1, 0), "{format:?}");
+            let (again, saved) = call(format, "bash", &new, &store);
+            assert_eq!((&again, saved.items.len(), saved.replayed.len()), (&second, 0, 1), "{format:?}");
+            new.extend(turn(format, &[("functions.bash:1", "short")]));
+            assert_eq!(call(format, "bash", &new, &store).0[0], second[0], "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_newest_result_sent_whole_stays_whole_although_its_call_id_had_a_kept_text() {
+        let doc = prose();
+        for format in FORMATS {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path()).unwrap();
+            let mut history = turn(format, &[("a", &doc)]);
+            assert!(call(format, "bash", &history, &store).0[0].contains("NOTE level 3"), "{format:?}");
+            assert_eq!(call(format, "read_file", &history, &store).0[0], doc, "{format:?}");
+            history.extend(turn(format, &[("b", "short")]));
+            assert_eq!(call(format, "read_file", &history, &store).0[0], doc, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_request_without_a_shell_still_carries_the_focused_text_of_earlier_results() {
+        let doc = prose();
+        for format in FORMATS {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path()).unwrap();
+            let mut history = turn(format, &[("a", &doc)]);
+            let (first, _) = call(format, "bash", &history, &store);
+            assert!(first[0].contains("NOTE level 3"), "{format:?}");
+            history.push(says("user", "summarise the conversation"));
+            assert_eq!(call(format, "read_file", &history, &store).0, first, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_kept_file_never_gives_an_empty_result() {
+        let doc = prose();
+        for format in FORMATS {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path()).unwrap();
+            let mut history = turn(format, &[("a", &doc)]);
+            let (first, _) = call(format, "bash", &history, &store);
+            let empty_the_files = || {
+                for file in std::fs::read_dir(store.dir.join("views")).unwrap().flatten() {
+                    std::fs::write(file.path(), "").unwrap();
+                }
+            };
+            empty_the_files();
+            assert_eq!(call(format, "bash", &history, &store).0, first, "{format:?}: the newest is kept again");
+            empty_the_files();
+            history.extend(turn(format, &[("b", "short")]));
+            assert_eq!(call(format, "bash", &history, &store).0[0], doc, "{format:?}: an older one is sent whole");
         }
     }
 

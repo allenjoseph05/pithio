@@ -11,8 +11,9 @@ saving lasted one call, and the provider's prompt cache missed from that result 
 ## Decision
 - The text sent in place of a result is kept in `originals/views`, named by the original's handle and a hash of the tool
   call id and the number of the text part. Every later request with that call and that original gets the kept text.
-- It is never computed again: a focused view depends on the user's last question, and a new version of pithio may word a
-  view differently.
+- An older result is never computed again: a focused view depends on the user's last question, and a new version of
+  pithio may word a view differently. The newest result is shortened for the question asked now, even if a text is kept
+  for its call id: some models use the same ids in every conversation. If it is sent whole, that kept text is removed.
 - A result without a kept text is shortened only while it is the newest. An older one was sent whole before, and
   changing it now would cause the cache miss this avoids.
 - A result is shortened only if its text can be kept. If writing fails, or the original or the view looks like it holds
@@ -26,4 +27,8 @@ saving lasted one call, and the provider's prompt cache missed from that result 
 ## Consequences
 Outputs that look like they hold a secret now pass whole through the proxy; some were shortened for one call before. A
 conversation left idle for longer than the retention time, or continued after `pithio forget`, sends its older results
-whole again.
+whole again. That can be more than the model accepts; start a new conversation then.
+
+A request that offers no shell tool, such as one for a summary, still carries the focused views of earlier results,
+although the model cannot fetch what they leave out. This is an exception to [0001](0001-contract-levels.md): sending
+those results whole could go over the model's limit.

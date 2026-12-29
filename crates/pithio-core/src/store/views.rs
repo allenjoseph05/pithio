@@ -46,8 +46,8 @@ pub(super) fn files(store_dir: &Path) -> Vec<ViewFile> {
 
 impl Store {
     /// Keep the text about to be sent in place of `original`, the text part number `part` of the result of tool call
-    /// `call`, and return the text to send: `view`, or the one another request kept first. On an error (nothing can be
-    /// written, or either text looks like it holds a secret) the original must be sent.
+    /// `call`, and return it. It replaces a text kept earlier for the same place. On an error (nothing can be written,
+    /// or either text looks like it holds a secret) the original must be sent.
     pub fn keep_view(&self, call: &str, part: usize, original: &str, view: &str) -> std::io::Result<String> {
         if !self.keep || view.is_empty() || sensitive(original).is_some() || sensitive(view).is_some() {
             return Err(Error::new(ErrorKind::InvalidInput, "this view is not kept"));
@@ -57,10 +57,15 @@ impl Store {
         let path = dir.join(name(call, part, &Store::handle(original)));
         let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
         tmp.write_all(view.as_bytes())?;
-        match tmp.persist_noclobber(&path) {
-            Ok(_) => Ok(view.to_string()),
-            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => std::fs::read_to_string(&path),
-            Err(e) => Err(e.error),
+        tmp.persist(&path).map_err(|e| e.error)?;
+        Ok(view.to_string())
+    }
+
+    /// Remove the text kept for this place, because the original is sent there now.
+    pub fn drop_view(&self, call: &str, part: usize, original: &str) {
+        let file = name(call, part, &Store::handle(original));
+        for dir in std::iter::once(&self.dir).chain(&self.also) {
+            let _ = std::fs::remove_file(dir.join(FOLDER).join(&file));
         }
     }
 
@@ -115,16 +120,18 @@ mod tests {
     }
 
     #[test]
-    fn a_view_belongs_to_one_call_one_part_and_one_original_and_the_first_one_stays() {
+    fn a_view_belongs_to_one_call_one_part_and_one_original_and_the_last_one_stays() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path()).unwrap();
         assert_eq!(store.keep_view("a", 0, "original", "view").unwrap(), "view");
-        assert_eq!(store.keep_view("a", 0, "original", "another view").unwrap(), "view");
+        assert_eq!(store.keep_view("a", 0, "original", "another view").unwrap(), "another view");
         let reopened = Store::new(dir.path()).unwrap();
-        assert_eq!(reopened.kept_view("a", 0, "original").as_deref(), Some("view"));
+        assert_eq!(reopened.kept_view("a", 0, "original").as_deref(), Some("another view"));
         for (call, part, original) in [("b", 0, "original"), ("a", 1, "original"), ("a", 0, "edited")] {
             assert_eq!(reopened.kept_view(call, part, original), None);
         }
+        reopened.drop_view("a", 0, "original");
+        assert_eq!(store.kept_view("a", 0, "original"), None);
         assert!(store.originals().is_empty(), "a view that names no handle stores no original");
     }
 
