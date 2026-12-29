@@ -58,6 +58,31 @@ fn bad(msg: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, msg.to_string())
 }
 
+const BODY_MAX: usize = 512 << 20;
+
+fn read_part(r: &mut BufReader<TcpStream>, n: usize, body: &mut Vec<u8>) -> std::io::Result<()> {
+    if n > BODY_MAX - body.len() {
+        return Err(bad("request too large"));
+    }
+    if r.take(n as u64).read_to_end(body)? < n {
+        return Err(bad("the request ended early"));
+    }
+    Ok(())
+}
+
+fn local(upstream: &str) -> bool {
+    let Some(rest) = upstream.strip_prefix("http://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = match authority.strip_prefix('[').and_then(|a| a.split_once(']')) {
+        Some((host, port)) => (host, port),
+        None => authority.split_at(authority.find(':').unwrap_or(authority.len())),
+    };
+    let port_ok = port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok());
+    port_ok
+        && (host.eq_ignore_ascii_case("localhost")
+            || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback()))
+}
+
 fn read_request(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Req>> {
     let mut line = String::new();
     if r.read_line(&mut line)? == 0 {
@@ -104,18 +129,12 @@ fn read_request(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Req>> {
                 }
                 break;
             }
-            let at = body.len();
-            body.resize(at + n, 0);
-            r.read_exact(&mut body[at..])?;
+            read_part(r, n, &mut body)?;
             let mut crlf = [0u8; 2];
             r.read_exact(&mut crlf)?;
         }
     } else if let Some(n) = header(&headers, "content-length").and_then(|v| v.parse::<usize>().ok()) {
-        if n > 512 << 20 {
-            return Err(bad("request too large"));
-        }
-        body.resize(n, 0);
-        r.read_exact(&mut body)?;
+        read_part(r, n, &mut body)?;
     }
     Ok(Some(Req { method, target, headers, body }))
 }
@@ -406,10 +425,7 @@ pub fn main(args: &[&str]) -> i32 {
         }
         i += 1;
     }
-    if !(upstream.starts_with("https://")
-        || upstream.starts_with("http://127.0.0.1")
-        || upstream.starts_with("http://localhost"))
-    {
+    if !(upstream.starts_with("https://") || local(&upstream)) {
         eprintln!("pithio proxy: the upstream must be https (or a local address)");
         return 2;
     }
@@ -452,6 +468,54 @@ mod tests {
             }
         });
         (addr, got)
+    }
+
+    #[test]
+    fn plain_http_is_only_for_this_computer() {
+        for u in [
+            "http://localhost",
+            "http://localhost:8080/v1",
+            "http://127.0.0.1:1/",
+            "http://[::1]:9",
+            "http://127.0.0.2",
+        ] {
+            assert!(local(u), "{u}");
+        }
+        for u in [
+            "http://localhost.example.com",
+            "http://127.0.0.1.example.com",
+            "http://localhost@example.com",
+            "http://localhost:80@example.com",
+            "http://127.0.0.1:x",
+            "http://example.com",
+            "ftp://localhost",
+        ] {
+            assert!(!local(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn a_request_that_claims_too_much_is_refused_and_the_proxy_goes_on() {
+        let (up, _) = fake_upstream("data: x\n\n");
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.jsonl");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || serve(l, &up, &log, false));
+        let ask = |raw: &str| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(raw.as_bytes()).unwrap();
+            let _ = s.shutdown(std::net::Shutdown::Write);
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        let head = "POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for size in ["7fffffffffff", "ffffffffffffffff", "20000001"] {
+            assert!(ask(&format!("{head}{size}\r\nab")).contains("request too large"), "{size}");
+        }
+        assert!(ask(&format!("{head}10\r\nab")).contains("ended early"));
+        assert!(ask(&format!("{head}2\r\n{{}}\r\n0\r\n\r\n")).starts_with("HTTP/1.1 200"));
     }
 
     fn dechunk(raw: &[u8]) -> (String, Vec<u8>) {
