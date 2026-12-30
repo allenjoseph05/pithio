@@ -383,7 +383,7 @@ Connection: keep-alive
     let mark = || {
         let stamp = |p: std::path::PathBuf| std::fs::metadata(p).map(|m| (m.len(), m.modified().ok())).ok();
         let side = st.root.join(pithio_core::store::SANDBOX);
-        let logs = (stamp(st.root.join("savings.jsonl")), stamp(side.join("savings.jsonl")));
+        let logs = [st.root.join("savings.jsonl"), side.join("savings.jsonl"), st.root.join(meter::CALLS)].map(stamp);
         let originals = (stamp(st.root.join("originals")), stamp(side.join("originals")));
         (logs, originals, cli::paused(), cli::paused_apps())
     };

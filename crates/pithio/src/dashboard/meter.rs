@@ -16,9 +16,10 @@ enum Follow {
     Same,
     Restart,
 }
+pub(super) const CALLS: &str = "calls.jsonl";
 const PAGE_SIZE: usize = 40;
 const RECENT_PER_SOURCE: usize = 4;
-type Counts = [u64; 6];
+type Counts = [u64; 8];
 type Buckets = BTreeMap<(i64, String), Counts>;
 
 #[derive(Default, Deserialize)]
@@ -34,6 +35,20 @@ struct Line {
     method: String,
     handle: Option<String>,
     event: String,
+}
+
+#[derive(Deserialize)]
+struct CallLine {
+    ts: f64,
+    status: u64,
+    shrink: Option<Resent>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Resent {
+    replayed_results: u64,
+    replayed_tokens_saved: u64,
 }
 
 #[derive(Default)]
@@ -98,6 +113,8 @@ impl Rows {
                     1,
                     u64::from(saved > 0),
                     if saved > 0 { line.input as u64 } else { 0 },
+                    0,
+                    0,
                 ],
                 now,
             );
@@ -123,6 +140,16 @@ impl Rows {
         }
     }
 
+    fn call(&mut self, line: &[u8], now: i64) {
+        let Ok(CallLine { ts, status: 200, shrink: Some(resent) }) = serde_json::from_slice(line) else {
+            return;
+        };
+        if ts > 0.0 && resent.replayed_results > 0 {
+            let counts = [0, 0, 0, 0, 0, 0, resent.replayed_results, resent.replayed_tokens_saved];
+            self.count(ts as i64, "proxy".into(), counts, now);
+        }
+    }
+
     fn json(&self, row: &Record, store: &Store) -> Value {
         let stored = row.handle.as_deref().is_some_and(|h| {
             !h.is_empty() && h.chars().all(char::is_alphanumeric) && store.dir.join(format!("{h}.txt")).is_file()
@@ -136,7 +163,7 @@ impl Rows {
 
 #[derive(Default)]
 pub(super) struct MeterIndex {
-    cursors: [Cursor; 2],
+    cursors: [Cursor; 3],
     rows: Rows,
     totals: Option<(Value, Value)>,
 }
@@ -146,7 +173,7 @@ impl MeterIndex {
         if self.rows.advance(now) {
             self.totals = None;
         }
-        let logs = [root.join("savings.jsonl"), root.join(SANDBOX).join("savings.jsonl")];
+        let logs = [root.join("savings.jsonl"), root.join(SANDBOX).join("savings.jsonl"), root.join(CALLS)];
         for i in 0..logs.len() {
             if self.follow(i, &logs[i], now) == Follow::Restart {
                 self.cursors = Default::default();
@@ -179,6 +206,7 @@ impl MeterIndex {
         let rows = &mut self.rows;
         let mut rewritten = false;
         let changed = self.cursors[i].read(file, &meta, |line| match line {
+            Some(line) if i == 2 => rows.call(line, now),
             Some(line) => rows.line(line, now),
             None => rewritten = true,
         });
@@ -278,7 +306,8 @@ fn add(total: &mut Counts, counts: &Counts) {
 
 fn bucket(t: i64, source: &str, values: &Counts) -> Value {
     json!({"t": t, "source": source, "input": values[0], "read": values[1],
-        "saved": values[2], "outputs": values[3], "shortened": values[4], "shortened_input": values[5]})
+        "saved": values[2], "outputs": values[3], "shortened": values[4], "shortened_input": values[5],
+        "resent": values[6], "resent_saved": values[7]})
 }
 
 #[cfg(test)]
@@ -335,6 +364,38 @@ mod tests {
         assert_eq!(recent.len(), 1);
         assert_eq!(history["days"][0]["shortened_input"], 1000);
         assert_eq!(history["days"][0]["input"], 1040);
+    }
+
+    #[test]
+    fn results_the_proxy_sends_again_are_counted_apart_from_new_savings() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let now = 100 * DAY + 7200;
+        let saving = json!({"t": now - 60, "server": "proxy", "tool": "tool result", "in": 1000, "out": 100});
+        fs::write(dir.path().join("savings.jsonl"), format!("{saving}\n")).unwrap();
+        let mut index = MeterIndex::default();
+        index.refresh(dir.path(), now);
+        assert_eq!(index.overview(&store, now).0["days"][0]["resent_saved"], 0);
+        let call = |ago: i64, status: u64, results: u64| {
+            json!({"ts": (now - ago) as f64 + 0.5, "status": status, "model": "m",
+                "shrink": {"level3_tokens_saved": 0, "replayed_results": results, "replayed_tokens_saved": results * 900}})
+        };
+        let calls =
+            [call(50, 200, 1), call(40, 200, 2), call(30, 529, 2), call(20, 200, 0), json!({"ts": 1.0, "status": 200})];
+        let lines: String = calls.iter().map(|c| format!("{c}\n")).collect();
+        fs::write(dir.path().join(CALLS), lines).unwrap();
+        index.refresh(dir.path(), now);
+        let (history, gain, recent) = index.overview(&store, now);
+        for part in ["days", "hours", "all"] {
+            let row = &history[part][0];
+            assert_eq!(
+                (&row["source"], &row["resent"], &row["resent_saved"]),
+                (&json!("proxy"), &json!(3), &json!(2700))
+            );
+            assert_eq!((&row["saved"], &row["outputs"]), (&json!(900), &json!(1)), "{part}");
+        }
+        assert_eq!(gain["periods"][2]["tokens"], 900);
+        assert_eq!(recent.len(), 1);
     }
 
     #[test]

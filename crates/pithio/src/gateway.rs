@@ -427,7 +427,7 @@ fn to_text(v: &Value) -> String {
 
 impl Gateway {
     fn new(cfg: &Map<String, Value>, raw_cfg: &str) -> Result<Gateway, String> {
-        let root = PathBuf::from(expand_user(cfg.get("store_dir").and_then(Value::as_str).unwrap_or("~/.pithio")));
+        let root = store_root(cfg.get("store_dir"));
         let store = Store::new(&root).map_err(|e| format!("cannot create store {}: {e}", root.display()))?;
         let mut base = Settings::default();
         if let Ok(parsed) = json::loads(raw_cfg) {
@@ -822,7 +822,11 @@ pub fn default_config() -> PathBuf {
 pub fn store_dir(config: &str) -> Result<PathBuf, String> {
     let text = std::fs::read_to_string(config).map_err(|e| format!("cannot read {config}: {e}"))?;
     let cfg: Value = serde_json::from_str(&text).map_err(|e| format!("{config} is not valid JSON: {e}"))?;
-    Ok(PathBuf::from(expand_user(cfg.get("store_dir").and_then(Value::as_str).unwrap_or("~/.pithio"))))
+    Ok(store_root(cfg.get("store_dir")))
+}
+
+fn store_root(named: Option<&Value>) -> PathBuf {
+    named.and_then(Value::as_str).map_or_else(crate::cli::home, |dir| PathBuf::from(expand_user(dir)))
 }
 
 fn respond(out: &Mutex<std::io::Stdout>, msg: &Value) {
@@ -930,7 +934,6 @@ pub fn init(path: &std::path::Path) -> i32 {
         println!("config already exists: {} (left unchanged)", path.display());
     } else {
         let starter = json!({
-            "store_dir": "~/.pithio",
             "settings": {"min_tokens": 300, "max_items": 30, "max_rows": 50, "preview_chars": 800},
             "servers": {"fetch": {"command": "uvx", "args": ["mcp-server-fetch"]}},
             "_help": "Add each connector you use under 'servers' exactly as you would in your AI client's MCP config \
@@ -1009,6 +1012,12 @@ mod tests {
         assert_eq!(create, exposed_name("gh", &format!("{long}create")));
         assert_eq!(exposed_name("a__b", "c"), exposed_name("a", "b__c"));
         assert_ne!(marked_name("a__b", "c"), marked_name("a", "b__c"));
+    }
+
+    #[test]
+    fn the_gateway_logs_where_the_dashboard_reads_unless_the_config_names_a_folder() {
+        assert_eq!(store_root(None), crate::cli::home());
+        assert_eq!(store_root(Some(&json!("/data/pithio"))), PathBuf::from("/data/pithio"));
     }
 
     #[test]

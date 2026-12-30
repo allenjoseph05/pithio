@@ -13,7 +13,7 @@ const SECTIONS = [
 ];
 const count = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const empty = () => ({ input: 0, read: 0, saved: 0, outputs: 0, shortened: 0, shortened_input: 0 });
+const empty = () => ({ input: 0, read: 0, saved: 0, outputs: 0, shortened: 0, shortened_input: 0, resent: 0, resent_saved: 0 });
 const add = (total, row) => {
   for (const key of Object.keys(total)) total[key] += row[key] ?? 0;
 };
@@ -154,7 +154,8 @@ function Overview({ data, actions }) {
   const recent = data.records.filter(r => r.out < r.in && r.t >= chart.start
     && (!selectedSource || r.server === selectedSource)).slice(-4).reverse();
   const metrics = [
-    ["Tokens saved", count.format(total.saved), null],
+    ["Tokens saved", count.format(total.saved),
+      total.resent > 0 ? `plus ${count.format(total.resent_saved)} when the proxy sent ${count.format(total.resent)} short ${total.resent === 1 ? "result" : "results"} again` : null],
     ["Average cut when shortened", total.shortened_input ? `${(total.saved / total.shortened_input * 100).toFixed(1)}%` : "—",
       total.shortened > 0 ? `across ${count.format(total.shortened)} shortened outputs` : null],
     ["Overall reduction", total.input ? `${((1 - total.read / total.input) * 100).toFixed(1)}%` : "—",
