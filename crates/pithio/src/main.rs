@@ -39,9 +39,9 @@ const HELP: &str = "pithio: shorter tool output for AI agents; removed text stay
 Usage: pithio <command> [options]
 
 Set up
-  init --agent NAME [--write]     Connect an agent (claude-code, codex, ...)
-  setup [AGENT ...]               Install the hooks for one or more agents
-  remove [AGENT ...]              Remove them again
+  setup [AGENT ...]               Connect every agent found, or those named
+  remove [AGENT ...]              Disconnect them again
+  init --agent NAME [--write]     Show the settings for one agent, or save them
   uninstall --agent NAME [--write]
   doctor                          Check that the setup works
   on | off | status               Turn shortening on or off
@@ -51,16 +51,16 @@ Use
   more HANDLE                     Read a stored original, page by page
   q HANDLE [QUERY]                Exact answers over a stored original
   grep [HANDLE] TEXT              Matching lines from a stored original
-  recall QUESTION                 Answer a question from the session's history
-  proxy [--port N]                Shorten tool output for an API client
+  recall QUESTION                 Find the exact earlier text of a session
+  proxy [--shrink] [--port N]     Log API calls; --shrink shortens tool output
   serve                           Run the MCP gateway
 
 See what it did
   gain | stats                    Tokens saved
   dashboard                       Local dashboard in the browser
   show [HANDLE]                   An output before and after
-  audit [--last N]                What was removed, most recent first
-  diagnose [--days N]             Report on how well shortening worked
+  audit [--last N]                Check stored outputs against their notes
+  diagnose [--days N]             Where your tokens and money go
   forget                          Delete the stored originals
   rules                           Print instructions for agents without hooks
 
@@ -85,6 +85,10 @@ fn main() {
     match a.as_slice() {
         ["--help"] | ["-h"] | ["help"] => println!("{HELP}"),
         ["--version"] | ["-V"] => println!("pithio {}", env!("CARGO_PKG_VERSION")),
+        [] => {
+            eprintln!("{HELP}");
+            std::process::exit(2);
+        }
         _ => {
             eprintln!("{}", commands::unknown(&a).unwrap_or_else(|| USAGE.into()));
             std::process::exit(2);
