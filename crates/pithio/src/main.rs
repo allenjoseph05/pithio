@@ -62,9 +62,7 @@ See what it did
   audit [--last N]                Check stored outputs against their notes
   diagnose [--days N]             Where your tokens and money go
   forget                          Delete the stored originals
-  rules                           Print instructions for agents without hooks
-
-Run `pithio <command> --help` for a command's options.";
+  rules                           Print instructions for agents without hooks";
 
 const USAGE: &str = "usage: pithio setup [AGENT ...] [--project DIR] | remove [AGENT ...] [--project DIR] | run [--focus TEXT] -- COMMAND [ARG ...] | serve [--config FILE] | hook | more HANDLE | recall QUESTION | stats | gain | show [HANDLE [--original]] | audit [--last N] | diagnose [--days N] [--project DIR] [--source sessions|api] [--json] [--html FILE [--hide-projects]] | proxy [--shrink] [--port N] [--upstream URL] | dashboard [--port N] [--no-open] | status | off | on | forget | doctor [--project DIR] | rules | --version";
 
