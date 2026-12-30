@@ -18,8 +18,16 @@ fn a_word_like_no_command_is_named_without_a_suggestion() {
 }
 
 #[test]
-fn no_command_and_wrong_arguments_still_print_the_usage() {
-    for args in [&[][..], &["status", "extra"], &["codex-hook", "extra"], &["--hlep"]] {
+fn no_command_prints_the_full_help_on_stderr() {
+    let (code, out, err) = pithio(&[]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(err.starts_with("pithio: shorter tool output for AI agents"), "{err}");
+    assert!(err.contains("Set up\n"), "{err}");
+}
+
+#[test]
+fn wrong_arguments_still_print_the_usage() {
+    for args in [&["status", "extra"][..], &["codex-hook", "extra"], &["--hlep"]] {
         let (code, out, err) = pithio(args);
         assert_eq!((code, out.as_str()), (Some(2), ""), "{args:?}");
         assert!(err.starts_with("usage: pithio "), "{args:?}: {err}");

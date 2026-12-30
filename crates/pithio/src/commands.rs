@@ -143,6 +143,20 @@ mod tests {
     }
 
     #[test]
+    fn help_lists_every_user_command_within_80_columns() {
+        for command in FOR_USERS.iter().filter(|c| !["help", "hook"].contains(*c)) {
+            let listed = crate::HELP.lines().any(|line| line.split_whitespace().any(|word| word == *command));
+            assert!(listed, "{command} is missing from --help");
+        }
+        for line in crate::HELP.lines() {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+        for agent_command in FOR_AGENTS {
+            assert!(!crate::HELP.contains(agent_command), "{agent_command} must not be in --help");
+        }
+    }
+
+    #[test]
     fn every_command_in_the_usage_line_is_known() {
         let listed = crate::USAGE.trim_start_matches("usage: pithio ").split(" | ");
         for command in listed.map(|part| part.split(' ').next().unwrap()).filter(|c| !c.starts_with('-')) {
