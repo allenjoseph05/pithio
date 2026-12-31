@@ -18,7 +18,7 @@
   whose name merely starts with `localhost` or `127.0.0.1`.
 - **Long text without spaces no longer takes many seconds.** 300,000 letters took 16 seconds and now take 0.1.
 - **One line that looks like a secret no longer stops a whole log from being shortened.** The line is shown as it is, with its
-  number, and is still never stored.
+  number, and is still never stored. This also holds for `pithio run`, which Codex and Cursor use for shell commands.
 - **`pithio q`: `count note = ''` finds the blank cells of a CSV.**
 - **Setup and removal leave your files as they were.** Removing Kimi keeps the AGENTS.md block of other agents, no blank line
   or empty setting stays behind, and a second setup no longer makes a backup that already holds pithio. Aider's setup says

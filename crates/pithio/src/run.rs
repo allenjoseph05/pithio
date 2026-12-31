@@ -144,11 +144,8 @@ fn compressed(
     if result.text == text {
         return None;
     }
-    let handle = Store::handle(text);
+    let handle = draft.handle_named_in(&result.text)?;
     let reference = format!("pithio_more(handle='{handle}')");
-    if !result.text.contains(&reference) {
-        return None;
-    }
     result.text = result.text.replace(&reference, &format!("{} {handle}", crate::cli::more_command()));
     result.tokens_out = ntok(&result.text);
     if result.tokens_out >= result.tokens_in {
