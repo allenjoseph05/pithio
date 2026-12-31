@@ -7,6 +7,22 @@ use crate::store::Store;
 use regex::Regex;
 use std::sync::OnceLock;
 
+const KEPT: &str = "; the stored copy has ";
+
+pub(crate) fn shows_secret_lines(view: &str) -> bool {
+    view.contains("[pithio: NOTE ") && view.contains(KEPT)
+}
+
+fn any_of<'a>(values: impl Iterator<Item = &'a str>) -> Option<Regex> {
+    let mut values: Vec<String> = values.map(regex::escape).collect();
+    values.sort_unstable();
+    values.dedup();
+    if values.is_empty() {
+        return None;
+    }
+    Regex::new(&values.join("|")).ok()
+}
+
 pub(super) fn keep_secret_lines(inp: &Input, strong: bool, why: &str) -> Res<Option<Outcome>> {
     let Input { text, plain, t_in, store, settings, focus, .. } = *inp;
     if settings.nested || settings.in_ci_log || strong {
@@ -29,9 +45,17 @@ pub(super) fn keep_secret_lines(inp: &Input, strong: bool, why: &str) -> Res<Opt
         &l[..l.len() - l.trim_start_matches([' ', '\t', '+', '-']).len()]
     };
     let marker = |i: usize| format!("{}<<pithio-kept-line-{}>>", prefix(i), i + 1);
-    let secret: Vec<usize> = (0..lines.len()).filter(|&i| check(plain_lines[i]).is_some()).collect();
+    let mut secret: Vec<usize> = (0..lines.len()).filter(|&i| check(plain_lines[i]).is_some()).collect();
     let private_key = plain_lines.iter().any(|l| l.contains("-----") && l.contains("PRIVATE KEY"));
     if private_key || secret.is_empty() || secret.len() * 4 > lines.len() {
+        return Ok(None);
+    }
+    let Some(values) = any_of(secret.iter().flat_map(|&i| crate::pipeline::safety::secret_values(plain_lines[i])))
+    else {
+        return Ok(None);
+    };
+    secret = (0..lines.len()).filter(|i| secret.binary_search(i).is_ok() || values.is_match(plain_lines[*i])).collect();
+    if secret.len() * 4 > lines.len() {
         return Ok(None);
     }
     let mut redacted: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
@@ -61,8 +85,7 @@ pub(super) fn keep_secret_lines(inp: &Input, strong: bool, why: &str) -> Res<Opt
     }
     let n = secret.len();
     out = format!(
-        "[pithio: NOTE {n} line{} that look{} like {} a secret {} shown exactly as {}; the stored copy has \
-{} removed]\n{out}",
+        "[pithio: NOTE {n} line{} that look{} like {} a secret {} shown exactly as {}{KEPT}{} removed]\n{out}",
         if n == 1 { "" } else { "s" },
         if n == 1 { "s" } else { "" },
         if n == 1 { "it holds" } else { "they hold" },

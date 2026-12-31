@@ -19,6 +19,10 @@
 - **Long text without spaces no longer takes many seconds.** 300,000 letters took 16 seconds and now take 0.1.
 - **One line that looks like a secret no longer stops a whole log from being shortened.** The line is shown as it is, with its
   number, and is still never stored. This also holds for `pithio run`, which Codex and Cursor use for shell commands.
+- **Secrets that the check missed are no longer stored.** A password printed in colour, one behind a file name and line number
+  as in search results, one inside a web address, and one repeated in another line without its name could end up in
+  `~/.pithio/originals`. They are now recognised, and every line with the same value stays out of the stored copy. Older
+  originals are deleted after 7 days by default; `pithio forget` deletes them at once.
 - **`pithio q`: `count note = ''` finds the blank cells of a CSV.**
 - **Setup and removal leave your files as they were.** Removing Kimi keeps the AGENTS.md block of other agents, no blank line
   or empty setting stays behind, and a second setup no longer makes a backup that already holds pithio. Aider's setup says

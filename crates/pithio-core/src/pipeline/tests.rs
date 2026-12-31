@@ -246,6 +246,52 @@ fn a_secret_line_that_the_digest_leaves_out_does_not_stop_the_rest() {
 }
 
 #[test]
+fn a_secret_is_never_stored_when_it_is_coloured_repeated_or_behind_a_line_number() {
+    use super::{Settings, Store};
+    let secret = ["Zx81qPw7", "mN4/rT2#9q"].concat();
+    let log = |i: usize| format!("2026-11-28 10:{:02}:{:02} INFO worker {} finished batch {i}", i / 60, i % 60, i % 7);
+    let build = |i: usize| format!("   Compiling crate_{i} v1.{}.0", i % 20);
+    let green = |line: String| format!("\x1b[32m{line}\x1b[0m");
+    let cases: [(&str, Vec<String>, Vec<String>); 5] = [
+        (
+            "coloured line",
+            (0..600).map(|i| green(log(i))).collect(),
+            vec![format!("\x1b[33mDB_PASSWORD={secret}\x1b[0m")],
+        ),
+        ("coloured value", (0..600).map(log).collect(), vec![format!("DB_PASSWORD=\x1b[33m{secret}\x1b[0m")]),
+        ("left out of the view", (0..600).map(build).collect(), vec![format!("DB_PASSWORD={secret}")]),
+        (
+            "repeated in a sentence",
+            (0..600).map(log).collect(),
+            vec![format!("DB_PASSWORD={secret}"), format!("2026-11-28 10:09:00 INFO signed in with {secret} again")],
+        ),
+        (
+            "behind a file name",
+            (0..600).map(log).collect(),
+            vec![format!("src/settings.py:12:db_password = '{secret}'")],
+        ),
+    ];
+    for (name, mut lines, secret_lines) in cases {
+        for (k, line) in secret_lines.iter().enumerate() {
+            lines.insert(200 + 150 * k, line.clone());
+        }
+        let text = lines.join("\n") + "\n";
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let r = super::process(&text, &store, &Settings::default(), None).unwrap();
+        assert!(r.tokens_out * 4 < r.tokens_in, "{name}: {} -> {} ({})", r.tokens_in, r.tokens_out, r.method);
+        assert!(secret_lines.iter().all(|line| r.text.contains(line.as_str())), "{name}: {}", r.text);
+        let handle = store.originals()[0].0.clone();
+        store.put_shown(&handle, &r.text);
+        assert_eq!(store.shown(&handle), None, "{name}");
+        for file in std::fs::read_dir(dir.path().join("originals")).unwrap().flatten() {
+            let kept = std::fs::read_to_string(file.path()).unwrap_or_default();
+            assert!(!kept.contains(&secret), "{name}: {file:?}");
+        }
+    }
+}
+
+#[test]
 fn a_changed_line_with_a_secret_keeps_its_sign() {
     use super::{Settings, Store};
     let context = |from: usize| {

@@ -23,7 +23,7 @@ pithio runs entirely on your machine and sends nothing anywhere.
   used and the handle. It holds no output content.
 - **Secrets.** An output that looks like it holds a secret (private keys, provider tokens, passwords in URLs,
   credential lines, long random values) is never stored. Either it passes through whole, or the lines that look
-  secret are shown as they are and the stored copy has those lines removed.
+  secret, and all others with the same value, are shown as they are and the stored copy has those lines removed.
 - **Debug recording.** Only when you set `PITHIO_HOOK_RECORD` does the hook save the raw events it receives, and it
   skips events that look like they hold a secret.
 
