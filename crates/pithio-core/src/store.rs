@@ -200,6 +200,7 @@ impl Store {
         if !self.keep
             || !valid_handle(handle)
             || !self.find(&format!("{handle}.txt")).exists()
+            || crate::pipeline::shows_secret_lines(shown)
             || crate::pipeline::safety::sensitive(shown).is_some()
         {
             return;

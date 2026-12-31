@@ -30,6 +30,7 @@ pub(crate) use self::logs::line_kind;
 use self::logs::logs;
 pub(crate) use self::records::{facets, json_root, json_with_preamble, view_list, view_rows};
 use self::search_results::search_results;
+pub(crate) use self::secrets::shows_secret_lines;
 pub(crate) use self::tables::aligned_rows;
 use self::tables::{aligned_view, table};
 use crate::detect::detect;
@@ -197,11 +198,11 @@ fn shorten(text: &str, store: &Store, settings: &Settings, focus: Option<&str>) 
     by_kind(&inp)
 }
 
-fn without_ansi(text: &str) -> String {
+fn without_ansi(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains("\x1b[") {
-        crate::formats::patterns::terminal_codes().replace_all(text, "").into_owned()
+        crate::formats::patterns::terminal_codes().replace_all(text, "")
     } else {
-        text.to_string()
+        text.into()
     }
 }
 

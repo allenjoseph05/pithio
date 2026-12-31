@@ -46,8 +46,11 @@ const FORMATS: &[(&str, &str)] = &[
     ("onepassword-token", r"(?-u)\bops_eyJ[A-Za-z0-9+/=_-]{60,}"),
     ("docker-token", r"(?-u)\bdckr_pat_[A-Za-z0-9_-]{20,}"),
     ("jwt", r"(?-u)\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    ("azure-storage-key", r"(?-u)AccountKey=[A-Za-z0-9+/]{60,}"),
-    ("auth-header", r"(?i-u)\b(proxy-)?authorization[ \t]*:[ \t]*(bearer|basic|token)[ \t]+[A-Za-z0-9._~+/=-]{16,}"),
+    ("azure-storage-key", r"(?-u)AccountKey=(?P<value>[A-Za-z0-9+/]{60,})"),
+    (
+        "auth-header",
+        r"(?i-u)\b(proxy-)?authorization[ \t]*:[ \t]*(bearer|basic|token)[ \t]+(?P<value>[A-Za-z0-9._~+/=-]{16,})",
+    ),
 ];
 
 const STRONG: &[&str] = &[
@@ -193,6 +196,7 @@ const PLACEHOLDER: &[&str] = &[
 ];
 const SECRET_WORDS: &[&str] = &["password", "passwd", "secret", "token", "key", "credential"];
 const SEQUENCES: &[&str] = &["0123456789", "abcdefghijklmnopqrstuvwxyz", "qwertyuiop"];
+const LONGEST_VALUE: usize = 300;
 const HASH_PREFIX: &[&str] = &["sha1-", "sha256-", "sha384-", "sha512-", "md5-"];
 
 struct Rx {
@@ -223,7 +227,7 @@ fn rx() -> &'static Rx {
         pem_block: Regex::new(r"-----BEGIN [A-Z0-9 ]{1,40}-----[\s\S]*?-----END [A-Z0-9 ]{1,40}-----").unwrap(),
         formats: FORMATS.iter().map(|(n, p)| (*n, Regex::new(p).unwrap())).collect(),
         url: Regex::new(r"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]{1,20}://([^ \t\r\n\x0b\x0c/:@]{1,100}):([^ \t\r\n\x0b\x0c/@]{1,200})@[A-Za-z0-9.\[-]").unwrap(),
-        assign: Regex::new(r#"([A-Za-z0-9_.-]{1,60})["']?[ \t]*[:=][ \t]*("[^"\n]{0,300}"|'[^'\n]{0,300}'|[^ \t\r\n\x0b\x0c"',;}\]]{1,300})"#).unwrap(),
+        assign: Regex::new(r#"([A-Za-z0-9_.-]{1,60})["']?[ \t]*[:=][ \t]*"#).unwrap(),
         alone: Regex::new(r#"(?m)^[ \t]*[-+*>]?[ \t]*["']?([A-Za-z0-9+/=_-]{20,300})["']?,?[ \t]*$"#).unwrap(),
         version: Regex::new(r"^(?:v?[0-9]+(\.[0-9]+)+([-+][A-Za-z0-9.]+)?)$").unwrap(),
         code_ref: Regex::new(r"^(?:[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+)$").unwrap(),
@@ -349,23 +353,19 @@ fn url_secret(text: &str, c: &regex::Captures) -> bool {
     real_value(c.get(2).unwrap().as_str(), true, false) && !host.starts_with("example") && !first.contains(".example")
 }
 
-fn after_label(text: &str, c: &regex::Captures) -> bool {
-    let whole = c.get(0).unwrap();
-    let line_start = text[..whole.start()].rfind('\n').map_or(0, |i| i + 1);
+fn after_label(text: &str, a: &Assignment) -> bool {
+    let line_start = text[..a.start].rfind('\n').map_or(0, |i| i + 1);
+    let before = &text[line_start..a.value_start];
     let r = rx();
-    if r.not_secret_after.is_match(&text[line_start..whole.start()])
-        || r.not_secret_after.is_match(&text[line_start..c.get(2).unwrap().start()])
-    {
+    if r.not_secret_after.is_match(&text[line_start..a.start]) || r.not_secret_after.is_match(before) {
         return true;
     }
-    let before = &text[line_start..c.get(2).unwrap().start()];
     let near: String =
         before.chars().rev().take(20).collect::<String>().chars().rev().collect::<String>().to_ascii_lowercase();
     if near.contains("uuid") || near.contains("guid") {
         return true;
     }
-    let name = norm(&c[1]);
-    if name == "key" || name == "restorekeys" || name == "primarykey" {
+    if matches!(a.name.as_str(), "key" | "restorekeys" | "primarykey") {
         let mut from = line_start;
         for _ in 0..12 {
             if from == 0 {
@@ -382,8 +382,9 @@ fn after_label(text: &str, c: &regex::Captures) -> bool {
 #[cfg(feature = "measurement")]
 pub static DISABLED_FOR_MEASUREMENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Why `text` must not be compressed or stored (a rule name), or None.
+/// Why `text` must not be compressed or stored (a rule name), or None. Terminal colours around a value do not hide it.
 pub fn sensitive(text: &str) -> Option<&'static str> {
+    let text = &*super::without_ansi(text);
     static MEMO: std::sync::Mutex<Vec<(u64, usize, Option<&'static str>)>> = std::sync::Mutex::new(Vec::new());
     if text.len() < 64 * 1024 {
         check(text, false)
@@ -397,6 +398,7 @@ pub fn sensitive(text: &str) -> Option<&'static str> {
 /// keys. Accepted risk: an unregistered secret in no known format and on no credential line is not caught in a
 /// CI log.
 pub fn sensitive_strong(text: &str) -> Option<&'static str> {
+    let text = &*super::without_ansi(text);
     static MEMO: std::sync::Mutex<Vec<(u64, usize, Option<&'static str>)>> = std::sync::Mutex::new(Vec::new());
     if text.len() < 64 * 1024 {
         check(text, true)
@@ -410,65 +412,118 @@ fn check(text: &str, strong_only: bool) -> Option<&'static str> {
     if DISABLED_FOR_MEASUREMENT.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
+    let mut found = strong_secrets(text).next();
+    if found.is_none() && !strong_only {
+        found = random_secrets(text).next();
+    }
+    found.map(|(rule, _)| rule)
+}
+
+/// Every secret value in `line`, so that other lines with the same value can be found.
+pub fn secret_values(line: &str) -> Vec<&str> {
+    strong_secrets(line).chain(random_secrets(line)).map(|(_, value)| bare(value)).collect()
+}
+
+fn bare(value: &str) -> &str {
+    let first = value.split('&').next().unwrap_or(value).trim_end_matches(|c: char| c.is_ascii_punctuation());
+    if real_value(first, false, false) {
+        first
+    } else {
+        value
+    }
+}
+
+fn strong_secrets(text: &str) -> impl Iterator<Item = (&'static str, &str)> {
     let r = rx();
-    if r.pem.is_match(text) {
-        return Some("private-key");
-    }
-    for (name, re) in &r.formats {
-        if re.find_iter(text).any(|m| !m.as_str().to_ascii_lowercase().contains("example")) {
-            return Some(name);
-        }
-    }
-    if r.url.captures_iter(text).any(|c| url_secret(text, &c)) {
-        return Some("url-password");
-    }
-    let mut weak = false;
-    for c in r.assign.captures_iter(text) {
-        let name = norm(&c[1]);
-        if name.is_empty() || NOT_NAMES.iter().any(|n| name.ends_with(n)) || EXACT_NOT.contains(&name.as_str()) {
-            continue;
-        }
-        let at = c.get(0).unwrap().start();
-        if matches!(&c[1], "PASS" | "FAIL" | "SKIP") && text[..at].ends_with("--- ") {
-            continue;
-        }
-        let v = &c[2];
-        let chars: Vec<char> = v.chars().collect();
-        let quoted = chars.len() >= 2 && (chars[0] == '"' || chars[0] == '\'') && chars[chars.len() - 1] == chars[0];
-        let value = if quoted { &v[1..v.len() - 1] } else { v };
-        if STRONG.iter().any(|w| name.contains(w)) || STRONG_END.iter().any(|w| name.ends_with(w)) {
-            if real_value(value, quoted, name.contains("pass")) {
-                return Some("credential");
-            }
-        } else if !weak && !ID_END.iter().any(|w| name.ends_with(w)) && random(value) && !after_label(text, &c) {
-            weak = true;
-        }
-    }
-    if strong_only {
-        return None;
-    }
-    if weak {
-        return Some("random-value");
-    }
-    let blocks: Vec<(usize, usize)> = if text.contains("-----BEGIN ") {
-        r.pem_block.find_iter(text).map(|m| (m.start(), m.end())).collect()
+    let private_keys = r.pem.find_iter(text).map(|m| ("private-key", m.as_str()));
+    let known_formats = r.formats.iter().flat_map(move |(rule, re)| {
+        re.find_iter(text).filter(|m| !m.as_str().to_ascii_lowercase().contains("example")).map(move |m| {
+            let value = re.captures_at(text, m.start()).and_then(|c| c.name("value")).unwrap_or(m);
+            (*rule, value.as_str())
+        })
+    });
+    let url_passwords = r.url.captures_iter(text).filter(move |c| url_secret(text, c));
+    let credentials = assignments(text)
+        .filter(|a| names_a_secret(&a.name) && real_value(a.value, a.quoted, a.name.contains("pass")))
+        .map(|a| ("credential", a.value));
+    private_keys
+        .chain(known_formats)
+        .chain(url_passwords.map(|c| ("url-password", c.get(2).unwrap().as_str())))
+        .chain(credentials)
+}
+
+fn random_secrets(text: &str) -> impl Iterator<Item = (&'static str, &str)> {
+    let r = rx();
+    let values = assignments(text)
+        .filter(move |a| {
+            !a.inside_quotes
+                && !names_a_secret(&a.name)
+                && !ID_END.iter().any(|w| a.name.ends_with(w))
+                && random(a.value)
+                && !after_label(text, a)
+        })
+        .map(|a| ("random-value", a.value));
+    let blocks: Vec<_> = if text.contains("-----BEGIN ") {
+        r.pem_block.find_iter(text).map(|m| m.range()).collect()
     } else {
         Vec::new()
     };
-    for c in r.alone.captures_iter(text) {
-        let start = c.get(0).unwrap().start();
-        let v = &c[1];
-        if blocks.iter().any(|&(a, b)| a <= start && start < b) {
-            continue;
+    let lines = r.alone.captures_iter(text).filter_map(move |c| {
+        let value = c.get(1).unwrap().as_str();
+        let in_block = blocks.iter().any(|b| b.contains(&c.get(0).unwrap().start()));
+        let base64_body = matches!(value.len(), 64 | 76) && r.b64_body.is_match(value);
+        (!in_block && !base64_body && random(value)).then_some(("random-line", value))
+    });
+    values.chain(lines)
+}
+
+fn names_a_secret(name: &str) -> bool {
+    STRONG.iter().any(|w| name.contains(w)) || STRONG_END.iter().any(|w| name.ends_with(w))
+}
+
+struct Assignment<'a> {
+    start: usize,
+    value_start: usize,
+    name: String,
+    value: &'a str,
+    quoted: bool,
+    inside_quotes: bool,
+}
+
+fn assignments(text: &str) -> impl Iterator<Item = Assignment<'_>> {
+    let (mut from, mut outer_end, mut outer_quoted) = (0, 0, false);
+    std::iter::from_fn(move || loop {
+        let found = rx().assign.find_at(text, from)?;
+        let (start, value_start) = (found.start(), found.end());
+        from = value_start;
+        let Some((value, quoted)) = assigned_value(&text[value_start..]) else { continue };
+        let inside_quotes = outer_quoted && value_start < outer_end;
+        if start >= outer_end {
+            outer_end = value_start + value.len() + 2 * usize::from(quoted);
+            outer_quoted = quoted;
         }
-        if (v.len() == 64 || v.len() == 76) && r.b64_body.is_match(v) {
-            continue;
+        let label = found.as_str().trim_end_matches(['"', '\'', ' ', '\t', ':', '=']);
+        let name = norm(label);
+        let test_result = matches!(label, "PASS" | "FAIL" | "SKIP") && text[..start].ends_with("--- ");
+        let harmless = NOT_NAMES.iter().any(|n| name.ends_with(n)) || EXACT_NOT.contains(&name.as_str());
+        if !name.is_empty() && !test_result && !harmless {
+            return Some(Assignment { start, value_start, name, value, quoted, inside_quotes });
         }
-        if random(v) {
-            return Some("random-line");
-        }
+    })
+}
+
+fn assigned_value(text: &str) -> Option<(&str, bool)> {
+    if let Some(quote) = text.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        let value = up_to(&text[1..], |c| c == quote || c == '\n');
+        return text[1 + value.len()..].starts_with(quote).then_some((value, true));
     }
-    None
+    let value = up_to(text, |c| " \t\r\n\x0b\x0c\"',;}]".contains(c));
+    (!value.is_empty()).then_some((value, false))
+}
+
+fn up_to(text: &str, ends: impl Fn(char) -> bool) -> &str {
+    let end = text.char_indices().enumerate().find(|&(n, (_, c))| n == LONGEST_VALUE || ends(c));
+    end.map_or(text, |(_, (at, _))| &text[..at])
 }
 
 /// The raw hook event, and every string inside it decoded (JSON escapes hide quotes and line breaks).
@@ -498,7 +553,7 @@ pub fn sensitive_event(raw: &str) -> bool {
 mod tests {
     //! One test per rule group in docs/safety-rules.md. Fake tokens are assembled at run time so the source never
     //! contains anything shaped like a real token.
-    use super::sensitive;
+    use super::{secret_values, sensitive};
 
     const R: &str = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y5z6";
 
@@ -586,6 +641,71 @@ mod tests {
         ] {
             assert_eq!(sensitive(&text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_secret_is_found_behind_colours_and_line_numbers() {
+        let s = cat(&["Qz7", "xK29m!Pw"]);
+        for line in [
+            format!("\x1b[33mpassword={s}\x1b[0m"),
+            format!("password=\x1b[1;33m{s}\x1b[0m"),
+            format!("src/settings.py:12:api_key = '{s}'"),
+            format!("src/settings.py-13-api_key='{s}'"),
+            format!("12:api_key = \"{s}\""),
+            format!(".env:API_KEY={s}"),
+            format!("config/app.yml:password: {s}"),
+            format!("GET https://api.internal/v1/items?page=2&api_key={s}"),
+            format!("config.json:12:  \"db_password\": \"{s}\","),
+            format!("settings.py:12:    'password': '{s}'"),
+            format!("app.yml:7: \"api_key\": \"{s}\""),
+            format!("C:\\app\\config.json:12:  \"db_password\": \"{s}\""),
+        ] {
+            assert_eq!(sensitive(&line), Some("credential"), "{line}");
+        }
+        for line in [
+            "src/settings.py:12:api_key = os.environ[\"API_KEY\"]",
+            "src/login.ts:40:const token: string = readToken()",
+            "src/login.rs:7:    pub token: Token,",
+            "docs/setup.md:3:password: ${DB_PASSWORD}",
+            "\x1b[32mtest token_limit.rs:12:5 ... ok\x1b[0m",
+            "config.json:12:  \"token_type\": \"bearer\",",
+            "config.json:12:  \"password\": \"",
+        ] {
+            assert_eq!(sensitive(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_found_inside_a_quoted_value() {
+        let s = cat(&["Qz7", "xK29m!Pw"]);
+        for line in [
+            format!("docker run -e 'DB_PASSWORD={s}' app"),
+            format!("conn = \"Server=x;Password={s};Db=1\""),
+            format!("body = '{{\"password\": \"{s}\"}}'"),
+            format!("run.sh:12: \"export TOKEN='{s}'\""),
+            format!("test.py:12: '{{\"api_key\": \"{s}\"}}'"),
+        ] {
+            assert_eq!(sensitive(&line), Some("credential"), "{line}");
+        }
+        assert_eq!(sensitive(&format!("sign.py:9: \"key={}\"", &R[..32])), Some("random-value"));
+        assert_eq!(sensitive("<link rel=\"icon\" href=\"/icon.png?v=8944a05a8b601855de116c8a56d3b3ae\">"), None);
+    }
+
+    #[test]
+    fn every_secret_value_of_a_line_is_listed() {
+        let (a, b) = (cat(&["Qz7", "xK29m!Pw"]), &R[..30]);
+        let line = format!("login password={a} Authorization: Bearer {b} postgres://app:{a}@db.internal/x");
+        let mut values = secret_values(&line);
+        values.sort_unstable();
+        values.dedup();
+        assert_eq!(values, [b, a.as_str()]);
+        assert_eq!(secret_values(&format!("GET /v1/items?api_key={b}&page=2")), [b]);
+        assert_eq!(secret_values(&format!("sent Authorization: Bearer {b}.")), [b]);
+        let short = &a[..6];
+        assert_eq!(secret_values(&format!("GET /v1/items?api_key={short}&page=2")), [short]);
+        assert_eq!(secret_values(&format!("password={short}.")), [short]);
+        assert_eq!(secret_values("token=select&x=1"), ["select&x=1"]);
+        assert!(secret_values("max_tokens: 4096").is_empty());
     }
 
     #[test]
