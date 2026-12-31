@@ -10,7 +10,8 @@ Status: accepted
 - Every other line that holds the value of such a line counts as secret too: a password is often repeated without its
   name. A view that shows secret lines is never stored, whatever the check says about it.
 - Terminal colours are removed before the check. An assignment is also looked for inside the value of the one before it,
-  because `settings.py:12:api_key = '...'` reads as a value of `settings.py`.
+  because `settings.py:12:api_key = '...'` reads as a value of `settings.py`. Inside quotes the name has to say that it is
+  a secret: a random-looking `v=...` in a link is usually a version.
 - Web pages and JSON responses are still shortened without storing the original (the source can be fetched again).
 - In GitHub Actions logs, where GitHub masks registered secrets as `***`, only the strong rules run.
 - After a pre-step (CI prefixes removed, progress redraws resolved) the inner text is checked again: removing a prefix

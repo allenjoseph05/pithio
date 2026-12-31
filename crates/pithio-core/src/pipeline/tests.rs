@@ -249,10 +249,11 @@ fn a_secret_line_that_the_digest_leaves_out_does_not_stop_the_rest() {
 fn a_secret_is_never_stored_when_it_is_coloured_repeated_or_behind_a_line_number() {
     use super::{Settings, Store};
     let secret = ["Zx81qPw7", "mN4/rT2#9q"].concat();
+    let short = &secret[..6];
     let log = |i: usize| format!("2026-11-28 10:{:02}:{:02} INFO worker {} finished batch {i}", i / 60, i % 60, i % 7);
     let build = |i: usize| format!("   Compiling crate_{i} v1.{}.0", i % 20);
     let green = |line: String| format!("\x1b[32m{line}\x1b[0m");
-    let cases: [(&str, Vec<String>, Vec<String>); 5] = [
+    let cases: [(&str, Vec<String>, Vec<String>); 7] = [
         (
             "coloured line",
             (0..600).map(|i| green(log(i))).collect(),
@@ -270,6 +271,16 @@ fn a_secret_is_never_stored_when_it_is_coloured_repeated_or_behind_a_line_number
             (0..600).map(log).collect(),
             vec![format!("src/settings.py:12:db_password = '{secret}'")],
         ),
+        (
+            "a quoted name behind a file name",
+            (0..600).map(log).collect(),
+            vec![format!("config.json:12:  \"db_password\": \"{secret}\"")],
+        ),
+        (
+            "a short value repeated",
+            (0..600).map(log).collect(),
+            vec![format!("GET /v1/items?api_key={short}&page=2"), format!("retrying with {short} now")],
+        ),
     ];
     for (name, mut lines, secret_lines) in cases {
         for (k, line) in secret_lines.iter().enumerate() {
@@ -286,7 +297,7 @@ fn a_secret_is_never_stored_when_it_is_coloured_repeated_or_behind_a_line_number
         assert_eq!(store.shown(&handle), None, "{name}");
         for file in std::fs::read_dir(dir.path().join("originals")).unwrap().flatten() {
             let kept = std::fs::read_to_string(file.path()).unwrap_or_default();
-            assert!(!kept.contains(&secret), "{name}: {file:?}");
+            assert!(!kept.contains(short), "{name}: {file:?}");
         }
     }
 }
