@@ -138,6 +138,13 @@ impl Store {
         drafts.iter().filter(|(h, _)| view.contains(h.as_str())).try_for_each(|(h, text)| self.write(h, text))
     }
 
+    /// The handle of the drafted original that `view` names for recovery. It is not the handle of the text the view was
+    /// made from when that text holds a secret-looking line: the drafted copy is then without it.
+    pub fn handle_named_in(&self, view: &str) -> Option<String> {
+        let drafts = self.drafts.as_ref()?.lock().unwrap_or_else(PoisonError::into_inner);
+        drafts.keys().find(|h| view.contains(&format!("pithio_more(handle='{h}')"))).cloned()
+    }
+
     fn cleaned_dirs(&self) -> impl Iterator<Item = &PathBuf> {
         std::iter::once(&self.dir).chain(self.also.as_ref().filter(|_| self.cleans_also))
     }
